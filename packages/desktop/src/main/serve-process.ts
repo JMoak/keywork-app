@@ -92,6 +92,8 @@ export interface ServerProcess {
 
 export const killGraceMs = 2000;
 
+export const answerWaitsMs: readonly number[] = [100, 200, 400, 800, 1500];
+
 export const announceWithinMs = 30_000;
 
 export function superviseServer(spec: ServeSpec, seams: SupervisorSeams): ServerProcess {
@@ -128,7 +130,7 @@ export function superviseServer(spec: ServeSpec, seams: SupervisorSeams): Server
       enter({ kind: "failed", failure: outcome.failure });
       return outcome;
     }
-    const checked = await healthCheck(outcome.ticket, seams.fetchDocument);
+    const checked = await answeringSoon(outcome.ticket, running, seams);
     if (!checked.ok) {
       await terminate(running, seams);
       enter({ kind: "failed", failure: checked.failure });
@@ -207,6 +209,24 @@ export async function healthCheck(
     };
   }
   return { ok: true, version: document.version };
+}
+
+async function answeringSoon(
+  ticket: ServerTicket,
+  running: ChildHandle,
+  seams: SupervisorSeams,
+): ReturnType<typeof healthCheck> {
+  let stopped = false;
+  void running.exited.then(() => {
+    stopped = true;
+  });
+  let checked = await healthCheck(ticket, seams.fetchDocument);
+  for (const waitMs of answerWaitsMs) {
+    if (checked.ok || checked.failure.kind !== "unreachable" || stopped) break;
+    await seams.delay(waitMs);
+    checked = await healthCheck(ticket, seams.fetchDocument);
+  }
+  return checked;
 }
 
 export function serveArguments(spec: ServeSpec, port: number): string[] {

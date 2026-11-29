@@ -5,6 +5,7 @@ import type {
   Glow,
   HouseSpec,
   MillSpec,
+  PorchMark,
   ProjectSpec,
   ShedSpec,
   StorehouseSpec,
@@ -12,11 +13,11 @@ import type {
   WorkshopConstruction,
   WorkshopSpec,
 } from "../../kit.ts";
-import { along, type Footprint, type Part, type Side } from "../../model.ts";
+import { along, type Footprint, type Part, type Side, wallLength } from "../../model.ts";
 import { mixedRole, type Role } from "../../texture.ts";
 import { bladeSign, corniceHeight, finial, steppedCap, sunburst } from "./deco.ts";
 import { project } from "./projects.ts";
-import { antenna, bell, chimneyPaint, flag, sails, smoke, star, vane } from "./props.ts";
+import { antenna, bell, chimneyPaint, flag, note, sails, smoke, star, vane } from "./props.ts";
 import { roofParts, stepHeight } from "./roofs.ts";
 import {
   box,
@@ -196,6 +197,7 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
   const annexes = [
     ...(style.awning ? [awning(footprint, spec.door)] : []),
     ...(style.blade ? [bladeSign(footprint, spec.door, height, spec.lit)] : []),
+    ...(spec.banner > 0 && spec.storeys < 2 ? [bannerStandard(footprint, spec.door, spec)] : []),
   ];
   const glow: Glow[] = spec.lit
     ? [
@@ -344,6 +346,40 @@ function signBoard(door: Side, footprint: Footprint): Footprint {
   }
 }
 
+function bannerStandard(
+  footprint: Footprint,
+  door: Side,
+  spec: Pick<WorkshopSpec, "banner">,
+): Annex {
+  const { x, z } = along(footprint, door, wallLength(footprint, door) + standardBeside, 1);
+  const golden = spec.banner > 1;
+  const cloth: Paint = (brush, width, height) => {
+    brush.rect(0, 0, width, height, golden ? "gold" : "hue.b");
+    brush.rect(1, 2, 1, 3, golden ? "goldHi" : "hue.h");
+    brush.rect(0, height - 1, width, 1, golden ? "goldDk" : "hue.d");
+    brush.erase(1, height - 1, 1, 1);
+  };
+  const { foot, hem, bar, tip } = standardHeights;
+  return {
+    what: "banner",
+    x,
+    z,
+    parts: [
+      box(x, x + 1, foot, tip, z, z + 1, { sides: fillSides("ink"), top: filled("ink") }),
+      box(x - 1, x + 2, hem, bar, z - 1, z + 2, {
+        sides: sameSides(cloth, `banner-standard|${golden}`),
+      }),
+      box(x - 2, x + 3, bar, bar + 1, z - 2, z + 3, {
+        sides: fillSides("ink"),
+        top: filled("ink"),
+      }),
+    ],
+  };
+}
+
+const standardBeside = 3;
+const standardHeights = { foot: 0, hem: 17, bar: 26, tip: 28 } as const;
+
 function awning(footprint: Footprint, door: Side): Annex {
   const a = along(footprint, door, 2, 0);
   const b = along(footprint, door, 16, 4);
@@ -459,7 +495,8 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
       top: filled("hue.l"),
       ramp: "slate",
     }),
-    placed(bell(spec.ringing), -14, 16, z1 + 9),
+    meant(placed(bell(spec.bell), -14, 16, z1 + 9), "bell"),
+    ...(spec.note ? [meant(placed(note(), noteSpot.x, 3, noteSpot.z), "note")] : []),
   ];
   return {
     parts,
@@ -471,6 +508,12 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
       glowBetween({ x: -8, z: z1 + 8 }, { x: 0, z: z1 + 12 }, "lamp", 0.22),
     ],
   };
+}
+
+const noteSpot = { x: -5, z: 19 } as const;
+
+function meant(part: Part, meaning: PorchMark): Part {
+  return "sprite" in part ? { sprite: { ...part.sprite, meaning } } : part;
 }
 
 function storehouse(style: SketchStyle, spec: StorehouseSpec): Construction {

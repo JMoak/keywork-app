@@ -65,7 +65,7 @@ function fakeHelper() {
   let stops = 0;
   const port: HelperPort = {
     impl: "fake",
-    grant: async () => true,
+    grant: async () => ({ granted: true }),
     input: (input) => inputs.push(input),
     releaseAll: async () => ({ keys: [], buttons: [] }),
     stop: async () => {

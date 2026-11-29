@@ -1,17 +1,12 @@
+import type { Notice } from "@keywork-app/protocol";
 import { createEffect } from "solid-js";
-import {
-  askNotice,
-  choreNotice,
-  inboxNotice,
-  interrupts,
-  type NeedsYouItem,
-  risingEdge,
-} from "../shell/needs-you.ts";
 import type { NeedsYouQueue } from "../shell/needs-you-queue.ts";
-import type { HostPort } from "./port.ts";
+import type { KeeperNotifications, Ring } from "../shell/notifications.ts";
+import type { HostNotice, HostPort, NeedsYouTrigger } from "./port.ts";
 
 export function reportNeedsYou(
-  queue: Pick<NeedsYouQueue, "count" | "items" | "where" | "onArrival">,
+  queue: Pick<NeedsYouQueue, "count">,
+  notifications: Pick<KeeperNotifications, "onRing">,
   host: Pick<HostPort, "setNeedsYou" | "notify">,
 ): () => void {
   let reported = 0;
@@ -22,33 +17,56 @@ export function reportNeedsYou(
     void host.setNeedsYou(count);
   });
 
-  const inboxCrossed = new Map<string, (count: number) => boolean>();
-  createEffect(() => {
-    const pending = inboxCounts(queue.items());
-    for (const workspace of new Set([...inboxCrossed.keys(), ...pending.keys()])) {
-      const crossed = inboxCrossed.get(workspace) ?? risingEdge();
-      inboxCrossed.set(workspace, crossed);
-      const count = pending.get(workspace) ?? 0;
-      if (crossed(count)) void host.notify(inboxNotice(workspace, count));
-    }
-  });
-
-  const stopArrivals = queue.onArrival((item) => {
-    if (item.kind === "ask") void host.notify(askNotice(item, queue.where(item)));
-    if (item.kind === "chore" && interrupts(item)) void host.notify(choreNotice(item));
+  const stopRings = notifications.onRing((ring) => {
+    void host.notify(toastFor(ring));
   });
 
   return () => {
-    stopArrivals();
+    stopRings();
     if (reported !== 0) void host.setNeedsYou(0);
     reported = 0;
   };
 }
 
-function inboxCounts(items: readonly NeedsYouItem[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    if (item.kind === "inbox") counts.set(item.workspace, (counts.get(item.workspace) ?? 0) + 1);
+export const awayToastTitle = "While you were away";
+
+export function toastFor(ring: Ring): HostNotice {
+  if (ring.kind === "away") {
+    return {
+      title: awayToastTitle,
+      body: waitedLine(ring.notices),
+      trigger: { kind: "porch", workspace: ring.workspace },
+    };
   }
-  return counts;
+  return {
+    title: ring.notice.title,
+    body: "",
+    trigger: triggerOf(ring.workspace, ring.notice),
+  };
+}
+
+export function waitedLine(notices: readonly Notice[]): string {
+  const [first, ...rest] = notices;
+  if (first === undefined) return "";
+  return rest.length === 0 ? first.title : `${first.title} · and ${rest.length} more`;
+}
+
+function triggerOf(workspace: string, notice: Notice): NeedsYouTrigger {
+  const { about } = notice;
+  switch (about.kind) {
+    case "ask":
+      return { kind: "ask", workspace, sessionId: notice.session ?? "", callId: about.callId };
+    case "inbox":
+      return { kind: "memory-inbox", workspace, pending: about.pending };
+    case "question":
+      return { kind: "porch", workspace };
+    case "chore":
+    case "run":
+      return {
+        kind: "chore",
+        workspace,
+        creature: notice.creature ?? "",
+        routineId: about.routineId,
+      };
+  }
 }

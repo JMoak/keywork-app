@@ -23,7 +23,7 @@ import type { Realm } from "../surfaces/runtime/realm.ts";
 import { type FakeDesktop, fakeDesktop } from "../surfaces/runtime/testing.ts";
 import { conversation, conversationId, homePath, reading, wren } from "../yard/app-testing.tsx";
 import { aSetting, eventFeed, proposed } from "../yard/testing.ts";
-import { fakeClient } from "./client-testing.ts";
+import { fakeClient, noServerAnswers } from "./client-testing.ts";
 import { outsideNotices } from "./outside-panes.ts";
 
 const restores: Array<() => void> = [];
@@ -115,7 +115,10 @@ function quietClient(): ConsoleClient {
 
 async function openWorkspace(surfaces?: SurfacesPort): Promise<void> {
   const host: HostPort = {
-    ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+    ...browserHost({
+      server: { url: "http://127.0.0.1:4770", token: "t" },
+      fetch: noServerAnswers,
+    }),
     surfaces,
   };
   render(() => <App host={host} connect={quietClient} />);
@@ -333,7 +336,10 @@ describe("panes the saved layout says are outside", () => {
 
   async function openSaved(surfaces?: SurfacesPort): Promise<void> {
     const host: HostPort = {
-      ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+      ...browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      }),
       surfaces,
     };
     render(() => <App host={host} connect={quietClient} />);
@@ -391,7 +397,10 @@ describe("a file pane across the window's edge", () => {
         },
       });
     const host: HostPort = {
-      ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+      ...browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      }),
       surfaces,
     };
     localStorage.setItem(layoutKey, savedWithAFile);
@@ -715,7 +724,10 @@ describe("what a creature set outside, when the window opens again", () => {
     const summaries: SessionSummary[] = [];
     const client = fakeClient({ sessions: async () => summaries, settings: async () => listed });
     const host: HostPort = {
-      ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+      ...browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      }),
       surfaces,
     };
     render(() => <App host={host} connect={() => client} />);
@@ -821,7 +833,10 @@ describe("nine things a creature sets outside in one turn", () => {
       },
     } as Partial<ConsoleClient>);
     const host: HostPort = {
-      ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+      ...browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      }),
       surfaces,
       openHome: async () => ({
         ok: true,

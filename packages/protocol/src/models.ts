@@ -17,7 +17,7 @@ export interface ModelFallback {
   cloud: boolean;
 }
 
-export type ModelsChangedReason = "probe" | "manifest" | "health";
+export type ModelsChangedReason = "probe" | "manifest" | "health" | "connections";
 
 export interface ModelsChanged {
   node: string;
@@ -48,13 +48,17 @@ export interface ModelRow {
   license: string | null;
   licenseAcknowledgement: LicenseAcknowledgement;
   cost: { source: ModelCostSource; usdPerMillionInput: number; usdPerMillionOutput: number };
+  decodeTokensPerSecond?: number | null | undefined;
 }
+
+export type ModelServerSource = "advertised" | "probed" | "connection";
 
 export interface ModelServerRow {
   kind: string;
   root: string;
   port: number;
-  source: "advertised" | "probed";
+  source: ModelServerSource;
+  connection?: string | null | undefined;
   auth: "none" | "key";
   fingerprint: string | null;
   version: string | null;
@@ -106,8 +110,16 @@ export type InheritedModel =
 
 export type InheritedClasses = Readonly<Record<ModelClass, InheritedModel>>;
 
+export type ConversationMode = "chat" | "tools";
+
 export type ConversationModel =
-  | { provider: string; model: string; mode: "chat" | "tools"; projectCheck?: ModelTarget }
+  | {
+      provider: string;
+      model: string;
+      mode: ConversationMode;
+      detail?: string | undefined;
+      projectCheck?: ModelTarget;
+    }
   | InheritRefusal;
 
 export interface ModelsReport {

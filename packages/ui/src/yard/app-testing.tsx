@@ -12,7 +12,7 @@ import { vi } from "vitest";
 import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
 import type { HostPort, SurroundingsPort } from "../host/port.ts";
-import { fakeClient } from "../shell/client-testing.ts";
+import { fakeClient, noServerAnswers } from "../shell/client-testing.ts";
 import { eventFeed } from "./testing.ts";
 
 export const homePath = "/managed-home";
@@ -71,7 +71,10 @@ export async function openYard(
     events: feed.events,
     ...served,
   } as Partial<ConsoleClient>);
-  const host: HostPort = browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } });
+  const host: HostPort = browserHost({
+    server: { url: "http://127.0.0.1:4770", token: "t" },
+    fetch: noServerAnswers,
+  });
   host.openHome = async () => ({
     ok: true,
     opened: {

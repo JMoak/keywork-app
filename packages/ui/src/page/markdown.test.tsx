@@ -67,6 +67,11 @@ describe("Markdown", () => {
     expect(container.querySelector("hr.kw-rule")).not.toBeNull();
   });
 
+  it("shows a reply's backslashes as they were written", () => {
+    const written = String.raw`It lives at C:\work\.config, beside \\server\share\_drafts.`;
+    expect(html(written).text).toBe(written);
+  });
+
   it("renders tables with alignment and images as references", () => {
     const { container } = html("| a | b |\n|:--|--:|\n| 1 | 2 |\n\n![alt](https://x/y.png)");
     expect(container.querySelector("th")?.getAttribute("style")).toContain("text-align: left");

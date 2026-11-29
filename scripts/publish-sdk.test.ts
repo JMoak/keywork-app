@@ -13,6 +13,7 @@ const publication = {
   contract: "1.27",
   electron: "45.2.3",
   mover: "0.1.0",
+  helper: "0.1.0",
 };
 const manifest = { name: sdkPackage, version: publication.version, gitHead: publication.sourceSha };
 const build = {
@@ -21,6 +22,7 @@ const build = {
   contract: "1.27",
   electron: "45.2.3",
   mover: "0.1.0",
+  helper: "0.1.0",
 };
 const dist = {
   tarball: "https://registry.npmjs.org/@jmoak/keywork-desktop/-/keywork-desktop-0.3.1.tgz",
@@ -48,7 +50,7 @@ describe("verified npm SDK identity", () => {
     expect(() => verifyRegistryIdentity({ ...manifest, dist, ...change }, publication)).toThrow();
   });
 
-  it.each(["version", "engine", "contract", "electron", "mover"] as const)(
+  it.each(["version", "engine", "contract", "electron", "mover", "helper"] as const)(
     "rejects a tarball with a different %s",
     (field) => {
       expect(() =>

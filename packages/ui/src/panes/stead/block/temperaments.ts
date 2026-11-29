@@ -44,7 +44,10 @@ export function createTemperaments(seams: TemperamentSeams): () => Temperaments 
 
 export function temperamentsOf(creatures: readonly CreatureSummary[]): Temperaments {
   return Object.fromEntries(
-    creatures.map((creature) => [creature.slug, temperamentOf(creature.temperament)]),
+    creatures.map((creature) => [
+      creature.slug,
+      temperamentOf(creature.manner ?? creature.temperament),
+    ]),
   );
 }
 

@@ -61,7 +61,9 @@ export const stagePlans: Readonly<Record<Exclude<ProjectStage, "shack">, StagePl
 
 export const floorPitch = 6;
 export const signFromStage = 3;
-export const litShare = { on: 0.8, off: 0.15 } as const;
+// The share of windows lit. A building with piers lights fewer when in use, so it does not read
+// as a wall of light.
+export const litShare = { on: 0.8, piers: 0.45, off: 0.15 } as const;
 export const tierCornice = 4;
 
 export function project(style: SketchStyle, spec: ProjectSpec): Construction {
@@ -77,7 +79,7 @@ export function project(style: SketchStyle, spec: ProjectSpec): Construction {
     const level: Level = {
       floors,
       ground,
-      share: spec.lit ? litShare.on : litShare.off,
+      share: spec.lit ? (style.piers ? litShare.piers : litShare.on) : litShare.off,
       piers: style.piers,
       frames: style.frames,
     };
@@ -94,7 +96,16 @@ export function project(style: SketchStyle, spec: ProjectSpec): Construction {
     y += tall;
     if (style.piers) {
       parts.push(
-        cornice(-width / 2 - 1, width / 2 + 1, -depth / 2 - 1, depth / 2 + 1, y, tierCornice),
+        cornice(
+          -width / 2 - 1,
+          width / 2 + 1,
+          -depth / 2 - 1,
+          depth / 2 + 1,
+          y,
+          tierCornice,
+          undefined,
+          tier < plan.tiers.length - 1,
+        ),
       );
       y += tierCornice;
     }
@@ -314,7 +325,7 @@ function pieredTier(brush: Brush, level: Level, w: number, h: number): void {
   }
   if (level.ground) {
     const y = h - 8;
-    const on = level.share > 0.5;
+    const on = level.share > litShare.off;
     for (let column = 0; column < columns.count; column += 1) {
       const x = columns.offset + column * 5;
       if (level.door && x + 2 > middle - 4 && x < middle + 4) continue;

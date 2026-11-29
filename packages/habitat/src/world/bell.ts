@@ -52,11 +52,15 @@ export interface DecidedAtTheBell extends DecidedForKeeper {
 
 export function ringingTheBell(state: HabitatState): BellItem[] {
   const threads = Object.values(state.threads).flatMap(bellItemsOf);
-  const chores = Object.values(state.porch.chores).map(choreAtTheBell);
+  const chores = choresThatInterrupt(state).map(choreAtTheBell);
   const decided = Object.values(state.porch.decided).map(decidedAtTheBell);
   const inbox = state.porch.inbox;
   if (inbox === undefined || inbox.count === 0) return [...threads, ...chores, ...decided];
   return [...threads, ...chores, ...decided, { kind: "inbox", key: "inbox", count: inbox.count }];
+}
+
+export function choresThatInterrupt(state: HabitatState): HeldChore[] {
+  return Object.values(state.porch.chores).filter((held) => held.tier !== "digest");
 }
 
 export function bellItemsOf(thread: Thread): BellItem[] {

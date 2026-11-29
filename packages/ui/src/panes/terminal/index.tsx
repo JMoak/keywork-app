@@ -213,6 +213,10 @@ function TerminalSlot(props: PaneProps<TerminalSpec>) {
   });
 
   createEffect(() => {
+    if (connected(props.spec, exit())) props.shell.closePane?.(props.id);
+  });
+
+  createEffect(() => {
     keyboard?.homeVersion();
     const live = surface();
     if (live === undefined) return;
@@ -262,14 +266,21 @@ function TerminalSlot(props: PaneProps<TerminalSpec>) {
         {(text) => <p class="kw-terminal-exit">the terminal could not start: {text()}</p>}
       </Show>
       <Show when={exit()}>
-        {(ended) => (
-          <p class="kw-terminal-exit">
-            exited with code {ended().exitCode} · enter starts it again
-          </p>
-        )}
+        {(ended) => <p class="kw-terminal-exit">{endedLine(props.spec, ended())}</p>}
       </Show>
     </div>
   );
+}
+
+export function endedLine(spec: Pick<TerminalSpec, "verb">, ended: PtyExit): string {
+  if (spec.verb !== "connect") return `exited with code ${ended.exitCode} · enter starts it again`;
+  return ended.exitCode === 0
+    ? "connected · enter connects another"
+    : "nothing was connected · enter starts again";
+}
+
+function connected(spec: Pick<TerminalSpec, "verb">, ended: PtyExit | undefined): boolean {
+  return spec.verb === "connect" && ended?.exitCode === 0;
 }
 
 const enter = "\r";

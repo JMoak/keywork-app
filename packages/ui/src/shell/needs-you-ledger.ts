@@ -75,6 +75,16 @@ export function reconcileAsks(
   return { ...ledger, asks };
 }
 
+export function turnsPastAnAsk(ledger: WireLedger, envelopes: readonly BusEnvelope[]): boolean {
+  const asking = new Set([...ledger.asks.values()].map((ask) => ask.sessionId));
+  return envelopes.some(
+    (envelope) =>
+      turnEdges.has(envelope.type) &&
+      envelope.payload.replay !== true &&
+      asking.has(envelope.sessionId),
+  );
+}
+
 export function reconcileChores(
   ledger: WireLedger,
   workspace: string,
@@ -82,17 +92,6 @@ export function reconcileChores(
 ): WireLedger {
   const chores = new Map(needs.map((need) => entryOf(choreWaiting(workspace, need))));
   return { ...ledger, chores };
-}
-
-export function freshAsks(before: WireLedger, after: WireLedger): AskWaiting[] {
-  return [...after.asks.values()].filter((ask) => !before.asks.has(ask.callId));
-}
-
-export function freshChores(before: WireLedger, after: WireLedger): ChoreWaiting[] {
-  return [...after.chores.values()].filter((chore) => {
-    const held = before.chores.get(chore.key);
-    return held === undefined || held.runId !== chore.runId;
-  });
 }
 
 export function reconcileReviews(
@@ -150,6 +149,13 @@ const queueEvents: ReadonlySet<BusEnvelope["type"]> = new Set([
   "session.removed",
   "routine.needs",
   "extension.notice",
+]);
+
+const turnEdges: ReadonlySet<BusEnvelope["type"]> = new Set([
+  "turn.started",
+  "turn.completed",
+  "turn.interrupted",
+  "engine.error",
 ]);
 
 interface DraftLedger {
@@ -323,7 +329,9 @@ function choreWaiting(workspace: string, need: RoutineNeed): ChoreWaiting {
     need: need.kind,
     reason: need.reason,
     runId: need.runId,
-    digest: need.action?.digest ?? null,
+    digest: need.action?.verb === "accept" ? need.action.digest : null,
+    ...(need.action?.verb === "answer" && { asks: true as const }),
+    ...(need.tier !== undefined && { tier: need.tier }),
   };
 }
 

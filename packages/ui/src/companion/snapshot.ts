@@ -48,6 +48,8 @@ export const stateLabels: Readonly<Record<SemanticState, string>> = {
   idle: "idle",
 };
 
+export const repliedLabel = "replied";
+
 export function snapshotFrom(
   creature: CreatureFacts,
   threads: readonly ThreadFacts[],
@@ -58,10 +60,11 @@ export function snapshotFrom(
   const lead = ranked[0];
   const threadState = lead === undefined ? "idle" : stateOf(lead);
   const state = heldChore !== undefined || decided !== undefined ? "porch" : threadState;
+  const crate = state === "back" && lead?.crate === true;
   return {
     creature,
     state,
-    stateLabel: stateLabels[state],
+    stateLabel: state === "back" && !crate ? repliedLabel : stateLabels[state],
     activeThreads: threads.filter((thread) => thread.live || thread.working).length,
     finishedUnseen: threads.filter((thread) => thread.finishedUnseen).length,
     threadId: lead?.id,
@@ -69,7 +72,7 @@ export function snapshotFrom(
     needsYou: lead !== undefined && threadState === "porch" ? bubbleOf(lead) : undefined,
     heldChore,
     ...(decided !== undefined && { decided }),
-    ...(state === "back" && lead?.crate === true && { crate: true }),
+    ...(crate && { crate: true }),
   };
 }
 

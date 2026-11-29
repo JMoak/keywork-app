@@ -25,6 +25,7 @@ export function announcer(): Announcer {
       previous = snapshot;
       if (
         before?.state === snapshot.state &&
+        before.stateLabel === snapshot.stateLabel &&
         before.needsYou?.callId === snapshot.needsYou?.callId &&
         choreKeyOf(before) === choreKeyOf(snapshot)
       ) {

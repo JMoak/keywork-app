@@ -23,7 +23,7 @@ import { toolArts, toolHeight, toolLegend, toolWidth } from "./tools.ts";
 
 export { type FigureArt, type FigureName, figureNames };
 
-export type Doing = "work" | "porch" | "walk" | "nap" | "idle" | "blocked" | "sit";
+export type Doing = "work" | "porch" | "walk" | "wait" | "nap" | "idle" | "blocked" | "sit";
 
 export interface Bearing {
   readonly tool?: ToolTier | undefined;

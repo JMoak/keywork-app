@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
 import type { HostPort, NeedsYouTrigger, OpenedWorkspace } from "../host/port.ts";
-import { fakeClient } from "./client-testing.ts";
+import { fakeClient, noServerAnswers } from "./client-testing.ts";
 import { connectFix } from "./open-failure.tsx";
 
 afterEach(() => {
@@ -85,7 +85,10 @@ function reading(root: string, identity: string, name: string): WorkspaceView {
 }
 
 function harness() {
-  const host = browserHost({ server: { url: "http://127.0.0.1:4770", token: "ticket" } });
+  const host = browserHost({
+    server: { url: "http://127.0.0.1:4770", token: "ticket" },
+    fetch: noServerAnswers,
+  });
   const openHome = vi.fn<NonNullable<HostPort["openHome"]>>(async () => ({
     ok: true,
     opened: opened(homePath),

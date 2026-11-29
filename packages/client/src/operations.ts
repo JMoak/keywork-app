@@ -2,8 +2,11 @@ import type { OperationId } from "@keywork-app/protocol";
 import type { CampaignsClient } from "./campaigns.ts";
 import type { ConsoleClient } from "./client.ts";
 import { creatureProjectOperations } from "./creature-projects.ts";
+import { deliveryOperations } from "./deliveries.ts";
 import { honourOperations } from "./honours.ts";
 import { modelWaitOperations } from "./model-waits.ts";
+import { notificationOperations } from "./notifications.ts";
+import { promiseOperations } from "./promises.ts";
 import { ranchOperations } from "./ranch.ts";
 import { sceneOperations } from "./scenes.ts";
 import { showOperations } from "./show.ts";
@@ -28,6 +31,9 @@ export const operationOfMethod = {
   ...sceneOperations,
   ...honourOperations,
   ...modelWaitOperations,
+  ...notificationOperations,
+  ...promiseOperations,
+  ...deliveryOperations,
   document: "getDocument",
   events: "streamEvents",
   sessions: "listSessions",

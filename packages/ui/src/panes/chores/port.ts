@@ -9,7 +9,6 @@ import {
   choreNeedSchema,
   choreRowSchema,
   creatureRowSchema,
-  type NotificationSettings,
   type RunRow,
   runRowSchema,
 } from "./wire.ts";
@@ -39,7 +38,6 @@ export interface ChoresPort {
   remove(creature: string, id: string): Promise<Answer<ChoreRow>>;
   mintHook(creature: string, id: string): Promise<Answer<MintedHook>>;
   needsYou(): Promise<Answer<readonly ChoreNeed[]>>;
-  notificationSettings(): Promise<NotificationSettings | undefined>;
 }
 
 export const runsShown = 20;
@@ -79,7 +77,6 @@ export function choresOverFetch(fetch: Fetch): ChoresPort {
       exchange(chorePath(creature, id), sending("DELETE"), removedBody, (body) => body.removed),
     mintHook: (creature, id) =>
       exchange(`${chorePath(creature, id)}/hook`, sending("POST"), hookBody, (body) => body),
-    notificationSettings: async () => undefined,
   };
 }
 

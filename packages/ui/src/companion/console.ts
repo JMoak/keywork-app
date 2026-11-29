@@ -9,7 +9,12 @@ import {
   houseOffsetMinutes,
 } from "../panes/stead/habitat.ts";
 import { answerHeldAsk, askingRun } from "../shell/answer-ask.ts";
-import { type DecidedForYou, type NeedsYouItem, pendingAsksAmong } from "../shell/needs-you.ts";
+import {
+  type DecidedForYou,
+  failedSessionsAmong,
+  type NeedsYouItem,
+  pendingAsksAmong,
+} from "../shell/needs-you.ts";
 import { needsYouCount } from "../shell/needs-you-ledger.ts";
 import type { SessionStore } from "../shell/session-store.ts";
 import { announcer } from "./announce.ts";
@@ -39,6 +44,7 @@ export interface CompanionConsoleSeams {
   chores?: (() => readonly RoutineNeed[]) | undefined;
   decided?: (() => readonly DecidedForYou[]) | undefined;
   needsYou?: (() => readonly NeedsYouItem[]) | undefined;
+  quiet?: (() => boolean) | undefined;
   creatures?: HabitatSeams["creatures"];
   openChores?: (() => void) | undefined;
   acceptChore?: ((chore: ChoreAccept) => Promise<string | undefined>) | undefined;
@@ -47,6 +53,11 @@ export interface CompanionConsoleSeams {
   hatch?: (() => void) | undefined;
   creature?: ConsoleClient["creature"] | undefined;
   now?: () => number;
+}
+
+export function withoutItsBubble(snapshot: CompanionSnapshot): CompanionSnapshot {
+  const { decided: _held, ...waiting } = snapshot;
+  return { ...waiting, needsYou: undefined, heldChore: undefined };
 }
 
 export function followCompanion(seams: CompanionConsoleSeams): void {
@@ -60,6 +71,7 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
     asks: needsYou === undefined ? undefined : () => pendingAsksAmong(needsYou()),
     chores: seams.chores,
     decided: seams.decided,
+    failed: needsYou === undefined ? undefined : () => failedSessionsAmong(needsYou()),
     creatures: seams.creatures,
     feed: seams.feed,
     now,
@@ -127,15 +139,17 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
       team: team(),
       steadOut: seams.stead?.shown() ?? false,
     };
-    const key = JSON.stringify(snapshot);
+    const quiet = seams.quiet?.() === true;
+    const shown = quiet ? withoutItsBubble(snapshot) : snapshot;
+    const key = JSON.stringify(shown);
     if (key === published) return;
     published = key;
     latest = snapshot;
-    seams.host.publish(snapshot);
+    seams.host.publish(shown);
     if (snapshot.needsYou?.callId !== undefined && snapshot.threadId !== undefined) {
       void seams.store.open(snapshot.threadId);
     }
-    const said = announce.next(snapshot);
+    const said = quiet ? undefined : announce.next(shown);
     if (said !== undefined) seams.say(said.text);
   });
 

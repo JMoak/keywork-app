@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  askNotice,
-  askReason,
   compareNeedsYou,
   dismissible,
   dismissNotice,
   type NeedsYouItem,
   orderNeedsYou,
-  risingEdge,
   urgency,
 } from "./needs-you.ts";
 import { airlockItem, askItem, failedItem, inboxItem } from "./needs-you-testing.ts";
@@ -78,32 +75,5 @@ describe("the needs-you words", () => {
     );
     expect(dismissNotice(failedItem("s4"))).toBe("dismissed · the transcript keeps the failure");
     expect(dismissNotice(inboxItem("m1"))).toBe("dismissed · the memory pane still holds it");
-  });
-
-  it("builds the ask toast the tray has always sent", () => {
-    expect(askNotice(askItem("c1"), "refactor-permissions")).toEqual({
-      title: "refactor-permissions",
-      body: askReason,
-      trigger: { kind: "ask", workspace: "C:/work", sessionId: "s1", callId: "c1" },
-    });
-    expect(askReason).toBe("needs you · ask");
-  });
-});
-
-describe("the memory inbox rising edge", () => {
-  it("fires once when the count crosses the threshold and stays quiet above it", () => {
-    const crossed = risingEdge();
-    expect(crossed(0)).toBe(false);
-    expect(crossed(2)).toBe(false);
-    expect(crossed(3)).toBe(true);
-    expect(crossed(4)).toBe(false);
-    expect(crossed(5)).toBe(false);
-  });
-
-  it("re-arms once the count drops below the threshold", () => {
-    const crossed = risingEdge();
-    expect(crossed(3)).toBe(true);
-    expect(crossed(2)).toBe(false);
-    expect(crossed(3)).toBe(true);
   });
 });

@@ -8,18 +8,25 @@ import type {
   CreatureLedgerEntry,
   CreatureSummary,
   DenyReason,
+  PendingAsk,
   PermissionRule,
   SessionRow,
 } from "@keywork-app/protocol";
 import { cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { stripLine } from "../../chrome/needs-you-strip.tsx";
 import { createCompanionController } from "../../companion/floating.ts";
 import { keymapFromConfig } from "../../keys/index.ts";
 import { answersNeverWait } from "../../page/ask-card-guard-testing.ts";
 import { stopAskingWhy } from "../../page/ask-card-why.ts";
+import { inertGarden, type MemoryStore } from "../../shell/memory-store.ts";
 import { type ChoreWaiting, choreAcceptedLine, type NeedsYouItem } from "../../shell/needs-you.ts";
-import type { NeedsYouQueue } from "../../shell/needs-you-queue.ts";
+import {
+  createNeedsYouQueue,
+  createWaiting,
+  type NeedsYouQueue,
+} from "../../shell/needs-you-queue.ts";
 import { decidedItem } from "../../shell/needs-you-testing.ts";
 import { createSessionReads } from "../../shell/session-reads.ts";
 import { morningTriage } from "../chores/testing.ts";
@@ -147,9 +154,7 @@ describe("the stead pane", () => {
     ]);
     await settle();
     const bubble = container.querySelector(".kw-stead-bubble");
-    expect(bubble?.querySelector(".kw-stead-bubble-title")?.textContent).toBe(
-      "fix the flaky trash test",
-    );
+    expect(bubble?.querySelector(".kw-stead-bubble-title")?.textContent).toBe("reviewer");
     expect(bubble?.querySelector(".kw-stead-bubble-line")?.textContent).toMatch(
       /^asks to run .*trash\.test\.ts$/,
     );
@@ -169,6 +174,49 @@ describe("the stead pane", () => {
     expect(stead.answered.at(-1)).toEqual(["c1", "denied", undefined, "unsafe"]);
     fireEvent.click(bubble?.querySelector(".kw-stead-bubble-open") as Element);
     expect(stead.opened).toEqual(["t1"]);
+  });
+
+  it("shows no question in the strip or at the porch once the engine lists nothing waiting", async () => {
+    const waited: PendingAsk = {
+      sessionId: "t1",
+      callId: "c1",
+      tool: "bash",
+      arguments: { command: "bun test --silent" },
+      askedAt: minutesAgo(9),
+      carried: true,
+    };
+    const stead = steadHarness({
+      summaries: [row("t1", "fix the flaky trash test", "reviewer")],
+      pending: [waited],
+    });
+    const { container } = mount(stead);
+    const strip = () => {
+      const queue = stead.shell.needsYou?.queue;
+      return stripLine({
+        shown: true,
+        count: queue?.count() ?? 0,
+        head: queue?.head(),
+        paneOpen: false,
+        hint: "",
+        where: () => "",
+      });
+    };
+    await settle();
+    expect(strip()?.count).toBe("1 needs you");
+    expect(container.querySelector(".kw-stead-bubble-line")?.textContent).toBe(
+      "asks to run bun test --silent",
+    );
+
+    stead.pending.length = 0;
+    stead.emit([
+      envelope(9, "t1", "turn.started", {
+        userText: "The keeper answered the question that waited while the engine was stopped.",
+        origin: { kind: "external", client: "porch" },
+      }),
+    ]);
+    await settle();
+    expect(strip()).toBeUndefined();
+    expect(container.querySelector(".kw-stead-bubble")).toBeNull();
   });
 
   it("stands a creature at the porch for its question waiting in a bound project, and answers it on that project's server", async () => {
@@ -215,9 +263,7 @@ describe("the stead pane", () => {
       expect(shown).not.toBeNull();
       return shown as Element;
     });
-    expect(bubble.querySelector(".kw-stead-bubble-title")?.textContent).toBe(
-      "run the orchard tests",
-    );
+    expect(bubble.querySelector(".kw-stead-bubble-title")?.textContent).toBe("reviewer");
     expect(bubble.querySelector(".kw-stead-bubble-line")?.textContent).toMatch(
       /^asks to run .*trash\.test\.ts$/,
     );
@@ -301,6 +347,7 @@ interface Staging {
   summaries?: SessionRow[];
   projections?: Record<string, SessionProjection>;
   waiting?: NeedsYouItem[];
+  pending?: PendingAsk[];
 }
 
 function steadHarness(staging: Staging) {
@@ -317,7 +364,15 @@ function steadHarness(staging: Staging) {
     const overturned: string[] = [];
     const dismissed: string[] = [];
     const [items] = createSignal<readonly NeedsYouItem[]>(staging.waiting ?? []);
+    const pending = staging.pending ?? [];
     const base = overviewShell({ summaries: summaries() }).shell;
+    const feed: ShellSeams["feed"] = {
+      ...base.feed,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
     const store = {
       ...base.store,
       state: {
@@ -344,7 +399,7 @@ function steadHarness(staging: Staging) {
         return "settled";
       },
     };
-    const queue: NeedsYouQueue = {
+    const staged: NeedsYouQueue = {
       items,
       count: () => items().length,
       head: () => items()[0],
@@ -354,8 +409,8 @@ function steadHarness(staging: Staging) {
         return "dismissed";
       },
       attach: () => () => undefined,
-      onArrival: () => () => undefined,
     };
+    const queue = staging.pending === undefined ? staged : followingTheEngine(pending, feed);
     const client = {
       ...base.client,
       creatures: async () => creatures,
@@ -375,13 +430,7 @@ function steadHarness(staging: Staging) {
       keys,
       sessions: { ...base.sessions, openSession: (id) => void opened.push(id) },
       openPane: (spec) => void panes.push(spec.kind),
-      feed: {
-        ...base.feed,
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      },
+      feed,
       needsYou: {
         queue,
         reads: createSessionReads(),
@@ -394,8 +443,25 @@ function steadHarness(staging: Staging) {
     const emit = (envelopes: readonly BusEnvelope[]): void => {
       for (const listener of listeners) listener(envelopes);
     };
-    return { shell, opened, loaded, panes, answered, overturned, dismissed, emit };
+    return { shell, opened, loaded, panes, answered, overturned, dismissed, pending, emit };
   });
+}
+
+function followingTheEngine(pending: readonly PendingAsk[], feed: ShellSeams["feed"]) {
+  const queue = createNeedsYouQueue();
+  queue.attach(
+    createWaiting({
+      workspace: "C:/work",
+      feed,
+      asks: async () => [...pending],
+      memory: {
+        state: { garden: inertGarden, loaded: true },
+        refresh: async () => undefined,
+      } as unknown as Pick<MemoryStore, "state" | "refresh">,
+      sessionName: (sessionId) => sessionId,
+    }),
+  );
+  return queue;
 }
 
 function mount(stead: ReturnType<typeof steadHarness>) {

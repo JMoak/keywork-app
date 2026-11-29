@@ -127,9 +127,16 @@ export type RibbonTier = 0 | 1 | 2 | 3;
 
 export type MonumentTier = 0 | 1 | 2;
 
+export const porchMarks = ["bell", "note"] as const;
+
+export type PorchMark = (typeof porchMarks)[number];
+
+export type BellState = "still" | "ringing" | "wrapped";
+
 export interface HouseSpec {
   readonly lit: boolean;
-  readonly ringing: boolean;
+  readonly bell: BellState;
+  readonly note: boolean;
   readonly vane: boolean;
   readonly tree: boolean;
   readonly smoke: boolean;

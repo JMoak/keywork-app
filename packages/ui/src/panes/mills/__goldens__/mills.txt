@@ -2,7 +2,7 @@
   mill · model                     health     held                   classes        license                USD/M in/out
   moak-main                                   2 mills
 █   ollama 0.40.14 :11434          up         2 loaded · 3 installed
-█     qwen3.8-27b                  up         loaded                 strong vision  Apache-2.0             0.00/0.00 est
+█     qwen3.8-27b                  up         loaded · 42 tok/s      strong loop vision Apache-2.0             0.00/0.00 est
         bench ollama/qwen3.8-27b · chat · 3 repeats of 6 turns
         server ollama 0.40.14 · fingerprint ollama@0.40.14
         measure                     mean    range
@@ -18,7 +18,7 @@
         fallbacks                   0
 ·     gemma-4-31b preview          up         installed              vision         Gemma · needs ack      0.00/0.00 est
         not strong: needs tool calls and enough context allocated
-        not loop: needs tool calls and enough context allocated and decode measured on this node
+        not loop: needs tool calls and enough context allocated
         not decide: needs a decision endpoint or logprobs
         Gemma is not a permissive license · read its terms, then acknowledge with a
 █     nimble                       up         loaded                 decide         MIT                    0.00/0.00 est
@@ -30,14 +30,14 @@
         connect ECONNREFUSED 100.101.1.20:11434
       qwen3.8-flash-next           down       installed              unprobed       unknown                0.00/0.00 est
   moak-laptop                                 no mill
-        no mill found · install Ollama on port 11434 or llama.cpp on port 9931 here
+        no mill found · connect one, or start Ollama on port 11434, LM Studio on 1234, llama.cpp on 9931 or vLLM on 8000 here
   market road
 █   openrouter                     up         2 models
 █     jev-1.14                     up         served                 decide         proprietary · acked    0.12/0.00
 █     glm-5                        up         served                 unprobed       unknown                unknown
 policy · Wren · c next creature
    strong  inherit                     from the workspace, then you, then the bot's model
-   loop    ollama/qwen3.8-27b          on moak-main · lacks decode measured on this node
+   loop    ollama/qwen3.8-27b          on moak-main
    decide  openrouter/jev-1.14         on the market road
    vision  inherit                     from the workspace, then you, then the bot's model
 read only here · change it in Wren's profile with o

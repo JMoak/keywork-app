@@ -49,6 +49,17 @@ export const meetActs: readonly StageAct[] = [
 ];
 export const conversationActs: readonly StageAct[] = [onEnter("opens its conversation")];
 export const connectActs: readonly StageAct[] = [onEnter("connects a model"), onEsc("later")];
+export const chooseActs: readonly StageAct[] = [
+  {
+    keys: [
+      { key: "↑", verb: "up", spoken: "the model before" },
+      { key: "↓", verb: "down", spoken: "the next model" },
+    ],
+    words: "model",
+  },
+  onEnter("picks it"),
+  onEsc("later"),
+];
 export const closeActs: readonly StageAct[] = [onEnter("closes")];
 
 export function keysLine(acts: readonly StageAct[]): string {
@@ -139,6 +150,18 @@ export function workshopRefusedLine(detail: string): string {
 export function threadWaitsLine(refusal?: string): string {
   const line = "introduces itself once a model is connected";
   return refusal === undefined ? line : `${line} · ${refusal}`;
+}
+
+export const chooseModelLine = "which model should it talk on?";
+
+export const narrowModelsField = "type to narrow";
+
+export function moreModelsLine(more: number): string {
+  return `${more} more`;
+}
+
+export function noModelMatches(typed: string): string {
+  return `nothing matches ${typed}`;
 }
 
 export function threadRefusedLine(detail: string): string {

@@ -1,4 +1,4 @@
-import { type HelperSpawn, processSpawn } from "./port.ts";
+import { type HelperPort, type HelperSpawn, openHelper, processSpawn } from "./port.ts";
 
 export interface HelperLaunch {
   readonly command: string;
@@ -27,6 +27,21 @@ export function helperLaunch(
 
 export function launchSpawn(launch: HelperLaunch): HelperSpawn {
   return processSpawn(launch.command, launch.args, launch.env);
+}
+
+export type HelperOpener = () => Promise<HelperPort | undefined>;
+
+export function helperOpener(
+  path: string | undefined,
+  spawnOf: (launch: HelperLaunch) => HelperSpawn = launchSpawn,
+): HelperOpener | undefined {
+  if (path === undefined || path.trim() === "") return undefined;
+  const plan = helperLaunch(path);
+  if (!plan.ok) {
+    console.warn(plan.refusal);
+    return undefined;
+  }
+  return () => openHelper(spawnOf(plan.launch));
 }
 
 export function currentRuntime(): LaunchingRuntime {

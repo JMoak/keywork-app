@@ -1,4 +1,7 @@
+import { type MeshKeys, meshKeyProtections } from "@keywork-app/protocol";
 import { z } from "zod";
+
+export type { MeshKeys };
 
 export const capKinds = [
   "files:read",
@@ -80,11 +83,18 @@ export const pendingPairingSchema = z.object({
 
 export type PendingPairing = z.output<typeof pendingPairingSchema>;
 
+export const meshKeysSchema = z.object({
+  protection: z.enum(meshKeyProtections),
+  store: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+
 export const pairsReadingSchema = z.object({
   claim: z.enum(["unclaimed", "claimed"]),
   owner: z.object({ tailnetId: z.string(), userId: z.string(), claimedAt: z.string() }).nullable(),
   pairs: z.array(pairRecordSchema),
   pending: z.array(pendingPairingSchema),
+  keys: meshKeysSchema.nullish(),
 });
 
 export type PairsReading = z.output<typeof pairsReadingSchema>;
@@ -184,7 +194,12 @@ export const censusPeerSchema = z.object({
   node: z
     .object({ product: z.string(), version: z.string(), pairing: z.enum(["unclaimed", "claimed"]) })
     .nullable(),
-  manifest: z.object({ roles: z.array(z.enum(manifestRoles)) }).nullish(),
+  manifest: z
+    .object({
+      roles: z.array(z.enum(manifestRoles)),
+      keys: z.enum(meshKeyProtections).optional(),
+    })
+    .nullish(),
   endpoint: z.string().nullish(),
 });
 

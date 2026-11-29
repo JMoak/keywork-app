@@ -13,6 +13,7 @@ import {
   type Thread,
   type ToolAtHand,
   threadsOf,
+  type UpkeepQuestion,
 } from "../world/types.ts";
 import { type RepairQuestion, repairOf } from "./repair.ts";
 
@@ -29,7 +30,6 @@ export const semanticOrder: readonly Semantic[] = [
 
 export const staleAfter = {
   working: 30 * minute,
-  blocked: 60 * minute,
   back: 7 * day,
 } as const;
 
@@ -56,7 +56,12 @@ export interface ThreadReading {
   readonly asks: number;
   readonly repair: RepairQuestion | undefined;
   readonly back:
-    | { readonly at: string; readonly preview: string; readonly report: string | undefined }
+    | {
+        readonly at: string;
+        readonly preview: string;
+        readonly report: string | undefined;
+        readonly crate: boolean;
+      }
     | undefined;
 }
 
@@ -70,6 +75,7 @@ export interface CreatureReading {
   readonly carrier: ThreadReading | undefined;
   readonly chore?: HeldChore | undefined;
   readonly question?: ProjectQuestion | undefined;
+  readonly upkeep?: UpkeepQuestion | undefined;
   readonly decided?: DecidedForKeeper | undefined;
   readonly lamps: number;
   readonly lanterns: number;
@@ -88,7 +94,12 @@ export function threadReading(thread: Thread, world: HabitatState, now: number):
     back:
       thread.back === undefined
         ? undefined
-        : { at: thread.back.at, preview: thread.back.preview, report: thread.report },
+        : {
+            at: thread.back.at,
+            preview: thread.back.preview,
+            report: thread.report,
+            crate: thread.back.crate,
+          },
   };
   const askedAt = Object.values(thread.asks)
     .map((ask) => parseTs(ask.askedAt))
@@ -98,9 +109,7 @@ export function threadReading(thread: Thread, world: HabitatState, now: number):
     return { ...base, state: "porch", since: parseTs(thread.failure.at), staleAt: undefined };
   }
   if (thread.failure !== undefined) {
-    const since = parseTs(thread.failure.at);
-    const staleAt = since + staleAfter.blocked;
-    if (now < staleAt) return { ...base, state: "blocked", since, staleAt };
+    return { ...base, state: "blocked", since: parseTs(thread.failure.at), staleAt: undefined };
   }
   if (thread.turn !== undefined) {
     const staleAt = parseTs(thread.turn.lastProgressAt) + staleAfter.working;

@@ -40,7 +40,6 @@ describe("the chores port over the node's routes", () => {
     expect(await port.creatures()).toEqual({ ok: true, value: [wren] });
     expect(await port.chores("wren")).toEqual({ ok: true, value: [morningTriage] });
     expect(await port.runs("wren", "morning-triage")).toEqual({ ok: true, value: morningRuns });
-    expect(await port.notificationSettings()).toBeUndefined();
     expect(seen.map(({ method, path }) => `${method} ${path}`)).toEqual([
       "GET /creatures",
       "GET /creatures/wren/routines",

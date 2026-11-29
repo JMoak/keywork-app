@@ -5,7 +5,7 @@ import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
-import { fakeClient } from "./client-testing.ts";
+import { fakeClient, noServerAnswers } from "./client-testing.ts";
 import { createTiler, refusalNotices, shelfNotices } from "./tiler.ts";
 
 afterEach(() => {
@@ -57,7 +57,10 @@ function press(key: string, modifiers: Partial<KeyboardEventInit> = {}): void {
 async function openWorkspace(): Promise<void> {
   render(() => (
     <App
-      host={browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } })}
+      host={browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      })}
       connect={quietClient}
     />
   ));

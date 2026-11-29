@@ -33,6 +33,7 @@ import {
   type RanchEvent,
 } from "./inputs.ts";
 import {
+  type Back,
   type Creature,
   crateOf,
   type DecidedForKeeper,
@@ -49,6 +50,7 @@ import {
   type ProjectQuestion,
   previewLimit,
   type SessionId,
+  type Shelf,
   type Slug,
   shelvesPerWing,
   type Thread,
@@ -115,7 +117,7 @@ function absorbBus(state: HabitatState, envelope: BusEnvelope): HabitatState {
     case "tool.output":
       return replay ? state : progress(state, id, at);
     case "turn.completed":
-      return replay ? touch(state, id, at) : completeTurn(state, id, envelope.payload.message, at);
+      return replay ? touch(state, id, at) : completeTurn(state, id, envelope.payload, at);
     case "turn.interrupted":
       return replay
         ? touch(state, id, at)
@@ -220,6 +222,10 @@ function absorbBus(state: HabitatState, envelope: BusEnvelope): HabitatState {
     case "creature.worksites":
     case "creature.honours":
     case "creature.scenes":
+    case "creature.promises":
+    case "creature.deliveries":
+    case "creature.talking":
+    case "routine.checked":
     case "model.wait":
     case "workspace.changed":
     case "mesh.listener":
@@ -228,6 +234,10 @@ function absorbBus(state: HabitatState, envelope: BusEnvelope): HabitatState {
     case "mesh.revocation":
     case "mesh.peers":
     case "show.arranged":
+    case "notifications.notice":
+    case "notifications.quiet":
+    case "notifications.digest":
+    case "notifications.settings":
       return state;
     case "extension.notice":
       if (id === "") return state;
@@ -279,8 +289,17 @@ function restChore(
   eventId: number,
   at: string,
 ): HabitatState {
-  const { creature, routineId, sessionId } = finished.run;
-  return finishChore(state, creature, choreOf(routineId), sessionId ?? "", eventId, at);
+  const { creature, routineId, sessionId, delivery } = finished.run;
+  const rested = finishChore(state, creature, choreOf(routineId), sessionId ?? "", eventId, at);
+  return delivery === "delivered" && sessionId !== null ? crateTheRun(rested, sessionId) : rested;
+}
+
+// A chore run's turn names no delivery: the run decides, and says so as it finishes.
+function crateTheRun(state: HabitatState, id: SessionId): HabitatState {
+  const thread = state.threads[id];
+  if (thread?.back === undefined || thread.back.crate) return state;
+  const crated = { ...thread, back: { ...thread.back, crate: true } };
+  return { ...state, threads: { ...state.threads, [id]: crated } };
 }
 
 function workshopChanged(state: HabitatState, change: WorkshopChange, at: string): HabitatState {
@@ -333,6 +352,8 @@ function absorbKeeper(state: HabitatState, notice: KeeperNotice): HabitatState {
   switch (notice.type) {
     case "keeper.viewed":
       return view(state, notice.sessionId, notice.ts);
+    case "keeper.let-go":
+      return notice.sessions.reduce(letFailureGo, state);
     case "keeper.presence":
       return state.keeper.present === notice.present
         ? state
@@ -347,15 +368,47 @@ function absorbKeeper(state: HabitatState, notice: KeeperNotice): HabitatState {
       return { ...state, porch: { ...state.porch, decided: standingOf(notice.standing) } };
     case "keeper.questions":
       return { ...state, porch: { ...state.porch, questions: askedOf(notice.questions) } };
+    case "keeper.upkeep":
+      return {
+        ...state,
+        porch: {
+          ...state.porch,
+          upkeep: Object.fromEntries(notice.questions.map((asked) => [asked.id, asked])),
+        },
+      };
     case "keeper.routines":
       return postBoard(state, notice.creature, notice.routines, notice.ts);
     case "keeper.show":
       return withSettings(state, notice.settings, notice.ts);
+    case "keeper.deliveries":
+      return {
+        ...state,
+        storehouse: {
+          ...state.storehouse,
+          delivered: neverFewer(state.storehouse.delivered, notice.delivered),
+          kept: { shelved: notice.shelved, unopened: notice.unopened },
+        },
+      };
+    case "keeper.mills":
+      return buildMills(
+        millsStanding(state, notice.node, notice.servers),
+        notice.node,
+        notice.servers,
+        notice.ts,
+      );
     case "keeper.attend":
       return withYard(state, (yard) =>
         attend(yard, { id: notice.id, kind: notice.kind, at: parseTs(notice.ts) }),
       );
   }
+}
+
+function neverFewer(
+  held: Readonly<Record<Slug, number>>,
+  counted: Readonly<Record<Slug, number>>,
+): Readonly<Record<Slug, number>> {
+  const grown = Object.entries(counted).filter(([slug, count]) => count > (held[slug] ?? 0));
+  return grown.length === 0 ? held : { ...held, ...Object.fromEntries(grown) };
 }
 
 function postBoard(
@@ -411,7 +464,8 @@ function heldChoresOf(needs: readonly RoutineNeed[]): Record<string, HeldChore> 
         reason: need.reason,
         runId: need.runId,
         since: need.since ?? undefined,
-        digest: need.action?.digest,
+        digest: need.action?.verb === "accept" ? need.action.digest : undefined,
+        ...(need.tier !== undefined && { tier: need.tier }),
       },
     ]),
   );
@@ -541,14 +595,19 @@ function endTurn(thread: Thread, at: string): Thread {
 function completeTurn(
   state: HabitatState,
   id: SessionId,
-  message: Message,
+  { message, delivery }: EnginePayloads["turn.completed"],
   at: string,
 ): HabitatState {
   const before = state.threads[id];
   const completed = withThread(state, id, at, (thread) => ({
     ...endTurn(thread, at),
     failures: 0,
-    back: { at, preview: previewOf(message), changes: thread.changes },
+    back: {
+      at,
+      preview: previewOf(message),
+      changes: thread.changes,
+      crate: typeof delivery === "string",
+    },
   }));
   if (before?.turn === undefined || hasLandmark(state, "well")) return completed;
   if (!throughTheNight(parseTs(before.turn.startedAt), parseTs(at), state.house.offsetMinutes))
@@ -760,19 +819,25 @@ function view(state: HabitatState, id: SessionId, at: string): HabitatState {
     ...current,
     viewedAt: at,
     back: undefined,
-    failure: undefined,
   }));
   if (crate === undefined) return viewed;
-  return shelve(viewed, thread, crate.changes.length, at);
+  return shelve(viewed, thread, crate, at);
 }
 
-function shelve(state: HabitatState, thread: Thread, changes: number, at: string): HabitatState {
-  const shelf = {
+function letFailureGo(state: HabitatState, id: SessionId): HabitatState {
+  const thread = state.threads[id];
+  if (thread?.failure === undefined) return state;
+  return { ...state, threads: { ...state.threads, [id]: { ...thread, failure: undefined } } };
+}
+
+function shelve(state: HabitatState, thread: Thread, crate: Back, at: string): HabitatState {
+  const shelf: Shelf = {
     thread: thread.id,
     creature: thread.creature,
     title: thread.title,
+    report: (thread.report ?? crate.preview).trim(),
     deliveredAt: at,
-    changes,
+    changes: crate.changes.length,
   };
   const shelves = [...state.storehouse.shelves, shelf];
   const kept = shelves.slice(-shelvesPerWing);
@@ -782,7 +847,7 @@ function shelve(state: HabitatState, thread: Thread, changes: number, at: string
   const grown = wings > state.storehouse.wings;
   const stocked: HabitatState = {
     ...state,
-    storehouse: { shelves: kept, folded, wings },
+    storehouse: { ...state.storehouse, shelves: kept, folded, wings },
   };
   const noted = happen(
     stocked,
@@ -987,6 +1052,22 @@ function buildMills(
   let current = state;
   for (const server of servers) current = buildMill(current, node, server, at);
   return current;
+}
+
+function millsStanding(
+  state: HabitatState,
+  node: NodeId,
+  servers: readonly MillSummary[],
+): HabitatState {
+  const listed = new Set(servers.map((server) => `${node}/${server.id}`));
+  const gone = Object.values(state.mills).filter(
+    (mill) => mill.parcel === node && !listed.has(mill.id),
+  );
+  if (gone.length === 0) return state;
+  const standing = Object.entries(state.mills).filter(
+    ([id]) => !gone.some((mill) => mill.id === id),
+  );
+  return { ...state, mills: Object.fromEntries(standing) };
 }
 
 function buildMill(

@@ -123,20 +123,54 @@ export const opensItWord = "opens it";
 export const opensChoresWord = "opens the chore board";
 export const opensMemoryWord = "opens the memory pane";
 
-export const temperamentChoices: Readonly<Record<string, string>> = Object.fromEntries(
-  temperaments.map((temperament, index) => [String(index + 1), temperamentWords[temperament]]),
-);
-
-export function temperamentOfChoice(key: string): Temperament | undefined {
-  return temperaments[Number(key) - 1];
+export interface HeldTemperaments {
+  temperament?: Temperament | undefined;
+  range?: readonly Temperament[] | undefined;
+  manner?: Temperament | undefined;
 }
 
-export function choiceOfTemperament(temperament: Temperament | undefined): string | undefined {
-  return temperament === undefined ? undefined : String(temperaments.indexOf(temperament) + 1);
+export function rangeOf(held: HeldTemperaments): readonly Temperament[] {
+  return held.range ?? temperaments;
+}
+
+export function alsoWords(held: HeldTemperaments): string | undefined {
+  const others = (held.range ?? []).filter((each) => each !== held.temperament);
+  const words = others.map((each) => temperamentWords[each]);
+  const last = words.pop();
+  if (last === undefined) return undefined;
+  return words.length === 0 ? `also ${last}` : `also ${words.join(", ")} or ${last}`;
+}
+
+export function forNowWords(held: HeldTemperaments): string | undefined {
+  const { manner, temperament } = held;
+  return manner === undefined || manner === temperament
+    ? undefined
+    : `${temperamentWords[manner]} for now`;
+}
+
+export function temperamentChoices(range: readonly Temperament[]): Record<string, string> {
+  return Object.fromEntries(
+    range.map((temperament, index) => [String(index + 1), temperamentWords[temperament]]),
+  );
+}
+
+export function temperamentOfChoice(
+  range: readonly Temperament[],
+  key: string,
+): Temperament | undefined {
+  return range[Number(key) - 1];
+}
+
+export function choiceOfTemperament(
+  range: readonly Temperament[],
+  temperament: Temperament | undefined,
+): string | undefined {
+  const at = temperament === undefined ? -1 : range.indexOf(temperament);
+  return at === -1 ? undefined : String(at + 1);
 }
 
 export function temperamentQuestion(name: string): string {
-  return `temperament for ${name}`;
+  return `favourite temperament for ${name}`;
 }
 
 export function temperamentChangedLine(temperament: Temperament): string {
@@ -324,9 +358,10 @@ export function resumedLine(count: number): string {
 
 export const renamePlaceholder = "a plain name · short, pronounceable, one or two syllables";
 export const renameLabel = "name";
-export const modelLabel = "provider/model";
-export const modelPlaceholder = "provider/model · empty inherits";
-export const badModelReference = "a model is provider/model, or empty to inherit";
+
+export function modelClassLine(modelClass: ModelClass, now: string): string {
+  return `${modelClass} · now ${now}`;
+}
 export const badName = "a name is one to sixty-four characters";
 
 export function skinQuestion(name: string): string {

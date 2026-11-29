@@ -5,6 +5,7 @@ import {
   hostChannels,
   type KeybindingsReading,
   type KeybindingsWatch,
+  type MainFault,
   type PtyExit,
   type PtyOpened,
   ptyChannels,
@@ -156,6 +157,10 @@ function consoleHost() {
     pty,
     onUpdateReady: subscribe(hostChannels.updateReady),
     acceptUpdate: () => ipcRenderer.invoke(hostChannels.acceptUpdate),
+    onMainFault: subscribe<MainFault>(hostChannels.mainFault),
+    standingMainFault: () =>
+      ipcRenderer.invoke(hostChannels.standingMainFault) as Promise<MainFault | undefined>,
+    putMainFaultAway: () => ipcRenderer.invoke(hostChannels.putMainFaultAway) as Promise<void>,
     surroundings: {
       read: () => ipcRenderer.invoke(hostChannels.surroundings) as Promise<Surroundings>,
       onChange: subscribe<Surroundings>(hostChannels.surroundingsChanged),

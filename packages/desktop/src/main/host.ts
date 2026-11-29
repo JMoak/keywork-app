@@ -263,7 +263,7 @@ export function registerHostHandlers(
   ipc.handle(hostChannels.notify, (event, notice: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window === null || !isNotice(notice)) return false;
-    if (!shouldNotify(notice.trigger, window.isFocused())) return false;
+    if (!shouldNotify(window.isFocused())) return false;
     return showToast(notice, () => {
       desktop.focusWindow(window.id);
       window.webContents.send(hostChannels.notificationActivated, notice.trigger);

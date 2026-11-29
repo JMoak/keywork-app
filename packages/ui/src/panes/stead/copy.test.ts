@@ -28,9 +28,9 @@ describe("the stead's words", () => {
     expect(bubbleLine(thread({ failure: { at: at(1), eventId: 1, message: "boom" } }))).toBe(
       "blocked",
     );
-    expect(bubbleLine(thread({ back: { at: at(1), preview: "done", changes: [] } }))).toBe(
-      "finished",
-    );
+    expect(
+      bubbleLine(thread({ back: { at: at(1), preview: "done", changes: [], crate: true } })),
+    ).toBe("finished");
     expect(bubbleLine(thread({}))).toBe("question");
   });
 
@@ -69,10 +69,10 @@ describe("the stead's words", () => {
             },
           };
     expect(tell(reported, thread({ title: "docs index" }))).toBe(
-      "Finished docs index at 11:55. The result is on the porch, not yet opened: Indexed 14 docs; two links dangle. Delivery: unknown.",
+      "Finished docs index at 11:55. The result is on the porch, not yet opened: Indexed 14 docs; two links dangle.",
     );
     expect(tell(reading("back"), thread({ title: "docs index" }))).toBe(
-      "Finished docs index at 11:55. The result is on the porch, not yet opened: wrote INDEX.md Delivery: unknown.",
+      "Finished docs index at 11:55. The result is on the porch, not yet opened: wrote INDEX.md",
     );
     expect(
       tell(
@@ -136,7 +136,9 @@ function reading(state: CreatureReading["state"]): CreatureReading {
       asks: state === "porch" ? 1 : 0,
       repair: undefined,
       back:
-        state === "back" ? { at: at(5), preview: "wrote INDEX.md", report: undefined } : undefined,
+        state === "back"
+          ? { at: at(5), preview: "wrote INDEX.md", report: undefined, crate: true }
+          : undefined,
     },
     lamps: state === "working" ? 1 : 0,
     lanterns: 0,

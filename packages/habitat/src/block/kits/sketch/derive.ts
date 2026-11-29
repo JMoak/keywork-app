@@ -25,6 +25,7 @@ export interface SketchColours {
   readonly chalk: string;
   readonly smoke: string;
   readonly trim?: string;
+  readonly trimLo?: string;
   readonly gold?: string;
   readonly hues: readonly string[];
   readonly sky: readonly string[];
@@ -79,7 +80,7 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     smoke: base.smoke,
     trim,
     trimHi: toward(trim, paper, 0.4),
-    trimLo: toward(trim, ink, 0.42),
+    trimLo: base.trimLo ?? toward(trim, ink, 0.42),
     gold: reward,
     goldHi: toward(reward, paper, 0.55),
     goldDk: toward(reward, ink, 0.38),

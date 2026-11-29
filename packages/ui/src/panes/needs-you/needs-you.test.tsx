@@ -250,7 +250,6 @@ function deskHarness(staging: DeskStaging) {
         return "dismissed";
       },
       attach: () => () => undefined,
-      onArrival: () => () => undefined,
     };
     const store = {
       ...base.store,

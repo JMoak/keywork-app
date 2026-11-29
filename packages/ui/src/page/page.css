@@ -172,6 +172,11 @@
   font-weight: 400;
   color: var(--kw-text-dim);
 }
+.kw-user-answer {
+  font-family: var(--kw-font-mono);
+  font-weight: 400;
+  color: var(--kw-text-mid);
+}
 .kw-forgotten {
   margin-left: 1ch;
   font-family: var(--kw-font-mono);

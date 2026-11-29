@@ -55,6 +55,7 @@ export interface Sprite {
   readonly phase: number;
   readonly rest: number | undefined;
   readonly ramp?: RampKey;
+  readonly meaning?: string;
 }
 
 export type Part = { readonly box: Box } | { readonly sprite: Sprite };

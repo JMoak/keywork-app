@@ -80,6 +80,32 @@
   white-space: nowrap;
 }
 
+.kw-creature-facts dd[data-fact="chat-only"] > span:first-child,
+.kw-creature-facts dd[data-fact="temperament"] > span:first-child {
+  white-space: normal;
+}
+
+.kw-creature-facts dd[data-fact="temperament"] {
+  flex-wrap: wrap;
+}
+
+.kw-creature-facts dd[data-fact="temperament"] > span:first-child {
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.kw-creature-facts dd[data-fact="temperament"] > span:first-child > span {
+  display: inline-block;
+}
+
+.kw-creature-facts .kw-creature-also {
+  color: var(--kw-text-dim);
+}
+
+.kw-creature-facts .kw-creature-for-now {
+  color: var(--kw-text);
+}
+
 .kw-creature-facts dd[data-health="down"],
 .kw-creature-facts dd[data-health="unresponsive"] {
   color: var(--kw-error);

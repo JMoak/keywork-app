@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import {
   type HelperGrant,
   type HelperInput,
+  type HelperRefusal,
   type HelperReleased,
   type HelperReply,
   type HelperRequest,
@@ -33,9 +34,13 @@ export interface HelperStopped {
   readonly ms: number;
 }
 
+export type HelperGranted =
+  | { readonly granted: true }
+  | { readonly granted: false; readonly reason: HelperRefusal | "silent" };
+
 export interface HelperPort {
   readonly impl: string;
-  grant(grant: HelperGrant): Promise<boolean>;
+  grant(grant: HelperGrant): Promise<HelperGranted>;
   input(input: HelperInput): void;
   releaseAll(): Promise<HelperReleased | undefined>;
   stop(): Promise<HelperStopped>;
@@ -95,25 +100,26 @@ export async function openHelper(
   const send = (request: HelperRequest): void => {
     if (!gone) child.write(helperLine(request));
   };
-  const awaitReply = <Kind extends HelperReply["kind"]>(
-    kind: Kind,
+  const awaitReply = <Answer>(
+    answerIn: (reply: HelperReply) => Answer | undefined,
     withinMs: number,
-  ): Promise<Extract<HelperReply, { kind: Kind }> | undefined> =>
+  ): Promise<Answer | undefined> =>
     new Promise((resolve) => {
-      const done = (reply: Extract<HelperReply, { kind: Kind }> | undefined): void => {
+      const done = (answer: Answer | undefined): void => {
         clearTimeout(timer);
         listeners.delete(listener);
-        resolve(reply);
+        resolve(answer);
       };
       const listener = (reply: HelperReply): void => {
-        if (reply.kind === kind) done(reply as Extract<HelperReply, { kind: Kind }>);
+        const answer = answerIn(reply);
+        if (answer !== undefined) done(answer);
       };
       const timer = setTimeout(() => done(undefined), withinMs);
       listeners.add(listener);
       void child.exited.then(() => done(undefined));
     });
 
-  const hello = awaitReply("hello", helperHelloTimeoutMs);
+  const hello = awaitReply(ofKind("hello"), helperHelloTimeoutMs);
   send({ v: helperProtocolVersion, kind: "hello", versions: [helperProtocolVersion] });
   const greeted = await hello;
   if (greeted === undefined || greeted.version !== helperProtocolVersion) {
@@ -123,7 +129,7 @@ export async function openHelper(
 
   const releaseAll = async (): Promise<HelperReleased | undefined> => {
     if (gone) return undefined;
-    const released = awaitReply("released", releaseWaitMs);
+    const released = awaitReply(ofKind("released"), releaseWaitMs);
     send({ v: helperProtocolVersion, kind: "release-all" });
     const reply = await released;
     return reply === undefined ? undefined : { keys: reply.keys, buttons: reply.buttons };
@@ -132,9 +138,9 @@ export async function openHelper(
   return {
     impl: greeted.impl,
     grant: async (grant) => {
-      const granted = awaitReply("granted", helperHelloTimeoutMs);
+      const answered = awaitReply(grantAnswerFor(grant.grantId), helperHelloTimeoutMs);
       send({ v: helperProtocolVersion, kind: "grant", ...grant });
-      return (await granted)?.grantId === grant.grantId;
+      return (await answered) ?? { granted: false, reason: "silent" };
     },
     input: (input) => send({ v: helperProtocolVersion, ...input }),
     releaseAll,
@@ -154,6 +160,23 @@ export async function openHelper(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+  };
+}
+
+function ofKind<Kind extends HelperReply["kind"]>(
+  kind: Kind,
+): (reply: HelperReply) => Extract<HelperReply, { kind: Kind }> | undefined {
+  return (reply) =>
+    reply.kind === kind ? (reply as Extract<HelperReply, { kind: Kind }>) : undefined;
+}
+
+// A refusal that names no input is the helper's answer to the grant itself.
+function grantAnswerFor(grantId: string): (reply: HelperReply) => HelperGranted | undefined {
+  return (reply) => {
+    if (reply.kind === "granted" && reply.grantId === grantId) return { granted: true };
+    if (reply.kind === "refused" && reply.seq === undefined)
+      return { granted: false, reason: reply.reason };
+    return undefined;
   };
 }
 

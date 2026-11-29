@@ -1,3 +1,4 @@
+import { raisedEye } from "../../camera.ts";
 import type { Construction, Glow } from "../../kit.ts";
 import type { HallSpec, LaneAxis, LaneSpec, MapKit, SignpostSpec } from "../../map/kit.ts";
 import type { Part, RampKey, Side } from "../../model.ts";
@@ -173,44 +174,73 @@ function slabTop(style: SketchStyle): Paint {
 function signpost(style: SketchStyle, spec: SignpostSpec): Construction {
   const text = postName(spec.name);
   const half = Math.max(5, Math.ceil((text.length * 4 + 3) / 2));
-  const wood: Role = style.piers ? "trimLo" : "woodDk";
+  const look = signLook(style, spec.night);
+  const clearOfTheNameBelow = Math.ceil(half * raisedEye);
+  const upper = lowerBoardTop + clearOfTheNameBelow;
   const post = (y0: number, y1: number): Part =>
-    box(-1, 1, y0, y1, -1, 1, { sides: () => filled(wood), top: filled(wood) });
+    box(-1, 1, y0, y1, -1, 1, { sides: () => filled(look.post), top: filled(look.post) });
   const named = (facing: readonly Side[]): SidePaint => {
     return (side, width, height) =>
       facing.includes(side)
-        ? painted(`signpost|${style.piers}|${text}`, width, height, signBoard(style, text))
-        : filled(boardRole(style));
+        ? painted(
+            `signpost|${style.piers}|${spec.night}|${text}`,
+            width,
+            height,
+            signBoard(look, text),
+          )
+        : filled(look.board);
   };
   return {
     parts: [
-      post(0, 14),
-      box(-half, half, 14, 21, -1, 1, { sides: named(["pz", "nz"]), top: filled(wood) }),
-      box(-1, 1, 21, 28, -half, half, { sides: named(["px", "nx"]), top: filled(wood) }),
-      post(28, 31),
+      post(0, lowerBoardTop - boardHeight),
+      box(-half, half, lowerBoardTop - boardHeight, lowerBoardTop, -1, 1, {
+        sides: named(["pz", "nz"]),
+        top: filled(look.post),
+      }),
+      post(lowerBoardTop, upper),
+      box(-1, 1, upper, upper + boardHeight, -half, half, {
+        sides: named(["px", "nx"]),
+        top: filled(look.post),
+      }),
+      post(upper + boardHeight, upper + boardHeight + 3),
     ],
-    reach: 34,
+    reach: upper + boardHeight + 6,
     foot: { x0: -2, x1: 2, z0: -2, z1: 2 },
   };
 }
 
-function boardRole(style: SketchStyle): Role {
-  return style.piers ? "timberDk" : "woodHi";
+interface SignLook {
+  readonly post: Role;
+  readonly board: Role;
+  readonly edge: Role;
+  readonly letter: Role;
 }
 
-function signBoard(style: SketchStyle, text: string): Paint {
-  const letter: Role = style.piers ? "trimHi" : "ink";
-  const edge: Role = style.piers ? "trim" : "woodDk";
+const boardHeight = 7;
+const lowerBoardTop = 21;
+
+function signLook(style: SketchStyle, night: boolean): SignLook {
+  if (style.piers) {
+    return night
+      ? { post: "trimLo", board: "timberDk", edge: "trim", letter: "paper" }
+      : { post: "trimLo", board: "plasterHi", edge: "trim", letter: "ink" };
+  }
+  return night
+    ? { post: "woodDk", board: "woodDk", edge: "wood", letter: "paper" }
+    : { post: "woodDk", board: "woodHi", edge: "woodDk", letter: "ink" };
+}
+
+function signBoard(look: SignLook, text: string): Paint {
   return (brush, width, height) => {
-    brush.rect(0, 0, width, height, boardRole(style));
-    brush.rect(0, 0, width, 1, edge);
-    brush.rect(0, height - 1, width, 1, edge);
+    brush.rect(0, 0, width, height, look.board);
+    brush.rect(0, 0, width, 1, look.edge);
+    brush.rect(0, height - 1, width, 1, look.edge);
     const left = Math.floor((width - (text.length * 4 - 1)) / 2);
     [...text].forEach((glyph, index) => {
       [...(font[glyph] ?? "")].forEach((row, line) => {
         for (let bit = 0; bit < 3; bit += 1) {
           if ((Number(row) & (4 >> bit)) !== 0)
-            brush.rect(left + index * 4 + bit, 1 + line, 1, 1, letter);
+            brush.rect(left + index * 4 + bit, 1 + line, 1, 1, look.letter);
         }
       });
     });

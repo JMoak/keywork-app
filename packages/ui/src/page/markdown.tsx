@@ -291,6 +291,7 @@ function nestedText(token: Token): Token[] | undefined {
 }
 
 function textOf(token: Token): string {
+  if (token.type === "escape") return token.raw;
   const text = "text" in token && typeof token.text === "string" ? token.text : token.raw;
   return decodeEntities(text);
 }

@@ -1,7 +1,7 @@
 import type { SessionDetail } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
 import { historyEnvelopes, replayBase } from "./history.ts";
-import { projectAll } from "./project.ts";
+import { crateDeliveredLine, projectAll } from "./project.ts";
 import { emptyProjection } from "./types.ts";
 
 const detail: SessionDetail = {
@@ -140,6 +140,32 @@ describe("historyEnvelopes", () => {
     ]);
     expect(state.entries[0]).toMatchObject({ kind: "user", entryId: "p1" });
     expect(state.entries.every((entry) => entry.kind !== "ending" || entry.replay)).toBe(true);
+  });
+
+  it("keeps the delivered line on a turn read again that delivered, and gives none to a plain reply", () => {
+    const said = (role: "user" | "assistant", text: string) =>
+      ({ role, parts: [{ type: "text", text }] }) as const;
+    const own = { kind: "creature", creature: "hal", thread: detail.id } as const;
+    const label = (index: number, entryId: string, text: string) =>
+      ({ index, entryId, at: detail.createdAt, text, origin: own }) as const;
+    const readAgain: SessionDetail = {
+      ...detail,
+      messages: [
+        said("user", "good morning"),
+        said("assistant", "Good morning."),
+        said("user", "write the list"),
+        said("assistant", "I wrote the list."),
+      ],
+      outcomes: [
+        { index: 0, entryId: "p1", outcome: "completed", delivery: null },
+        { index: 2, entryId: "p2", outcome: "completed", delivery: "5d0c1f6a9b3e7a41" },
+      ],
+      reports: [label(2, "r1", "Good morning."), label(4, "r2", "I wrote the list.")],
+    };
+    const state = projectAll(replayBase(readAgain), historyEnvelopes(readAgain));
+    expect(
+      state.entries.map((entry) => (entry.kind === "notice" ? entry.text : entry.kind)),
+    ).toEqual(["user", "assistant", "user", "assistant", crateDeliveredLine]);
   });
 
   it("gives replayed envelopes negative ids so they never advance the resume point", () => {

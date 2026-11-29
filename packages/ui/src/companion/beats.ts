@@ -32,9 +32,18 @@ export interface Mirror {
 export interface Shown {
   readonly state: SemanticState;
   readonly threadId: string | undefined;
+  readonly crate: boolean;
 }
 
 export const celebrationCycles = 3;
+
+export const deliveryCeremony: Beat = {
+  clip: "deliver",
+  lane: "agent",
+  walkTo: "porch",
+  stride: "carry",
+  after: { clip: "celebrate", lane: "agent", cycles: celebrationCycles },
+};
 
 export function createMirror(now: number, seed: number): Mirror {
   return {
@@ -117,13 +126,7 @@ export function ceremonyFor(snapshot: CompanionSnapshot): Beat | undefined {
     case "porch":
       return { clip: "ring", lane: "needs-you", walkTo: "porch" };
     case "back":
-      return {
-        clip: "deliver",
-        lane: "agent",
-        walkTo: "porch",
-        stride: "carry",
-        after: { clip: "celebrate", lane: "agent", cycles: celebrationCycles },
-      };
+      return snapshot.crate === true ? deliveryCeremony : undefined;
     default:
       return undefined;
   }
@@ -139,7 +142,11 @@ function nextFrameBoundary(body: Body, rows: Rows, prefs: MotionPrefs): BodyPose
 }
 
 function enter(mirror: Mirror, snapshot: CompanionSnapshot): Mirror {
-  const shown: Shown = { state: snapshot.state, threadId: snapshot.threadId };
+  const shown: Shown = {
+    state: snapshot.state,
+    threadId: snapshot.threadId,
+    crate: snapshot.crate === true,
+  };
   if (!changed(mirror.shown, shown)) return mirror;
   const settled: Mirror = {
     ...mirror,
@@ -161,7 +168,7 @@ function noticeTool(mirror: Mirror, snapshot: CompanionSnapshot | undefined): Mi
 
 function changed(previous: Shown | undefined, shown: Shown): boolean {
   if (previous === undefined) return true;
-  if (previous.state !== shown.state) return true;
+  if (previous.state !== shown.state || previous.crate !== shown.crate) return true;
   return shown.state !== "idle" && previous.threadId !== shown.threadId;
 }
 

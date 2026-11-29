@@ -11,11 +11,13 @@ import {
   Show,
 } from "solid-js";
 import { KeyAct } from "../chrome/key-act.tsx";
+import { keepInView } from "../panes/overview/rows.tsx";
 import { loadSkin } from "../panes/stead/habitat-render.ts";
 import { useKeyboardScope } from "../shell/keyboard-claim.ts";
 import type { OnboardingController } from "./controller.ts";
 import {
   anotherName,
+  chooseActs,
   closeActs,
   coatName,
   coatsName,
@@ -25,8 +27,11 @@ import {
   eggName,
   lookLine,
   meetActs,
+  moreModelsLine,
   nameField,
+  narrowModelsField,
   nextLook,
+  noModelMatches,
   notNowAct,
   previousLook,
   retryActs,
@@ -34,7 +39,14 @@ import {
   stageName,
 } from "./copy.ts";
 import { nameLimit } from "./names.ts";
-import { coats, type Made, type Onboarding, type Phase, type Verb } from "./onboarding.ts";
+import {
+  coats,
+  type Made,
+  type ModelsToChoose,
+  type Onboarding,
+  type Phase,
+  type Verb,
+} from "./onboarding.ts";
 import { StageCanvas, type StageMeasures } from "./stage-canvas.tsx";
 
 export interface HatchStageProps {
@@ -76,7 +88,7 @@ export function HatchStage(props: HatchStageProps) {
     if (act(verb) || event.key === "Tab") event.preventDefault();
   };
   const keepFocus = (event: MouseEvent): void => {
-    if (event.target !== field) event.preventDefault();
+    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
   };
   const measure = (next: StageMeasures): void => {
     const held = measures();
@@ -152,7 +164,10 @@ export function HatchStage(props: HatchStageProps) {
           ›
         </button>
       </Show>
-      <div class="kw-hatch-words">
+      <div
+        class="kw-hatch-words"
+        data-choosing={props.onboarding.choosing() === undefined ? undefined : ""}
+      >
         <Show when={named()}>
           <div class="kw-hatch-name" data-shaken={shakenAs(props.onboarding.shakes())}>
             <Show when={hatchling()}>
@@ -218,7 +233,23 @@ export function HatchStage(props: HatchStageProps) {
                   </p>
                 )}
               </For>
+              <Show when={trouble()}>
+                {(reason) => (
+                  <p class="kw-hatch-line" data-tone="error">
+                    {reason()}
+                  </p>
+                )}
+              </Show>
             </>
+          )}
+        </Show>
+        <Show when={props.onboarding.choosing()}>
+          {(choice) => (
+            <ModelChoice
+              choice={choice()}
+              onNarrow={(text) => props.onboarding.narrow(text)}
+              onPick={(model) => props.onboarding.pick(model)}
+            />
           )}
         </Show>
         <Show when={kind() === "egg" && trouble()}>
@@ -300,8 +331,62 @@ function actsIn(phase: Phase, trouble: string | undefined): readonly StageAct[] 
 const madeActs = {
   conversation: conversationActs,
   connect: connectActs,
+  choose: chooseActs,
   nothing: closeActs,
 } as const;
+
+function ModelsField(props: { typed: string; onNarrow(text: string): void }) {
+  let field: HTMLInputElement | undefined;
+  onMount(() => field?.focus({ preventScroll: true }));
+  return (
+    <input
+      class="kw-hatch-models-field"
+      aria-label={narrowModelsField}
+      placeholder={narrowModelsField}
+      value={props.typed}
+      spellcheck={false}
+      autocomplete="off"
+      ref={field}
+      onInput={(event) => props.onNarrow(event.currentTarget.value)}
+    />
+  );
+}
+
+function ModelChoice(props: {
+  choice: ModelsToChoose;
+  onNarrow(text: string): void;
+  onPick(model: string): void;
+}) {
+  return (
+    <div class="kw-hatch-models">
+      <Show when={props.choice.narrows}>
+        <ModelsField typed={props.choice.typed} onNarrow={props.onNarrow} />
+      </Show>
+      <Show when={props.choice.typed !== "" && props.choice.shown.rows.length === 0}>
+        <p class="kw-hatch-models-more" role="status">
+          {noModelMatches(props.choice.typed)}
+        </p>
+      </Show>
+      <For each={props.choice.shown.rows}>
+        {(model) => (
+          <button
+            type="button"
+            class="kw-hatch-model"
+            tabIndex={-1}
+            aria-current={model === props.choice.picked ? "true" : undefined}
+            ref={(row) => keepInView(row, () => model === props.choice.picked)}
+            onClick={() => props.onPick(model)}
+          >
+            {model}
+          </button>
+        )}
+      </For>
+      <Show when={props.choice.shown.more > 0}>
+        <p class="kw-hatch-models-more">{moreModelsLine(props.choice.shown.more)}</p>
+      </Show>
+    </div>
+  );
+}
 
 interface StageActsProps {
   readonly acts: readonly StageAct[];

@@ -143,6 +143,7 @@ export { covers, hitAt, texelAt } from "./hit.ts";
 export {
   type Appearance,
   type BannerTier,
+  type BellState,
   type Construction,
   familyFlags,
   type GroundSpec,
@@ -152,9 +153,11 @@ export {
   type KitColours,
   type MillSpec,
   type MonumentTier,
+  type PorchMark,
   type ProjectSpec,
   type ProjectStage,
   type PropSpec,
+  porchMarks,
   projectStages,
   type RibbonTier,
   type RoadEdges,
@@ -168,7 +171,8 @@ export {
   type WorkshopSpec,
 } from "./kit.ts";
 export {
-  decoKit,
+  decoRoseKit,
+  decoSilverKit,
   firstKit,
   kitNamed,
   kits,
@@ -224,6 +228,8 @@ export {
 export { type BlockPalette, resolveBlockPalette } from "./palette.ts";
 export {
   type ArtRect,
+  figureRectsOf,
+  markRectsOf,
   type PlaceRects,
   pathKey,
   placeKey,
@@ -253,6 +259,7 @@ export {
   doorCrates,
   identityIndex,
   type Partnership,
+  type PorchNow,
   type ProjectSite,
   type Resident,
   residentsOf,

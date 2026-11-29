@@ -12,6 +12,7 @@ import type {
   AuditVerdict,
   Cap,
   Grant,
+  MeshKeys,
   PolicyHealth,
   RevocationUndelivered,
 } from "./wire.ts";
@@ -102,6 +103,22 @@ export function asideOf(row: ParcelRow): string {
 
 export function identityWord(row: Pick<ParcelRow, "who" | "os">): string {
   return [row.who, row.os].filter((part) => part !== undefined && part !== "").join(" · ");
+}
+
+const keyStores: Readonly<Record<string, string>> = {
+  "windows dpapi": "the Windows key store",
+  "macos keychain": "the macOS Keychain",
+  "secret service": "the system keyring",
+};
+
+export function keysLine(keys: MeshKeys): string {
+  if (keys.protection === "file") {
+    const why = keys.reason === null ? "" : ` · ${keys.reason}`;
+    return `keys protected only by file permissions${why}`;
+  }
+  const store =
+    keys.store === null ? "its system key store" : (keyStores[keys.store] ?? keys.store);
+  return `keys kept in ${store}`;
 }
 
 export function rolesLine(roles: readonly ParcelRole[]): string {

@@ -22,6 +22,7 @@ export {
   keyworkClient,
   keyworkClientOver,
   maxDenialNote,
+  PromptRefusal,
   reconnectDelayMs,
   reconnectDelaysMs,
   type ServerDocument,
@@ -29,6 +30,13 @@ export {
   type ServerTicket,
 } from "./client.ts";
 export { CreatureProjectRefusal, type CreatureProjectsClient } from "./creature-projects.ts";
+export {
+  type DeliveriesClient,
+  deliveriesAfter,
+  deliveryChangeOf,
+  deliveryOperations,
+  deliveryRoutes,
+} from "./deliveries.ts";
 export {
   type BatchListener,
   type FeedOptions,
@@ -52,6 +60,14 @@ export {
   modelWaitOperations,
   modelWaitRoutes,
 } from "./model-waits.ts";
+export {
+  type NotificationChange,
+  type NotificationsClient,
+  notificationChangeOf,
+  notificationOperations,
+  notificationRoutes,
+  rings,
+} from "./notifications.ts";
 export { type ClientMethod, operationOfMethod } from "./operations.ts";
 export {
   type ChangesAvailability,
@@ -187,6 +203,12 @@ export {
   type UsageLedger,
   type UserEntry,
 } from "./projection/types.ts";
+export {
+  type PromisesClient,
+  promiseOperations,
+  promiseRoutes,
+  promisesChangeOf,
+} from "./promises.ts";
 export { type RanchClient, ranchOperations, ranchRoutes, servedRefusalOf } from "./ranch.ts";
 export {
   type ScenesClient,

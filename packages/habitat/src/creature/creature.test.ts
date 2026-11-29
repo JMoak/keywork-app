@@ -248,7 +248,7 @@ describe("arrivals", () => {
   it("carries the crate to the porch, sets it down, celebrates for about three seconds, then rests beside it", () => {
     const world = stead([
       envelope("turn.started", { userText: "write" }, t0),
-      envelope("turn.completed", { message: said("Wrote it."), usage }, t0 + 1),
+      envelope("turn.completed", { message: said("Wrote it."), usage, delivery: "d1" }, t0 + 1),
       envelope("changes.updated", { paths: ["notes.txt"] }, t0 + 2),
     ]);
     const poses = trace(createCreature("tinker", t0), world, t0, 12 * second);
@@ -270,7 +270,7 @@ describe("arrivals", () => {
   it("sets the crate down and then lives: within ten minutes a back creature has left the porch and returned, the crate still shown", () => {
     const world = stead([
       envelope("turn.started", { userText: "write" }, t0),
-      envelope("turn.completed", { message: said("Wrote it."), usage }, t0 + 1),
+      envelope("turn.completed", { message: said("Wrote it."), usage, delivery: "d1" }, t0 + 1),
       envelope("changes.updated", { paths: ["notes.txt"] }, t0 + 2),
     ]);
     let creature = settle(createCreature("tinker", t0), world, t0, 12 * second);

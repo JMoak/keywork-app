@@ -1,6 +1,7 @@
 import type { CreatureSummary, SessionSummary } from "@keywork-app/protocol";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import type { AppAction } from "../keys/actions.ts";
+import { setTalkingModel } from "../panes/conversation/refused.ts";
 import type { ShellSeams } from "../panes/registry.ts";
 import { creaturesListed } from "../shell/first-frame.ts";
 import { createOnboardingController, type OnboardingController } from "./controller.ts";
@@ -56,6 +57,13 @@ export function onboardingSeamsOf(
     seat: () => shell.store.surfaces.refetch("bots"),
     inject: (sessionId, text, creature) =>
       shell.client.inject(sessionId, { text, client: introducingClient, frame: { creature } }),
+    chooseModel: (sessionId, creature, reference) =>
+      setTalkingModel(
+        { client: shell.client, controls: shell.store.controls },
+        sessionId,
+        creature,
+        reference,
+      ),
     openThread: (sessionId) => shell.sessions.openSession(sessionId),
     openConnect: () => shell.openPane({ kind: "terminal", mode: "bridge", verb: "connect" }),
     storage,

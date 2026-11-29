@@ -197,6 +197,81 @@ p.kw-hatch-name {
   color: var(--kw-text-dim);
 }
 
+.kw-hatch-models {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: min(100%, 104ch);
+}
+
+.kw-hatch-models > * {
+  flex: none;
+}
+
+.kw-hatch-words[data-choosing] {
+  bottom: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.kw-hatch-words[data-choosing] > * {
+  flex: none;
+}
+
+.kw-hatch-words[data-choosing] > .kw-hatch-models {
+  flex: 0 1 auto;
+  min-height: 2lh;
+  overflow-y: auto;
+}
+
+.kw-hatch-models p {
+  margin: 0;
+}
+
+.kw-hatch-models-field {
+  position: sticky;
+  top: 0;
+  width: 24ch;
+  max-width: 100%;
+  margin: 0 0 0.15rem;
+  padding: 0 0.75ch;
+  font: inherit;
+  color: var(--kw-text);
+  background: var(--kw-background);
+  border: 1px solid var(--kw-border);
+}
+
+.kw-hatch-models-field:focus-visible {
+  outline: none;
+  border-color: var(--kw-border-focus);
+}
+
+.kw-hatch-models-more {
+  color: var(--kw-text-dim);
+}
+
+.kw-hatch-model {
+  max-width: 100%;
+  padding: 0 0.75ch;
+  overflow: hidden;
+  font: inherit;
+  color: var(--kw-text-mid);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.kw-hatch-model[aria-current="true"] {
+  color: var(--kw-text);
+  background: var(--kw-panel-lift);
+  box-shadow: inset 2px 0 0 var(--kw-accent);
+}
+
 .kw-hatch-coats {
   display: flex;
   gap: 0.5rem;

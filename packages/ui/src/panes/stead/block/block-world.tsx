@@ -1,6 +1,7 @@
 import type { HabitatState, PowerTier, StepContext } from "@keywork-app/habitat";
 import {
   type Appearance,
+  type ArtRect,
   aspectShown,
   axesOf,
   type BlockPalette,
@@ -11,16 +12,19 @@ import {
   changesBetween,
   type DrawList,
   drawList,
+  figureRectsOf,
   firefliesOf,
   forcedBlockPalette,
   type Hit,
   hitAt,
   type Kit,
   leisureMemory,
+  markRectsOf,
   moves,
   type Partnership,
   type Picture,
   type PlaceRects,
+  type PorchMark,
   type ProjectSite,
   pathKey,
   placeOfTarget,
@@ -47,7 +51,7 @@ import {
   type Waiting,
   withLineRects,
 } from "@keywork-app/habitat/block";
-import type { SteadPlace } from "@keywork-app/protocol";
+import type { QuietReason, SteadPlace } from "@keywork-app/protocol";
 import "./block.css";
 import {
   createEffect,
@@ -117,12 +121,16 @@ export interface BlockWorldProps {
   readonly standing?: SteadStanding | undefined;
   readonly temperaments?: Readonly<Record<string, Temperament>> | undefined;
   readonly waiting?: readonly Waiting[] | undefined;
+  readonly quiet?: QuietReason | undefined;
+  readonly note?: boolean | undefined;
   readonly board?: SteadPlaceBoard | undefined;
   readonly held?: SteadPlace | undefined;
+  readonly keepClear?: readonly Rect[] | undefined;
   readonly label?: string | undefined;
   readonly children?: JSX.Element;
   readonly onPick?: ((hit: Hit) => void) | undefined;
   readonly onHover?: ((hit: Hit | undefined) => void) | undefined;
+  readonly onSiteCardYield?: ((yielded: boolean) => void) | undefined;
   readonly onControls?: ((controls: BlockWorldControls) => void) | undefined;
 }
 
@@ -130,11 +138,20 @@ export interface BlockWorldControls {
   turn(steps: number): void;
   face(place: SteadPlace): void;
   onStage(place: SteadPlace): Rect | undefined;
+  figureOnStage(creature: string): Rect | undefined;
+  markOnStage(mark: PorchMark): Rect | undefined;
+  stageSize(): StageSize;
   side(): string;
   look(): TownLook;
   shownFrom(place: SteadPlace, steps: number): number;
   turning(): boolean;
   seen(creature: string): number | undefined;
+}
+
+export interface StageSize {
+  readonly width: number;
+  readonly height: number;
+  readonly foot: number;
 }
 
 export interface TownLook {
@@ -200,7 +217,10 @@ export function placeOnStage(
   cssPerArt: number,
 ): Rect | undefined {
   const art = rectOfPlace(rects, place);
-  if (art === undefined) return undefined;
+  return art === undefined ? undefined : scaled(art, cssPerArt);
+}
+
+function scaled(art: ArtRect, cssPerArt: number): Rect {
   return {
     x: Math.round(art.x * cssPerArt),
     y: Math.round(art.y * cssPerArt),
@@ -220,9 +240,12 @@ export function siteAt(
 
 interface Layout {
   readonly rects: PlaceRects;
+  readonly figures: ReadonlyMap<string, ArtRect>;
+  readonly marks: ReadonlyMap<PorchMark, ArtRect>;
   readonly cssPerArt: number;
   readonly width: number;
   readonly height: number;
+  readonly foot: number;
 }
 
 interface Carded {
@@ -251,7 +274,15 @@ export function BlockWorld(props: BlockWorldProps) {
   const [stances, setStances] = createSignal<Stances>({});
   const [side, setSide] = createSignal("front");
   const [layout, setLayout] = createSignal<Layout>(
-    { rects: new Map(), cssPerArt: 1, width: 1, height: 1 },
+    {
+      rects: new Map(),
+      figures: new Map(),
+      marks: new Map(),
+      cssPerArt: 1,
+      width: 1,
+      height: 1,
+      foot: 0,
+    },
     { equals: sameLayout },
   );
   const [pointedAt, setPointedAt] = createSignal<SteadPlace>();
@@ -265,6 +296,7 @@ export function BlockWorld(props: BlockWorldProps) {
       partnerships: props.partnerships,
       temperaments: props.temperaments,
       waiting: props.waiting,
+      porch: { quiet: props.quiet !== undefined, note: props.note === true },
       leisure,
       ...props.standing?.world(),
       order: props.order,
@@ -301,10 +333,10 @@ export function BlockWorld(props: BlockWorldProps) {
     visible: !props.hidden && !documentHidden(stage),
     focused: props.focused,
     fullscreen: false,
-    doNotDisturb: false,
+    doNotDisturb: props.quiet === "do-not-disturb",
     tier,
     reducedMotion: reduced,
-    quietHours: false,
+    quietHours: props.quiet === "quiet-hours",
     pointer: undefined,
     gestures: [],
   });
@@ -416,9 +448,12 @@ export function BlockWorld(props: BlockWorldProps) {
     shown = { picture, theme: colours.key };
     setLayout({
       rects: withLineRects(placeRectsOf(picture.list), picture.list, scene().world),
+      figures: figureRectsOf(picture.list),
+      marks: markRectsOf(picture.list),
       cssPerArt: picture.list.view.scale / size.dpr,
       width: size.width / size.dpr,
       height: size.height / size.dpr,
+      foot: Math.max(0, size.height - picture.list.view.height) / size.dpr,
     });
     const context = canvas.getContext("2d");
     if (context === null) return;
@@ -451,6 +486,16 @@ export function BlockWorld(props: BlockWorldProps) {
   const onStage = (place: SteadPlace): Rect | undefined => {
     const { rects, cssPerArt } = layout();
     return placeOnStage(rects, place, cssPerArt);
+  };
+  const figureOnStage = (creature: string): Rect | undefined => {
+    const { figures, cssPerArt } = layout();
+    const art = figures.get(creature);
+    return art === undefined ? undefined : scaled(art, cssPerArt);
+  };
+  const markOnStage = (mark: PorchMark): Rect | undefined => {
+    const { marks, cssPerArt } = layout();
+    const art = marks.get(mark);
+    return art === undefined ? undefined : scaled(art, cssPerArt);
   };
   const onPage = (place: SteadPlace): Rect | undefined => {
     if (stage === undefined || props.hidden || documentHidden(stage)) return undefined;
@@ -497,6 +542,9 @@ export function BlockWorld(props: BlockWorldProps) {
     turn,
     face,
     onStage,
+    figureOnStage,
+    markOnStage,
+    stageSize: () => ({ width: layout().width, height: layout().height, foot: layout().foot }),
     side,
     shownFrom,
     turning,
@@ -504,6 +552,7 @@ export function BlockWorld(props: BlockWorldProps) {
     look: () => ({ world: scene().world, motion }),
   });
 
+  const cardStage = createMemo(() => ({ ...layout(), taken: props.keepClear }));
   const carded = createMemo((): Carded | undefined => {
     const pointed = pointedAt();
     const place = pointed?.kind === "project" ? pointed : props.held;
@@ -608,9 +657,10 @@ export function BlockWorld(props: BlockWorldProps) {
           <SiteCard
             site={card().site}
             building={card().building}
-            stage={layout()}
+            stage={cardStage()}
             held={card().held}
             now={refreshedAt()}
+            onYield={props.onSiteCardYield}
           />
         )}
       </Show>
@@ -619,7 +669,7 @@ export function BlockWorld(props: BlockWorldProps) {
         pointed={pointedAt()}
         held={props.held}
         onStage={onStage}
-        stage={layout()}
+        stage={cardStage()}
         now={refreshedAt()}
       />
       <GatheringCards
@@ -630,7 +680,7 @@ export function BlockWorld(props: BlockWorldProps) {
         pointed={pointedAt()}
         pointedCreature={pointedCreature()}
         held={props.held}
-        stage={layout()}
+        stage={cardStage()}
       />
     </div>
   );
@@ -713,10 +763,19 @@ function sameView(one: View | undefined, other: View): boolean {
 }
 
 function sameLayout(one: Layout, other: Layout): boolean {
-  if (one.cssPerArt !== other.cssPerArt || one.rects.size !== other.rects.size) return false;
-  if (one.width !== other.width || one.height !== other.height) return false;
-  for (const [key, rect] of one.rects) {
-    const held = other.rects.get(key);
+  if (one.cssPerArt !== other.cssPerArt || one.width !== other.width) return false;
+  if (one.height !== other.height || one.foot !== other.foot) return false;
+  return (
+    sameRects(one.rects, other.rects) &&
+    sameRects(one.figures, other.figures) &&
+    sameRects(one.marks, other.marks)
+  );
+}
+
+function sameRects<Key>(one: ReadonlyMap<Key, ArtRect>, other: ReadonlyMap<Key, ArtRect>): boolean {
+  if (one.size !== other.size) return false;
+  for (const [key, rect] of one) {
+    const held = other.get(key);
     if (
       held === undefined ||
       held.x !== rect.x ||

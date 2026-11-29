@@ -4,12 +4,14 @@ import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "soli
 import { z } from "zod";
 import { hostFetch } from "../../host/transport.ts";
 import { onboardingActionId } from "../../onboarding/index.tsx";
+import type { KeeperNotifications } from "../../shell/notifications.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { keepKeyboardHome } from "../keyboard-home.ts";
 import { ConfirmLine, createFleetingNotice, NoticeLine } from "../overview/rows.tsx";
 import {
   definePane,
   type KeyHints,
+  noUseForIt,
   type PaneDefinition,
   type PaneLocalAction,
   type PaneProps,
@@ -161,6 +163,14 @@ const choresActions: Readonly<Record<string, PaneLocalAction>> = {
       description: "mint (or replace) the token a webhook chore answers to; shown once",
     },
   },
+  "chores.quiet": {
+    chords: "q",
+    help: "quiet: when a run may interrupt you, and when its note arrives",
+    command: {
+      name: "chores-quiet",
+      description: "set quiet now, quiet hours and the times of day a note may arrive",
+    },
+  },
   "chores.refresh": {
     chords: "shift+r",
     help: "read the chores again",
@@ -221,6 +231,7 @@ function Chores(props: ChoresProps) {
   onMount(() => void store.load());
   onCleanup(() => store.dispose());
   let root: HTMLElement | undefined;
+  const [quietSetting, setQuietSetting] = createSignal(false);
   keepKeyboardHome(
     () => root,
     () => props.pane.focused,
@@ -399,8 +410,11 @@ function Chores(props: ChoresProps) {
         return nav.cursor().move(-1);
       case "chores.open":
         return nav.open();
-      case "chores.back":
-        return nav.back();
+      case "chores.back": {
+        const insideAChore = nav.opened() !== undefined;
+        nav.back();
+        return insideAChore ? undefined : noUseForIt;
+      }
       case "chores.new":
         return startNew();
       case "chores.edit":
@@ -419,6 +433,8 @@ function Chores(props: ChoresProps) {
         return withChore((row) => setPrompt({ kind: "remove", row }));
       case "chores.hook":
         return withRoutine((row, routine) => void mintHook(row, routine));
+      case "chores.quiet":
+        return void setQuietSetting((open) => !open);
       case "chores.refresh":
         return void reread();
     }
@@ -442,6 +458,12 @@ function Chores(props: ChoresProps) {
             hints={hints}
             next={nextOf}
             onNew={startNew}
+            notifications={shell.notifications}
+            quietSetting={quietSetting()}
+            onQuietSetting={(open) => {
+              setQuietSetting(open);
+              if (!open) root?.focus({ preventScroll: true });
+            }}
           />
         }
       >
@@ -519,6 +541,9 @@ interface ChoresListProps {
   readonly keys: KeyHints;
   readonly hints: ChoreHints;
   readonly next: (row: ChoreRow) => string;
+  readonly notifications: KeeperNotifications | undefined;
+  readonly quietSetting: boolean;
+  onQuietSetting(open: boolean): void;
   onNew(): void;
 }
 
@@ -563,7 +588,12 @@ function ChoresList(props: ChoresListProps) {
           </ol>
         </Match>
       </Switch>
-      <SettingsFooter settings={props.store.state.settings} />
+      <SettingsFooter
+        notifications={props.notifications}
+        chord={props.keys.chord("chores.quiet")}
+        setting={props.quietSetting}
+        onSetting={props.onQuietSetting}
+      />
     </>
   );
 }

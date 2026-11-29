@@ -16,6 +16,7 @@ import type { DraftLedger } from "../shell/drafts.ts";
 import type { NeedsYouItem } from "../shell/needs-you.ts";
 import type { Reveal } from "../shell/needs-you-jumps.ts";
 import type { NeedsYouQueue } from "../shell/needs-you-queue.ts";
+import type { KeeperNotifications } from "../shell/notifications.ts";
 import type { QuietPosture } from "../shell/quiet.ts";
 import type { ServerStanding } from "../shell/server-standing.ts";
 import type { SessionReads } from "../shell/session-reads.ts";
@@ -118,7 +119,9 @@ export interface PaneProps<Spec extends PaneSpecBase> extends PaneView<Spec> {
   guardClose?(guard: CloseGuard): void;
 }
 
-export type PaneActionHandler = (action: string, argument?: string) => void;
+export type PaneActionHandler = (action: string, argument?: string) => unknown;
+
+export const noUseForIt: unique symbol = Symbol("the pane has no use for this key");
 
 export type CloseGuard = () => Promise<string | undefined>;
 
@@ -176,11 +179,13 @@ export interface ShellSeams {
   readonly quiet?: QuietPosture;
   readonly drafts?: DraftLedger;
   readonly needsYou?: NeedsYouSeams;
+  readonly notifications?: KeeperNotifications | undefined;
   readonly commands?: CommandRegistry;
   openPane<Spec extends PaneSpecBase>(spec: Spec): void;
   setOut?<Spec extends PaneSpecBase>(spec: Spec, place: SteadPlace): void;
   setOutTogether?(specs: readonly PaneSpecBase[], place: SteadPlace): void;
   bringForward?(place: SteadPlace): boolean;
+  keysToTheStead?(): void;
   readonly steadPlaces?: SteadPlaceBoard | undefined;
   openFromSetting?(settingId: string, what: SettingSubject): void;
   closePane?(paneId: PaneId): void;

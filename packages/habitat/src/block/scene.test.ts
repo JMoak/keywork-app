@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { BusEnvelope } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
-import { projectAll } from "../world/project.ts";
+import { project, projectAll } from "../world/project.ts";
 import { emptyHabitat, type HabitatState } from "../world/types.ts";
+import { critterOf } from "./figures.ts";
 import type { HouseSpec, Kit, MillSpec, ProjectSpec, PropSpec, WorkshopSpec } from "./kit.ts";
 import { kits, neonKit } from "./kits/index.ts";
 import { lotOf, reserved, workshopCell } from "./layout.ts";
@@ -24,11 +25,11 @@ describe("the block world as a reading of the habitat", () => {
 
     const working = scene(upTo(3), whileAsking);
     expect(working.workshops.bea).toMatchObject({ lit: true, boarded: false });
-    expect(working.house?.ringing).toBe(false);
+    expect(working.house?.bell).toBe("still");
     expect(figureCell(working.world, "bea")).toEqual(workshopCell(0));
 
     const asking = scene(upTo(5), whileAsking);
-    expect(asking.house?.ringing).toBe(true);
+    expect(asking.house?.bell).toBe("ringing");
     expect(figureCell(asking.world, "bea")).toEqual(reserved.house);
 
     const back = scene(upTo(13), afterTheTurn);
@@ -39,6 +40,40 @@ describe("the block world as a reading of the habitat", () => {
     expect(itemsIn(back.world, workshopCell(0)).filter((item) => item.what === "crate")).toEqual(
       [],
     );
+  });
+
+  it("brings a creature back with a crate only for work: after a plain reply it waits at the porch with nothing in its hands", async () => {
+    const stream = await recorded("first-light");
+    const endedWith = (delivery: string | null): HabitatState =>
+      projectAll(
+        emptyHabitat(),
+        stream.map((envelope) =>
+          envelope.type === "turn.completed"
+            ? { ...envelope, payload: { ...envelope.payload, delivery } }
+            : envelope,
+        ),
+      );
+    const read = (state: HabitatState): HabitatState =>
+      project(state, {
+        type: "keeper.viewed",
+        ts: "2026-11-06T06:25:00.000Z",
+        sessionId: "ddfd8239-e062-41b0-883f-9ee7df9aa42e",
+      });
+
+    const worked = scene(endedWith("5d0c1f6a9b3e7a41"), afterTheTurn).world;
+    expect(worked.walkers.map((walker) => critterOf(walker.parts)?.doing)).toEqual(["walk"]);
+    expect(worked.cast).toEqual([]);
+    expect(read(endedWith("5d0c1f6a9b3e7a41")).storehouse.shelves).toHaveLength(1);
+
+    const replied = scene(endedWith(null), afterTheTurn);
+    expect(replied.world.walkers).toEqual([]);
+    expect(replied.world.cast.map((member) => critterOf(member.parts)?.doing)).toEqual(["wait"]);
+    expect(figureCell(replied.world, "bea")).toEqual(reserved.house);
+    expect(replied.house?.bell).toBe("still");
+
+    const afterReading = read(endedWith(null));
+    expect(afterReading.storehouse.shelves).toEqual([]);
+    expect(figureCell(scene(afterReading, afterTheTurn).world, "bea")).toEqual(workshopCell(0));
   });
 
   it("builds a world at every moment of every recorded run, one workshop and one creature each", async () => {

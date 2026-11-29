@@ -14,6 +14,7 @@ import {
   reconcileCourtyardOrder,
   skyAt,
   type Thread,
+  type UpkeepQuestion,
 } from "@keywork-app/habitat";
 import {
   type Appearance,
@@ -26,6 +27,7 @@ import {
   kitNamed,
   kits,
   levelEye,
+  type PorchMark,
   placeKey,
   raisedEye,
   samePlace,
@@ -59,14 +61,17 @@ import { type AnswerBy, admitsAnswer } from "../../page/ask-card-guard.ts";
 import { readWhyKeys } from "../../page/ask-card-why.ts";
 import { answerHeldAsk, askingRun, type HeldAsk } from "../../shell/answer-ask.ts";
 import { useKeyboardScope } from "../../shell/keyboard-claim.ts";
+import { modelsReadingOf } from "../../shell/models.ts";
 import {
   choreAcceptedLine,
+  failedSessionsAmong,
   heldChoresAmong,
   type NeedsYouItem,
   needYouCount,
   pendingAsksAmong,
 } from "../../shell/needs-you.ts";
 import { needsYouCount } from "../../shell/needs-you-ledger.ts";
+import type { AwayNotice } from "../../shell/notifications.ts";
 import { decidedAmong, overturnStanding } from "../../shell/overturn.ts";
 import { choresOverFetch } from "../chores/port.ts";
 import { projectNotOpenLine } from "../creature/copy.ts";
@@ -78,39 +83,49 @@ import { keepKeyboardHome } from "../keyboard-home.ts";
 import {
   definePane,
   type KeyHints,
+  noUseForIt,
   type PaneLocalAction,
   type PaneProps,
   type ShellSeams,
 } from "../registry.ts";
+import { AwayCard } from "./block/away-card.tsx";
 import { BlockWorld, type BlockWorldControls, siteAt } from "./block/block-world.tsx";
+import {
+  createKeptDeliveries,
+  type Delivery,
+  deliverySeamsOf,
+  followTheStorehouse,
+} from "./block/deliveries.ts";
 import { createFacing } from "./block/facing.ts";
 import { createPartnerships, handoffSeamsOf } from "./block/handoffs.ts";
 import { greenName, steadEarnedHeading } from "./block/honour-words.ts";
 import { createSteadStanding, honourSeamsOf } from "./block/honours.ts";
 import type { MapControls } from "./block/map-world.tsx";
+import { followTheMill } from "./block/mills.ts";
 import { createProjectSites, placeSeamsOf } from "./block/places.ts";
-import {
-  askedBy,
-  type Face,
-  type Opening,
-  openingAt,
-  type Pressed,
-  pressedOn,
-} from "./block/press.ts";
+import { type Face, type Opening, openingAt, type Pressed, pressedOn } from "./block/press.ts";
 import { createProjectOpener } from "./block/project-press.ts";
+import { QuietCard, quietCardWidthPx, risingFrom } from "./block/quiet-card.tsx";
+import { awayWords, noteHeading, quietActLabel, quietActSpoken } from "./block/quiet-words.ts";
 import { noteHowItFaced } from "./block/rise-facing.ts";
+import { workedLine } from "./block/site-card.tsx";
 import { mapSpoken, onTheMap, parcelsOn, SteadMap } from "./block/stead-map.tsx";
+import { StoreCard, storeWords } from "./block/store-card.tsx";
 import { createTemperaments, temperamentSeamsOf } from "./block/temperaments.ts";
+import { UpkeepCard, upkeepCardWidthPx } from "./block/upkeep-card.tsx";
 import { createModelWaits, waitSeamsOf } from "./block/waits.ts";
 import {
   acceptHint,
   acceptsOnly,
   askLine,
   bubbleLine,
+  choreOpensHint,
   emptyStateLine,
   headLine,
   noAskHere,
+  noThreadYet,
   nothingDecidedHere,
+  nothingToAccept,
   opensWord,
   overturnHint,
   overturnsOnly,
@@ -128,8 +143,15 @@ import {
   type SteadHomeScope,
   shellForStead,
 } from "./home-scope.ts";
+import { watchSize } from "./painter.ts";
 import { CreatureProjectControls } from "./project-controls.tsx";
 import { followProjectQuestions } from "./project-questions.ts";
+import {
+  choreQuestion,
+  createUpkeepQuestions,
+  followUpkeepQuestions,
+  upkeepSeamsOf,
+} from "./upkeep-questions.ts";
 
 const steadSpec = z.object({
   kind: z.literal(steadName),
@@ -234,13 +256,31 @@ export const steadPane = definePane<SteadSpec>({
       "t",
       "the town's next building style",
       "stead-style",
-      "build the town in its next style: Neon, Lantern, Terrace or Deco",
+      "build the town in its next style: Deco Silver, Deco Rose, Neon, Lantern or Terrace",
     ),
     "stead.light": steadAction(
       "l",
       "the town by night, by day, by the clock or as the app is themed",
       "stead-light",
       "draw the town by night, by day, by the house clock, or as the app theme has it",
+    ),
+    "stead.back": steadAction(
+      "escape",
+      "put away the card that is open on the stead",
+      "stead-back",
+      "put away the card open on the stead: quiet, the note on the porch or what was delivered",
+    ),
+    "stead.quiet": steadAction(
+      "q",
+      "quiet: the bell's setting",
+      "stead-quiet",
+      "set quiet now, or the hours that are quiet every day",
+    ),
+    "stead.note": steadAction(
+      "a",
+      "read the note on the porch: what waited while you were away",
+      "stead-note",
+      "read the note on the porch, the list of what waited while you were away",
     ),
     "stead.approve": steadAction(
       "y",
@@ -315,7 +355,12 @@ export function steadKeys(keys: KeyHints): AskChords {
   };
 }
 
-export type Porch = ThreadAtThePorch | QuestionAtThePorch | ChoreAtThePorch | DecidedAtThePorch;
+export type Porch =
+  | ThreadAtThePorch
+  | QuestionAtThePorch
+  | UpkeepAtThePorch
+  | ChoreAtThePorch
+  | DecidedAtThePorch;
 
 export interface Waiter {
   readonly slug: string;
@@ -333,6 +378,12 @@ export interface QuestionAtThePorch {
   readonly kind: "question";
   readonly waiter: Waiter;
   readonly question: ProjectQuestion;
+}
+
+export interface UpkeepAtThePorch {
+  readonly kind: "upkeep";
+  readonly waiter: Waiter;
+  readonly asked: UpkeepQuestion;
 }
 
 export interface ChoreAtThePorch {
@@ -446,6 +497,7 @@ function Stead(props: PaneProps<SteadSpec>) {
     asks: () => pendingAsksAmong(waitingIn(props.shell)),
     chores: () => heldChoresAmong(waitingIn(props.shell)),
     decided: () => decidedAmong(waitingIn(props.shell)),
+    failed: () => failedSessionsAmong(waitingIn(props.shell)),
     routines: (creature) => props.shell.client.routines(creature),
     creatures: () => props.shell.client.creatures(),
     feed: props.shell.feed,
@@ -454,6 +506,10 @@ function Stead(props: PaneProps<SteadSpec>) {
   });
   followProjectQuestions(habitat, ledgerSourceOf(props.shell));
   const world = habitat.state;
+  const upkeep = createUpkeepQuestions(upkeepSeamsOf(props.shell), () =>
+    Object.keys(world().creatures),
+  );
+  followUpkeepQuestions(habitat, upkeep);
   const [preference, setPreference] = createSignal(props.spec);
   createEffect(
     on(
@@ -483,11 +539,12 @@ function Stead(props: PaneProps<SteadSpec>) {
   });
   const partnerships = createPartnerships(handoffSeamsOf(props.shell));
   const standing = createSteadStanding(
-    honourSeamsOf(props.shell),
+    { ...honourSeamsOf(props.shell), covered: () => onboarding.active() !== undefined },
     (slug) => world().creatures[slug]?.name ?? slug,
   );
   const temperaments = createTemperaments(temperamentSeamsOf(props.shell));
   const waiting = createModelWaits(waitSeamsOf(props.shell));
+  followTheMill(habitat, modelsReadingOf(props.shell), waiting);
   const kit = createMemo((): Kit => kitNamed(preference().kit ?? "") ?? firstKit);
   const [controls, setControls] = createSignal<BlockWorldControls>();
   const [mapShown, setMapShown] = createSignal(false);
@@ -497,6 +554,50 @@ function Stead(props: PaneProps<SteadSpec>) {
   const [hovered, setHovered] = createSignal(false);
   const [notice, setNotice] = createSignal<string>();
   const [wording, setWording] = createSignal<string>();
+  const notifications = props.shell.notifications;
+  const quiet = () => notifications?.quiet() ?? null;
+  const away = () => notifications?.away();
+  const [porchCard, setPorchCard] = createSignal<"quiet" | "away" | "store">();
+  const kept = createKeptDeliveries(deliverySeamsOf(props.shell), () =>
+    props.shell.currentSession(),
+  );
+  followTheStorehouse(habitat, kept);
+  const showDelivered = (): void => {
+    if (porchCard() === "store") closePorchCard();
+    else if (kept.storehouse().deliveries.length === 0) setNotice(storeWords.nothingYet);
+    else setPorchCard("store");
+  };
+  const openDelivery = (delivery: Delivery): void => {
+    const { session, project, directory } = delivery;
+    const scope = props.shell.steadHome;
+    setPorchCard(undefined);
+    kept.opened(delivery);
+    if (session === null) setNotice(noThreadYet(nameOf(delivery.creature)));
+    else if (project === null) setOut(conversation(session), { kind: "store" });
+    else if (projectStoreOf(scope, project) === undefined)
+      setNotice(projectNotOpenLine(projectOf(directory)));
+    else scope?.openSession({ workspace: project, session });
+  };
+  const nameOf = (slug: string | undefined): string =>
+    slug === undefined ? "" : (world().creatures[slug]?.name ?? slug);
+  const deliveredWhere = (delivery: Delivery): string | undefined =>
+    delivery.project === null ? undefined : projectOf(delivery.directory);
+  const closePorchCard = (): void => {
+    setPorchCard(undefined);
+    keyboard?.returnHome();
+  };
+  const toggleQuietCard = (): void => {
+    if (porchCard() === "quiet") closePorchCard();
+    else if (notifications?.settings() === undefined) setNotice(quietNotRead);
+    else setPorchCard("quiet");
+  };
+  const noteSpoken = (): string => noteHeading(away() ?? { quietEnded: false });
+  const openNote = (): void => {
+    if (away() !== undefined) setPorchCard("away");
+  };
+  createEffect(() => {
+    if (porchCard() === "away" && away() === undefined) closePorchCard();
+  });
   const opensProject = createProjectOpener(props.shell, setNotice, sites);
   const facing = createFacing({
     board: props.shell.steadPlaces,
@@ -536,11 +637,23 @@ function Stead(props: PaneProps<SteadSpec>) {
   };
   const wordingHere = (): boolean => wording() !== undefined && wording() === heldAsk()?.callId;
   const overturnKey = (): string => props.shell.keys.chord("stead.overturn");
+  const cursorLeavesThePorch = (): boolean => {
+    const held = cursor();
+    return held !== undefined && held.kind !== "porch";
+  };
+  const keyToTheChore = (): string | undefined =>
+    cursorLeavesThePorch() ? undefined : props.shell.keys.chord("stead.open");
   const footLine = (): string | undefined => {
     if (standing.said() !== undefined) return standing.said();
     if (notice() !== undefined) return notice();
-    if (porch()?.kind === "chore") return acceptHint(keys().approve);
-    return porch()?.kind === "decided"
+    const waiting = porch();
+    if (waiting?.kind === "upkeep") return undefined;
+    if (waiting?.kind === "chore") {
+      return waiting.bubble.accept === undefined
+        ? choreOpensHint(keyToTheChore())
+        : acceptHint(keys().approve);
+    }
+    return waiting?.kind === "decided"
       ? overturnHint(overturnKey(), props.shell.keys.chord("stead.open"))
       : undefined;
   };
@@ -553,6 +666,10 @@ function Stead(props: PaneProps<SteadSpec>) {
   };
 
   const setOut = (opening: Opening, place: SteadPlace): void => {
+    if (opening.kind === "delivered") {
+      showDelivered();
+      return;
+    }
     if (opening.kind === "notice") {
       setNotice(opening.line);
       return;
@@ -565,6 +682,7 @@ function Stead(props: PaneProps<SteadSpec>) {
     else props.shell.openPane(spec);
   };
   const press = (pressed: Pressed): void => {
+    if (porchCard() !== undefined && pressed.place.kind !== "store") setPorchCard(undefined);
     setCursor(pressed.place);
     noteHowItFaced(pressed.place, world(), controls()?.seen);
     const place = buildingOfTheCouncil(pressed.place, sites());
@@ -585,7 +703,43 @@ function Stead(props: PaneProps<SteadSpec>) {
   });
   const pick = (hit: Hit): void => {
     const pressed = pressedOn(hit);
-    if (pressed !== undefined) press(pressed);
+    if (hit.meaning === "bell") toggleQuietCard();
+    else if (hit.meaning === "note") openNote();
+    else if (pressed !== undefined) press(pressed);
+  };
+  const opensWaited = (waited: AwayNotice): (() => void) | undefined => {
+    if (waited.workspace !== props.shell.workspace) return opensInItsProject(waited);
+    const porchPlace: SteadPlace = { kind: "porch" };
+    const { about } = waited;
+    if (about.kind === "question") return () => lookAtThePorch();
+    if (about.kind === "inbox") return () => props.shell.openPane({ kind: "memory" });
+    if (about.kind === "ask") {
+      const session = waited.session;
+      return session === null ? undefined : () => setOut(conversation(session), porchPlace);
+    }
+    const creature = waited.creature ?? undefined;
+    return () =>
+      setOut({ kind: "pane", spec: { kind: "chores", ...(creature && { creature }) } }, porchPlace);
+  };
+  const opensInItsProject = (waited: AwayNotice): (() => void) | undefined => {
+    const scope = props.shell.steadHome;
+    const open = scope?.activeProject();
+    const there = open?.shell;
+    if (open === undefined || there === undefined || there.workspace !== waited.workspace)
+      return undefined;
+    const { about, session } = waited;
+    if (about.kind === "inbox") return () => there.openPane({ kind: "memory" });
+    if (about.kind === "chore" || about.kind === "run")
+      return () => there.openPane({ kind: "chores" });
+    return session === null
+      ? undefined
+      : () => scope?.openSession({ workspace: open.workspace, session });
+  };
+  const lookAtThePorch = (): void => {
+    const place: SteadPlace = { kind: "porch" };
+    closePorchCard();
+    setCursor(place);
+    controls()?.face(place);
   };
   const step = (by: number): void => {
     const all = places();
@@ -599,10 +753,21 @@ function Stead(props: PaneProps<SteadSpec>) {
 
   const openPorch = (standing: Porch): void => {
     const place: SteadPlace = { kind: "porch" };
-    if (standing.kind === "chore") setOut({ kind: "pane", spec: { kind: "chores" } }, place);
+    if (standing.kind === "upkeep") openWhatWaits(standing);
+    else if (standing.kind === "chore") setOut({ kind: "pane", spec: { kind: "chores" } }, place);
     else if (standing.kind === "decided") setOut(conversation(standing.threadId), place);
     else if (standing.kind === "question") openWhereAsked(standing.question);
     else setOut(conversation(standing.thread.id), place);
+  };
+  const askedInFull = (standing: UpkeepAtThePorch) =>
+    upkeep.asked().find((question) => question.id === standing.asked.id);
+  const openWhatWaits = (standing: UpkeepAtThePorch): void => {
+    const place: SteadPlace = { kind: "porch" };
+    const creature = standing.waiter.slug;
+    const talks = world().creatures[creature]?.conversation;
+    if ((askedInFull(standing)?.about.chores.length ?? 0) > 0 || talks === undefined)
+      setOut({ kind: "pane", spec: { kind: "chores", creature } }, place);
+    else setOut(conversation(talks), place);
   };
   const openWhereAsked = (question: ProjectQuestion): void => {
     const scope = props.shell.steadHome;
@@ -626,14 +791,18 @@ function Stead(props: PaneProps<SteadSpec>) {
   };
   const answer = (pick: AskPick, by: AnswerBy, reason?: DenyReason, note?: string): void => {
     const standing = porch();
+    if (standing?.kind === "upkeep") {
+      setNotice(answersByNumber);
+      return;
+    }
     if (standing?.kind === "decided") {
       setNotice(overturnsOnly(overturnKey()));
       return;
     }
     if (standing?.kind === "chore") {
       const accept = standing.bubble.accept;
-      if (accept === undefined || (pick !== "approve" && pick !== "once"))
-        setNotice(acceptsOnly(keys().approve));
+      if (accept === undefined) setNotice(nothingToAccept(keyToTheChore()));
+      else if (pick !== "approve" && pick !== "once") setNotice(acceptsOnly(keys().approve));
       else if (admitsAnswer(by)) acceptGrants(accept);
       return;
     }
@@ -678,11 +847,16 @@ function Stead(props: PaneProps<SteadSpec>) {
     facing.touched();
     if (onboarding.take(action)) return;
     if (action === steadAt) return at(argument);
+    if (action === "stead.back") return porchCard() === undefined ? noUseForIt : closePorchCard();
     if (action === "stead.map") return toggleMap();
     if (mapShown() && onTheMap(action, mapControls())) return;
     const asked = answerPicks[action];
     if (asked !== undefined) return answer(asked, "key");
     switch (action) {
+      case "stead.quiet":
+        return toggleQuietCard();
+      case "stead.note":
+        return openNote();
       case "stead.overturn":
         return overturn();
       case "stead.turn-left":
@@ -698,6 +872,9 @@ function Stead(props: PaneProps<SteadSpec>) {
       case "stead.up":
         return step(-1);
       case "stead.open": {
+        const waiting = porch();
+        if ((waiting?.kind === "chore" || waiting?.kind === "upkeep") && !cursorLeavesThePorch())
+          return openPorch(waiting);
         const place = pointed();
         if (place !== undefined) press({ place, face: undefined });
         return;
@@ -712,8 +889,15 @@ function Stead(props: PaneProps<SteadSpec>) {
     }),
   );
 
+  const askedOfNoChore = (): number => {
+    const held = heldChoresAmong(waitingIn(props.shell));
+    const counted = held.map((need) =>
+      choreQuestion(upkeep.asked(), need.creature, need.routineId),
+    );
+    return upkeep.asked().filter((question) => !counted.includes(question)).length;
+  };
   const needYou = (): number =>
-    waitingCount(props.shell) + Object.keys(world().porch.questions).length;
+    waitingCount(props.shell) + Object.keys(world().porch.questions).length + askedOfNoChore();
   const working = createMemo(
     () =>
       residents().filter(
@@ -742,17 +926,21 @@ function Stead(props: PaneProps<SteadSpec>) {
       ? undefined
       : askingRun(store.projection(held.sessionId), held.callId);
   };
-  const bubbleAt = (standing: Porch): NeedsYouBubble => {
+  const bubbleAt = (standing: Exclude<Porch, UpkeepAtThePorch>): NeedsYouBubble => {
     if (standing.kind !== "question") return porchBubble(standing);
-    const { project, session } = standing.question;
-    const open = props.shell.steadHome?.activeProject();
-    const thread =
-      session === undefined ? undefined : open?.session?.({ workspace: project, session })?.label;
-    return questionBubble(standing, {
-      open: answeredIn() !== undefined,
-      run: bubbleRun(),
-      ...(thread !== undefined && { thread }),
-    });
+    return questionBubble(standing, { open: answeredIn() !== undefined, run: bubbleRun() });
+  };
+  const [refusedAt, setRefusedAt] = createSignal<Readonly<Record<string, string | undefined>>>({});
+  const upkeepAtThePorch = () => {
+    const standing = porch();
+    const question = standing?.kind === "upkeep" ? askedInFull(standing) : undefined;
+    return standing?.kind !== "upkeep" || question === undefined
+      ? undefined
+      : { waiter: standing.waiter, question };
+  };
+  const bubbleAtThePorch = (): Exclude<Porch, UpkeepAtThePorch> | undefined => {
+    const standing = porch();
+    return standing?.kind === "upkeep" ? undefined : standing;
   };
   const workshopCreature = (): string | undefined => {
     const place = pointed();
@@ -763,6 +951,31 @@ function Stead(props: PaneProps<SteadSpec>) {
     const place = cursor();
     return place === undefined || !props.focused ? undefined : controls()?.onStage(place);
   };
+  const [siteCardYields, setSiteCardYields] = createSignal(false);
+  const workedInTheBar = (place: SteadPlace): string | undefined => {
+    const site = siteCardYields() ? siteAt(sites(), place) : undefined;
+    return site === undefined ? undefined : workedLine(site, now());
+  };
+  const [porchBox, setPorchBox] = createSignal<Rect | undefined>(undefined, { equals: sameBox });
+  const boxAtThePorch = (seat: HTMLElement): void => {
+    const measure = (): void => {
+      const card = seat.firstElementChild as HTMLElement | null;
+      if (card !== null) setPorchBox(boxWithin(seat, card));
+    };
+    onMount(() => {
+      const card = seat.firstElementChild;
+      if (card !== null) onCleanup(watchSize(card, measure));
+    });
+    createEffect(() => {
+      controls()?.stageSize();
+      measure();
+    });
+    onCleanup(() => setPorchBox(undefined));
+  };
+  const keptClear = createMemo((): readonly Rect[] => {
+    const figure = controls()?.figureOnStage(porch()?.waiter.slug ?? "");
+    return [porchBox(), figure].filter((rect) => rect !== undefined);
+  });
 
   return (
     <section
@@ -781,6 +994,24 @@ function Stead(props: PaneProps<SteadSpec>) {
             spoken={mapSpoken(mapShown())}
             onPress={toggleMap}
           />
+          <Show when={notifications?.settings()}>
+            <KeyAct
+              label={quietActLabel(quiet(), offsetMinutes)}
+              chord={props.shell.keys.chord("stead.quiet")}
+              spoken={quietActSpoken(quiet(), offsetMinutes)}
+              pressed={porchCard() === "quiet"}
+              onPress={toggleQuietCard}
+            />
+          </Show>
+          <Show when={away()}>
+            <KeyAct
+              label={awayWords.note}
+              chord={props.shell.keys.chord("stead.note")}
+              spoken={noteSpoken()}
+              pressed={porchCard() === "away"}
+              onPress={openNote}
+            />
+          </Show>
           <KeyAct
             label={kit().name}
             chord={props.shell.keys.chord("stead.style")}
@@ -815,8 +1046,12 @@ function Stead(props: PaneProps<SteadSpec>) {
         standing={standing}
         temperaments={temperaments()}
         waiting={waiting()}
+        quiet={quiet()?.reason}
+        note={away() !== undefined}
         board={props.shell.steadPlaces}
         held={cursor()}
+        keepClear={keptClear()}
+        onSiteCardYield={setSiteCardYields}
         onPick={pick}
         onHover={(hit) => setHovered(hit !== undefined)}
         onControls={setControls}
@@ -837,11 +1072,43 @@ function Stead(props: PaneProps<SteadSpec>) {
             />
           )}
         </Show>
-        <Show when={porch()}>
+        <Show when={upkeepAtThePorch()}>
           {(standing) => (
             <div
               class="kw-stead-bubble-seat"
-              style={seatAbove(controls()?.onStage({ kind: "porch" }))}
+              ref={boxAtThePorch}
+              {...seatClearOf(
+                controls()?.figureOnStage(standing().waiter.slug),
+                controls()?.stageSize(),
+                controls()?.onStage({ kind: "porch" }),
+                upkeepCardSeated,
+              )}
+            >
+              <UpkeepCard
+                question={standing().question}
+                keysWithin={() => root}
+                listening={() => props.focused && porchCard() === undefined}
+                refused={refusedAt()[standing().question.id]}
+                answer={(chosen) => upkeep.answer(standing().question, chosen)}
+                onRefused={(asked, reason) =>
+                  setRefusedAt((held) => ({ ...held, [asked]: reason }))
+                }
+                onDone={(choice, done) => setNotice(seenOnTheStead(choice) ? undefined : done)}
+              />
+            </div>
+          )}
+        </Show>
+        <Show when={bubbleAtThePorch()}>
+          {(standing) => (
+            <div
+              class="kw-stead-bubble-seat"
+              ref={boxAtThePorch}
+              {...seatClearOf(
+                controls()?.figureOnStage(standing().waiter.slug),
+                controls()?.stageSize(),
+                controls()?.onStage({ kind: "porch" }),
+                askBubbleSeated,
+              )}
             >
               <Bubble
                 placement="porch"
@@ -860,6 +1127,66 @@ function Stead(props: PaneProps<SteadSpec>) {
             </div>
           )}
         </Show>
+        <span class="kw-stead-porch-marks" data-native-activation>
+          <Show when={notifications?.settings() && controls()?.markOnStage("bell")}>
+            {(bell) => (
+              <PorchMarkButton
+                mark="bell"
+                rect={bell()}
+                spoken={quietActSpoken(quiet(), offsetMinutes)}
+                onPress={toggleQuietCard}
+              />
+            )}
+          </Show>
+          <Show when={away() && controls()?.markOnStage("note")}>
+            {(note) => (
+              <PorchMarkButton mark="note" rect={note()} spoken={noteSpoken()} onPress={openNote} />
+            )}
+          </Show>
+        </span>
+        <Show when={porchCard() === "quiet" ? notifications?.settings() : undefined}>
+          {(settings) => (
+            <QuietCard
+              settings={settings()}
+              seat={risingFrom(
+                controls()?.markOnStage("bell") ?? controls()?.onStage({ kind: "porch" }),
+                controls()?.stageSize() ?? noStage,
+                quietCardWidthPx,
+              )}
+              change={(change) => notifications?.change(change) ?? Promise.resolve(undefined)}
+              close={closePorchCard}
+            />
+          )}
+        </Show>
+        <Show when={porchCard() === "store"}>
+          <StoreCard
+            deliveries={kept.storehouse().deliveries}
+            older={kept.storehouse().older}
+            store={controls()?.onStage({ kind: "store" })}
+            stage={controls()?.stageSize() ?? noStage}
+            now={now()}
+            nameOf={nameOf}
+            whereOf={deliveredWhere}
+            open={openDelivery}
+            close={closePorchCard}
+          />
+        </Show>
+        <Show when={porchCard() === "away" ? away() : undefined}>
+          {(waited) => (
+            <AwayCard
+              away={waited()}
+              note={controls()?.markOnStage("note") ?? controls()?.onStage({ kind: "porch" })}
+              stage={controls()?.stageSize() ?? noStage}
+              offsetMinutes={offsetMinutes}
+              opens={opensWaited}
+              putAway={() => {
+                void notifications?.putAway();
+                closePorchCard();
+              }}
+              later={closePorchCard}
+            />
+          )}
+        </Show>
         <Show when={cursor()}>
           {(place) => (
             <PlaceBar
@@ -867,6 +1194,7 @@ function Stead(props: PaneProps<SteadSpec>) {
               world={world()}
               offsetMinutes={offsetMinutes}
               waiting={needYou()}
+              worked={workedInTheBar(place())}
               onPress={(face) => press({ place: place(), face })}
             />
           )}
@@ -917,6 +1245,7 @@ function Stead(props: PaneProps<SteadSpec>) {
                 }}
                 scope={scope}
                 feed={props.shell.feed}
+                boundBuildingStands={(sites()[slug] ?? []).some((site) => site.bound !== undefined)}
                 conversation={async (slug) => {
                   const creature = await props.shell.client.creature(slug);
                   return "refused" in creature ? undefined : creature.conversation || undefined;
@@ -956,12 +1285,13 @@ interface PlaceBarProps {
   readonly world: HabitatState;
   readonly offsetMinutes: number;
   readonly waiting: number;
+  readonly worked: string | undefined;
   onPress(face: Face | undefined): void;
 }
 
 function PlaceBar(props: PlaceBarProps) {
   const telling = (): string =>
-    placeTelling(props.place, props.world, props.offsetMinutes, props.waiting);
+    props.worked ?? placeTelling(props.place, props.world, props.offsetMinutes, props.waiting);
   return (
     <section
       class="kw-stead-place"
@@ -983,6 +1313,36 @@ function PlaceBar(props: PlaceBarProps) {
         </For>
       </span>
     </section>
+  );
+}
+
+interface PorchMarkButtonProps {
+  readonly mark: PorchMark;
+  readonly rect: Rect;
+  readonly spoken: string;
+  onPress(): void;
+}
+
+const markReachPx = 6;
+
+function PorchMarkButton(props: PorchMarkButtonProps) {
+  return (
+    <button
+      type="button"
+      class="kw-stead-porch-mark"
+      data-mark={props.mark}
+      aria-label={props.spoken}
+      style={{
+        left: `${props.rect.x - markReachPx}px`,
+        top: `${props.rect.y - markReachPx}px`,
+        width: `${props.rect.width + markReachPx * 2}px`,
+        height: `${props.rect.height + markReachPx * 2}px`,
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        props.onPress();
+      }}
+    />
   );
 }
 
@@ -1034,6 +1394,16 @@ function TownControls(props: TownControlsProps) {
   );
 }
 
+export const quietNotRead = "Quiet hours could not be read from the engine.";
+
+export const answersByNumber = "this question takes one of its numbered answers";
+
+function seenOnTheStead(choice: "retry" | "model" | "off"): boolean {
+  return choice === "retry";
+}
+
+const noStage = { width: 0, height: 0, foot: 0 } as const;
+
 export const lightWords: Readonly<Record<NonNullable<SteadSpec["light"]> | "theme", string>> = {
   theme: "as the app",
   night: "by night",
@@ -1061,7 +1431,7 @@ function after<T>(all: readonly T[], held: T): T {
 const wholeWords: Readonly<Record<SteadPlace["kind"], string>> = {
   workshop: "Its thread",
   porch: "What needs you",
-  store: "Parcels",
+  store: "What was delivered",
   mill: "Mills",
   project: "Files",
   green: steadEarnedHeading,
@@ -1143,6 +1513,7 @@ function standingAtThePorch(
   reading: CreatureReading,
   now: number,
 ): Porch | undefined {
+  if (reading.upkeep !== undefined) return { kind: "upkeep", waiter, asked: reading.upkeep };
   const snapshot = creatureSnapshot(world, { ...waiter, hueStop: undefined }, now);
   const shown = bubbleShown(snapshot);
   if (shown?.overturn !== undefined && snapshot.decided !== undefined) {
@@ -1166,10 +1537,10 @@ function standingAtThePorch(
     : { kind: "thread", waiter, thread, callId: shown?.callId };
 }
 
-function porchBubble(porch: Exclude<Porch, QuestionAtThePorch>): NeedsYouBubble {
+function porchBubble(porch: Exclude<Porch, QuestionAtThePorch | UpkeepAtThePorch>): NeedsYouBubble {
   if (porch.kind !== "thread") return porch.bubble;
   return {
-    title: askedBy(porch.thread.title, porch.waiter.name),
+    title: porch.waiter.name,
     line: bubbleLine(porch.thread),
     callId: porch.callId,
     answers: [],
@@ -1178,14 +1549,14 @@ function porchBubble(porch: Exclude<Porch, QuestionAtThePorch>): NeedsYouBubble 
 
 function questionBubble(
   porch: QuestionAtThePorch,
-  asked: { readonly open: boolean; readonly run: ToolRun | undefined; readonly thread?: string },
+  asked: { readonly open: boolean; readonly run: ToolRun | undefined },
 ): NeedsYouBubble {
   const { question, waiter } = porch;
   const line = asked.open
     ? askLine(asked.run?.name ?? question.tool, asked.run?.subject ?? "")
     : notOpenFor(question);
   return {
-    title: askedBy(asked.thread ?? "", waiter.name),
+    title: waiter.name,
     line,
     callId: asked.open ? question.callId : undefined,
     answers: [],
@@ -1196,14 +1567,68 @@ function notOpenFor(question: ProjectQuestion): string {
   return projectNotOpenLine(projectOf(question.directory));
 }
 
-function seatAbove(porch: Rect | undefined): Record<string, string> {
-  if (porch === undefined) return { left: "8px", top: "8px", width: `${bubbleWidthPx}px` };
-  const left = Math.max(0, porch.x + porch.width / 2 - bubbleWidthPx / 2);
+export const clearOfTheFigurePx = 4;
+
+interface Seated {
+  readonly widthPx: number;
+  readonly roomPx: number;
+}
+
+const upkeepCardSeated: Seated = { widthPx: upkeepCardWidthPx, roomPx: 120 };
+const askBubbleSeated: Seated = { widthPx: bubbleWidthPx, roomPx: 84 };
+
+interface Seat {
+  readonly style: Record<string, string>;
+  readonly "data-clear"?: "above" | "below";
+}
+
+export function seatClearOf(
+  figure: Rect | undefined,
+  stage: { readonly width: number; readonly height: number } | undefined,
+  porch: Rect | undefined,
+  { widthPx, roomPx }: Seated,
+): Seat {
+  if (figure === undefined || stage === undefined) return { style: seatAbove(porch, widthPx) };
+  const middle = figure.x + figure.width / 2 - widthPx / 2;
+  const left = Math.round(Math.max(0, Math.min(middle, stage.width - widthPx)));
+  const above = Math.max(0, figure.y - clearOfTheFigurePx);
+  const under = figure.y + figure.height + clearOfTheFigurePx;
+  const below = Math.max(0, stage.height - under);
+  const sitsAbove = above >= roomPx || above >= below;
+  const [top, height] = sitsAbove ? [0, above] : [under, below];
+  return {
+    style: { left: `${left}px`, top: `${top}px`, height: `${height}px`, width: `${widthPx}px` },
+    "data-clear": sitsAbove ? "above" : "below",
+  };
+}
+
+function sameBox(one: Rect | undefined, other: Rect | undefined): boolean {
+  if (one === undefined || other === undefined) return one === other;
+  return (
+    one.x === other.x &&
+    one.y === other.y &&
+    one.width === other.width &&
+    one.height === other.height
+  );
+}
+
+function boxWithin(seat: HTMLElement, card: HTMLElement): Rect {
+  return {
+    x: seat.offsetLeft + card.offsetLeft,
+    y: seat.offsetTop + card.offsetTop,
+    width: card.offsetWidth,
+    height: card.offsetHeight,
+  };
+}
+
+function seatAbove(porch: Rect | undefined, widthPx: number): Record<string, string> {
+  if (porch === undefined) return { left: "8px", top: "8px", width: `${widthPx}px` };
+  const left = Math.max(0, porch.x + porch.width / 2 - widthPx / 2);
   return {
     left: `${Math.round(left)}px`,
     top: "0px",
     height: `${Math.max(0, porch.y - 4)}px`,
-    width: `${bubbleWidthPx}px`,
+    width: `${widthPx}px`,
   };
 }
 

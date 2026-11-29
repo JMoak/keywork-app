@@ -19,7 +19,7 @@ export const columnHeads = {
 } as const;
 
 export function emptyStateLine(lookAgain: string): string {
-  return `No mill on any parcel · install Ollama on port 11434 or llama.cpp on port 9931, then look again with ${lookAgain}`;
+  return `No mill on any parcel · connect a model server, or start ${knownServers} here, then look again with ${lookAgain}`;
 }
 
 export function noInventoryLine(detail: string, lookAgain: string): string {
@@ -30,8 +30,10 @@ export const lookingLine = "reading the mills on every parcel";
 
 export const modelRowFirst = "move to a model row first · j and k walk the rows";
 
-export const vacantParcelLine =
-  "no mill found · install Ollama on port 11434 or llama.cpp on port 9931 here";
+export const knownServers =
+  "Ollama on port 11434, LM Studio on 1234, llama.cpp on 9931 or vLLM on 8000";
+
+export const vacantParcelLine = `no mill found · connect one, or start ${knownServers} here`;
 
 export const marketUnreported = "the node reports no cloud providers yet";
 
@@ -67,9 +69,17 @@ export function marketHeld(models: number): string {
 
 export const marketModelHeld = "served";
 
-export function modelHeld(loaded: boolean, installed: boolean): string {
-  if (loaded) return "loaded";
-  return installed ? "installed" : "listed";
+export function modelHeld(
+  loaded: boolean,
+  installed: boolean,
+  tokensPerSecond?: number | null,
+): string {
+  const held = loaded ? "loaded" : installed ? "installed" : "listed";
+  return tokensPerSecond == null ? held : `${held} · ${speedWord(tokensPerSecond)}`;
+}
+
+export function speedWord(tokensPerSecond: number): string {
+  return `${Math.round(tokensPerSecond)} tok/s`;
 }
 
 export const healthWords: Readonly<Record<HealthState, string>> = {
@@ -102,7 +112,6 @@ export const costSourceTags: Readonly<Record<CostSource, string>> = {
 export const capabilityWords: Readonly<Record<string, string>> = {
   tools: "tool calls",
   contextAllocated: "enough context allocated",
-  decodeTokensPerSecond: "decode measured on this node",
   decisionEndpoint: "a decision endpoint or logprobs",
   imageInput: "image input",
 };

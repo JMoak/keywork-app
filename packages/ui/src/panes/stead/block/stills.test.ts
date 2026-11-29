@@ -5,7 +5,8 @@ import {
   backdropOf,
   blockScene,
   type Camera,
-  decoKit,
+  decoRoseKit,
+  decoSilverKit,
   drawList,
   firefliesOf,
   firstKit,
@@ -15,8 +16,10 @@ import {
   landsOf,
   levelEye,
   mapScene,
+  markRectsOf,
   neonKit,
   noLands,
+  type PorchNow,
   quarterTurn,
   raisedEye,
   rasterizePicture,
@@ -78,7 +81,7 @@ describe("block world stills", () => {
     "a decorated workshop with its ribbon beside a proven one, in Neon and in Art Deco by night and by day",
     () => {
       const findings: string[] = [];
-      for (const kit of [neonKit, decoKit]) {
+      for (const kit of [neonKit, decoSilverKit, decoRoseKit]) {
         for (const appearance of appearances) {
           const camera = restCamera(0, levelEye);
           const earned = still(kit, appearance, 2, camera, levelEye, {}, undefined, {
@@ -132,7 +135,7 @@ describe("block world stills", () => {
     "the green with a council sitting, its lamp lit, in Neon and in Art Deco, by night and by day",
     () => {
       const findings: string[] = [];
-      for (const kit of [neonKit, decoKit]) {
+      for (const kit of [neonKit, decoSilverKit, decoRoseKit]) {
         for (const appearance of appearances) {
           const raster = still(kit, appearance, 5, restCamera(0, raisedEye), raisedEye, {
             [slugOf(0)]: [atWorkOnTheLamps],
@@ -148,9 +151,47 @@ describe("block world stills", () => {
   );
 
   it(
+    "while quiet holds the bell is drawn wrapped, and an unseen digest puts a note on the porch, in every kit by night and by day",
+    () => {
+      const findings: string[] = [];
+      for (const kit of kits) {
+        for (const appearance of appearances) {
+          const porch = (asking: boolean, now?: PorchNow): Raster =>
+            porchStill(kit, appearance, asking ? 2 : 1, now);
+          const ringing = porch(true);
+          const holds = porch(true, { quiet: true, note: false });
+          const ended = porch(true, { quiet: false, note: true });
+          const digestTime = porch(false, { quiet: false, note: true });
+          expect(differingPixels(ringing, holds), "the cloth").toBeGreaterThan(0);
+          expect(differingPixels(ringing, ended), "the note").toBeGreaterThan(0);
+          expect(differingPixels(porch(false), digestTime), "the note alone").toBeGreaterThan(0);
+          findings.push(
+            ...compare(`${kit.id}-quiet-holds-${appearance}.png`, holds),
+            ...compare(`${kit.id}-quiet-ended-${appearance}.png`, ended),
+            ...compare(`${kit.id}-digest-time-${appearance}.png`, digestTime),
+          );
+        }
+      }
+      expect(findings).toEqual([]);
+      const marked = (now: PorchNow): string[] =>
+        porchMarksDrawn(
+          blockScene(sketchTown(2, noon), {
+            kit: firstKit,
+            appearance: "night",
+            now: noon,
+            porch: now,
+          }).world,
+        );
+      expect(marked({ quiet: true, note: false })).toEqual(["bell"]);
+      expect(marked({ quiet: false, note: true })).toEqual(["bell", "note"]);
+    },
+    bulkStillsMs,
+  );
+
+  it(
     "a map of four machines, this one, one answering, one bare and one offline, in Neon and in Deco",
     () => {
-      const findings = [neonKit, decoKit].flatMap((kit) =>
+      const findings = [neonKit, decoSilverKit, decoRoseKit].flatMap((kit) =>
         appearances.flatMap((appearance) =>
           compare(`${kit.id}-map-of-four-${appearance}.png`, mapStill(kit, appearance)),
         ),
@@ -232,7 +273,7 @@ function still(
   projects: Parameters<typeof blockScene>[1]["projects"] = {},
   forced?: SystemColours,
   decorations: Parameters<typeof blockScene>[1]["decorations"] = sketchDecorations(count),
-  earned: Pick<Parameters<typeof blockScene>[1], "tools" | "medals"> = {},
+  earned: Pick<Parameters<typeof blockScene>[1], "tools" | "medals" | "porch"> = {},
 ): Raster {
   const world = blockScene(sketchTown(count, noon), {
     kit,
@@ -258,6 +299,28 @@ function still(
       ? resolveBlockPalette(kit, appearance, theme.read("--kw-background"))
       : forcedBlockPalette(kit, appearance, forced),
   );
+}
+
+function porchStill(kit: Kit, appearance: Appearance, count: number, porch?: PorchNow): Raster {
+  return still(
+    kit,
+    appearance,
+    count,
+    restCamera(0, levelEye),
+    levelEye,
+    {},
+    undefined,
+    undefined,
+    {
+      porch,
+    },
+  );
+}
+
+function porchMarksDrawn(world: ReturnType<typeof blockScene>["world"]): string[] {
+  const view = viewOf(world, stillWidth, stillHeight, levelEye);
+  const list = drawList(world, restCamera(0, levelEye), view, 0, 0);
+  return [...markRectsOf(list).keys()].sort();
 }
 
 function ladder(kit: Kit, appearance: Appearance, corner: boolean): Raster {

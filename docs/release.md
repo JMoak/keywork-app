@@ -31,19 +31,24 @@ up. Nothing is written on a mismatch. `--all` fans every platform out into
 `protocolVersion`. At launch the app compares only `contractVersion` against `/doc`, so an engine of
 another release that speaks the same contract is accepted.
 
-## The pane mover pin
+## The pane mover and input helper pin
 
-On Windows the app also bundles `kw-panes-mover.exe`, the program that moves its panes outside the
-window together. It is an asset of a [Vignette](https://github.com/JMoak/vignette-mcp) release, and
-its version is `moverRelease.version` in `scripts/fetch-mover.ts`. `bun run fetch:mover` downloads
-`kw-panes-mover-windows-x64.exe` with its published `.sha256`, verifies the digest, and writes it
-beside the engine in `packages/desktop/sidecar/`. Nothing is written on a mismatch, and on any other
-system there is nothing to fetch.
+The app bundles two small native programs from one [Vignette](https://github.com/JMoak/vignette-mcp)
+release, whose version is `vignetteRelease.version` in `scripts/fetch-mover.ts`. Each is downloaded
+with its published `.sha256`, verified, and written beside the engine in
+`packages/desktop/sidecar/`. Nothing is written on a mismatch.
 
-The app uses the bundled mover whenever it is there. `KEYWORK_PANES_MOVER` names another one by its
-path, and `off` turns it off; without a mover, panes are moved from JavaScript. The SDK's
-`build.json` records the mover version as `mover`, so a product that packages the SDK can ship the
-same one.
+- `bun run fetch:mover` fetches `kw-panes-mover-windows-x64.exe`, the program that moves the app's
+  panes outside the window together. Windows only; elsewhere there is nothing to fetch.
+- `bun run fetch:helper` fetches `kw-input-helper` for this system (Windows x64, Linux x64, Linux
+  arm64, macOS arm64), the program the app starts while a remote keeper controls this machine.
+  Where Vignette publishes none there is nothing to fetch.
+
+The app uses each bundled program whenever it is there. `KEYWORK_PANES_MOVER` and
+`KEYWORK_INPUT_HELPER` name another one by its path, and `off` turns it off; without a mover, panes
+are moved from JavaScript, and without an input helper this machine shares its screen for viewing
+only. The SDK's `build.json` records the Vignette version twice, as `mover` and as `helper`, so a
+product that packages the SDK can pin and ship the same two programs.
 
 ## Automatic releases
 
@@ -98,7 +103,7 @@ workflow runs on main use the same conventional-commit planner. Release runs are
 
 `@jmoak/keywork-desktop` contains the compiled runtime and renderer, declarations, external runtime
 dependencies (including `node-pty`), and `build.json` with
-`{version, engine, contract, electron, mover}`.
+`{version, engine, contract, electron, mover, helper}`.
 Its package manifest records `gitHead` as the immutable source SHA. Consumers pin the exact npm
 version and lockfile integrity; the GitHub release tag identifies the same source independently
 of installer availability.

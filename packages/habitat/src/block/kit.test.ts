@@ -5,7 +5,7 @@ import { raisedEye, restCamera } from "./camera.ts";
 import { mixHex, overChannel, overHex } from "./colour.ts";
 import { drawList, viewOf } from "./draw-list.ts";
 import type { Kit } from "./kit.ts";
-import { kits } from "./kits/index.ts";
+import { decoSilverKit, firstKit, kitNamed, kits } from "./kits/index.ts";
 import { shedSpots } from "./layout.ts";
 import { type BlockWorld, type Box, type Part, topTexel } from "./model.ts";
 import { resolveBlockPalette } from "./palette.ts";
@@ -175,3 +175,12 @@ function filesUnder(directory: string): string[] {
     return statSync(path).isDirectory() ? filesUnder(path) : [path];
   });
 }
+
+describe("the list of kits", () => {
+  it("opens in Deco Silver, and opens a stead kept under the earlier name deco in it too", () => {
+    expect(firstKit).toBe(decoSilverKit);
+    expect(kitNamed("deco")).toBe(decoSilverKit);
+    expect(kitNamed("deco-rose")?.name).toBe("Deco Rose");
+    expect(kitNamed("no such style")).toBeUndefined();
+  });
+});

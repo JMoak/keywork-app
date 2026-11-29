@@ -1,4 +1,5 @@
 import {
+  type EndingEntry,
   forgottenPromptIds,
   type SessionControls,
   type SessionProjection,
@@ -13,7 +14,7 @@ import {
   type QueueRefusal,
   type SendBehavior,
 } from "@keywork-app/protocol";
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { z } from "zod";
 import { FirstRun } from "../../chrome/first-run.tsx";
 import { arcHueRank, botNamed, titleBot } from "../../chrome/identity.ts";
@@ -36,6 +37,17 @@ import type { TailFollow } from "../../page/follow.ts";
 import { ConversationPane } from "../../page/pane.tsx";
 import type { DraftSeed } from "../../shell/controls-store.ts";
 import { useKeyboardScope } from "../../shell/keyboard-claim.ts";
+import {
+  candidateOf,
+  type ModelsReading,
+  modelsOffered,
+  modelsReadingOf,
+  onlyTalksNote,
+  startingModelOnlyTalksNote,
+  talkingReadingOf,
+  whyNoModelAnswers,
+} from "../../shell/models.ts";
+import { connectingPane } from "../../shell/open-failure.tsx";
 import { composerHold, promptReturnedNotice } from "../../shell/server-standing.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { spillOpening } from "../file/spill.ts";
@@ -89,6 +101,14 @@ import {
   turnRunningNotice,
 } from "./forget.ts";
 import { followLedgerTalk, LedgerBand } from "./ledger-talk.tsx";
+import {
+  connectAsk,
+  modelsAsk,
+  type RefusedPrompt,
+  refusedPromptOf,
+  setTalkingModel,
+  wayOnAfter,
+} from "./refused.ts";
 import { revealWhatWaits } from "./reveal.ts";
 import { createTurnLedger, turnRibbon } from "./turn-ledger.ts";
 import { walkTranscript } from "./walk.ts";
@@ -357,6 +377,66 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   });
   const leave = props.shell.closePane;
   const [returned, setReturned] = createSignal<DraftSeed>();
+  const models = (): ModelsReading => modelsReadingOf(props.shell);
+  const creatureHere = (): string | undefined =>
+    props.shell.store.summary(props.spec.sessionId)?.bot;
+  const offerTheWayOn = async (refused: RefusedPrompt, text: string): Promise<void> => {
+    const way = wayOnAfter(refused, modelsOffered(await models().read()));
+    if (way.kind === "words") return say(refused.reason);
+    if (way.kind === "connect") offerToConnect(refused.reason);
+    else offerModels(refused.reason, way.models, text);
+  };
+  const offerToConnect = (reason: string | undefined): void => {
+    setPending({ ask: connectAsk(reason), answer: async () => openConnect() });
+  };
+  const offerModels = (
+    reason: string | undefined,
+    offered: readonly string[],
+    text: string | undefined,
+  ): void => {
+    setPending({
+      ask: modelsAsk(reason, offered),
+      answer: (chosen) => talkOn(String(chosen), text),
+    });
+  };
+  const openConnect = (): void => props.shell.openPane(connectingPane);
+  const chatOnly = (): string | undefined => {
+    const creature = creatureHere();
+    if (creature === undefined) return undefined;
+    const talking = talkingReadingOf(props.shell).of(creature);
+    return talking === undefined
+      ? startingModelOnlyTalksNote(
+          models().report()?.conversation,
+          candidateOf(props.shell.store.controlsOf(props.spec.sessionId).model ?? ""),
+        )
+      : onlyTalksNote(talking);
+  };
+  const failedForWantOfAModel = async (prompt: string | undefined): Promise<void> => {
+    const report = await models().read();
+    const code = whyNoModelAnswers(report);
+    if (code === undefined) return;
+    const way = wayOnAfter({ reason: "", code }, modelsOffered(report));
+    if (way.kind === "connect") offerToConnect(undefined);
+    else if (way.kind === "models") offerModels(undefined, way.models, prompt);
+  };
+  createEffect(
+    on(
+      () => liveFailure(projection()),
+      (failed) => {
+        if (failed !== undefined) void failedForWantOfAModel(failed.prompt);
+      },
+      { defer: true },
+    ),
+  );
+  const talkOn = async (reference: string, text: string | undefined): Promise<void> => {
+    const id = props.spec.sessionId;
+    if (id === undefined) return;
+    const setting = { client: props.shell.client, controls: props.shell.store.controls };
+    const set = await setTalkingModel(setting, id, creatureHere(), reference);
+    if (!set.ok && set.usable.length > 0) return offerModels(set.reason, set.usable, text);
+    if (!set.ok) return say(set.reason);
+    if (text !== undefined) void send("queue")(text);
+  };
   const delivering =
     (deliver: (text: string) => Promise<void>) =>
     async (text: string): Promise<void> => {
@@ -367,7 +447,9 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
         await deliver(text);
       } catch (cause) {
         setReturned({ text });
-        say(promptReturnedNotice(messageOf(cause)));
+        const refused = refusedPromptOf(cause);
+        if (refused === undefined) say(promptReturnedNotice(messageOf(cause)));
+        else await offerTheWayOn(refused, text);
       }
     };
   const send = (behavior: SendBehavior) =>
@@ -413,7 +495,9 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   };
   const interrupt = (): void => {
     const id = props.spec.sessionId;
+    const replying = projection().turn !== undefined;
     if (id !== undefined) void props.shell.store.abort(id);
+    if (!replying) props.shell.keysToTheStead?.();
   };
 
   const turns = createTurnLedger(
@@ -467,6 +551,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
           }
         >
           <Announcements projection={projection()} />
+          <Show when={chatOnly()}>{(why) => <p class="kw-conversation-note">{why()}</p>}</Show>
           <Show when={blankSessionLine(props.shell, props.spec.sessionId)}>
             {(line) => <EmptyState line={line()} />}
           </Show>
@@ -683,17 +768,21 @@ function sessionControlsOf(
   };
 
   return {
-    "conversation.model": withSession((id, reference) => {
+    "conversation.model": withSession(async (id, reference) => {
       if (reference !== undefined) return switchModel(id, reference);
-      ask({
-        ask: {
-          kind: "text",
-          label: "model · provider/model",
-          initial: "",
-          choices: verbs.models(),
-        },
-        answer: (chosen) => switchModel(id, String(chosen)),
-      });
+      const report = await modelsReadingOf(shell).read();
+      const offered = report === undefined ? verbs.models() : modelsOffered(report);
+      ask(
+        offered.length === 0
+          ? {
+              ask: connectAsk(nothingConnected),
+              answer: async () => shell.openPane(connectingPane),
+            }
+          : {
+              ask: modelsAsk(undefined, offered),
+              answer: (chosen) => switchModel(id, String(chosen)),
+            },
+      );
     }),
     "conversation.thinking": withSession(async (id, argument) => {
       const on = thinkingFrom(argument, store.controlsOf(id).thinking === true);
@@ -788,6 +877,8 @@ function settledState(projection: SessionProjection): LifecycleState | undefined
   return last?.kind === "notice" && last.level === "error" ? "failed" : undefined;
 }
 
+export const nothingConnected = "no model is connected yet";
+
 export const nothingToRetryNotice = "no interrupted or failed prompt to send again here";
 
 export const loadingSessionLine = "reading this session from the server";
@@ -803,6 +894,11 @@ function blankSessionLine(shell: ShellSeams, sessionId: string | undefined): str
   }
   if (shell.store.state.loading[sessionId] === true) return loadingSessionLine;
   return shell.store.childOf(sessionId)?.state === "running" ? childStartingLine : emptySessionLine;
+}
+
+function liveFailure(projection: SessionProjection): EndingEntry | undefined {
+  const last = projection.entries.at(-1);
+  return last?.kind === "ending" && last.outcome === "failed" && !last.replay ? last : undefined;
 }
 
 function latestResendable(projection: SessionProjection): string | undefined {

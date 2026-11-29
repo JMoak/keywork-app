@@ -73,6 +73,7 @@ export interface OutsidePanes extends OutsideHandlers {
   desk(): Promise<Desk | undefined>;
   paneAt(node: Node): PaneId | undefined;
   focus(pane: PaneId): void;
+  raise(pane: PaneId): void;
   focusConsole(): void;
   focusAcross(direction: Direction, otherwise: () => void): void;
   stepFocused(direction: Direction): boolean;
@@ -352,6 +353,7 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     },
     paneAt: outside.keyAt,
     focus: outside.focus,
+    raise: outside.raise,
     focusConsole,
     focusAcross: (direction, otherwise) => {
       if (outside.places().size === 0) otherwise();
@@ -404,6 +406,7 @@ function panesKeptInside(seams: OutsidePanesSeams): OutsidePanes {
     popOutside: () => Promise.reject(new Error(outsideNotices.windowKeepsItsPanes)),
     paneAt: () => undefined,
     focus: () => undefined,
+    raise: () => undefined,
     focusConsole: () => undefined,
     focusAcross: (_direction, otherwise) => otherwise(),
     stepFocused: () => false,

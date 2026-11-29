@@ -3,10 +3,12 @@ import type { CacheMiss, SendBehavior, SessionState } from "./controls.ts";
 import type {
   CreatureChanged,
   CreatureHandoffChange,
+  CreatureTalking,
   CreatureWorksiteChange,
   PromptOrigin,
 } from "./creatures.ts";
 import type { MemoryDecision } from "./decisions.ts";
+import type { CreatureDeliveryChange } from "./deliveries.ts";
 import type { HonourChange } from "./honours.ts";
 import type { CreatureLedgerChange } from "./ledger.ts";
 import type {
@@ -19,8 +21,15 @@ import type {
   MeshWalk,
 } from "./mesh.ts";
 import type { ModelFallback, ModelsChanged, ModelWaitChange } from "./models.ts";
+import type {
+  DigestChanged,
+  NoticeArrival,
+  NotificationSettingsChanged,
+  QuietChanged,
+} from "./notifications.ts";
 import type { AskScope, DenyReason, PermissionRule } from "./permissions.ts";
-import type { RoutineFinished, RoutineFired, RoutineNeeds } from "./routines.ts";
+import type { CreaturePromises } from "./promises.ts";
+import type { RoutineChecked, RoutineFinished, RoutineFired, RoutineNeeds } from "./routines.ts";
 import type { SceneChange } from "./scenes.ts";
 import type { CompactionEntry } from "./sessions.ts";
 import type { ShowArranged, ShowChanged, ShowProposed, ShowSettled } from "./show.ts";
@@ -71,10 +80,14 @@ export const serverEventTypes = [
   "creature.worksites",
   "creature.honours",
   "creature.scenes",
+  "creature.promises",
+  "creature.deliveries",
+  "creature.talking",
   "model.wait",
   "routine.fired",
   "routine.finished",
   "routine.needs",
+  "routine.checked",
   "workshop.changed",
   "models.changed",
   "mesh.listener",
@@ -88,6 +101,10 @@ export const serverEventTypes = [
   "show.changed",
   "show.settled",
   "show.arranged",
+  "notifications.notice",
+  "notifications.quiet",
+  "notifications.digest",
+  "notifications.settings",
 ] as const;
 
 export type ServerEventType = (typeof serverEventTypes)[number];
@@ -131,10 +148,14 @@ export interface ServerPayloads {
   "creature.worksites": CreatureWorksiteChange;
   "creature.honours": HonourChange;
   "creature.scenes": SceneChange;
+  "creature.promises": CreaturePromises;
+  "creature.deliveries": CreatureDeliveryChange;
+  "creature.talking": CreatureTalking;
   "model.wait": ModelWaitChange;
   "routine.fired": RoutineFired;
   "routine.finished": RoutineFinished;
   "routine.needs": RoutineNeeds;
+  "routine.checked": RoutineChecked;
   "workshop.changed": WorkshopChange;
   "models.changed": ModelsChanged;
   "mesh.listener": MeshListenerChange;
@@ -148,6 +169,10 @@ export interface ServerPayloads {
   "show.changed": ShowChanged;
   "show.settled": ShowSettled;
   "show.arranged": ShowArranged;
+  "notifications.notice": NoticeArrival;
+  "notifications.quiet": QuietChanged;
+  "notifications.digest": DigestChanged;
+  "notifications.settings": NotificationSettingsChanged;
 }
 
 export interface WorkspaceChanged {
@@ -212,7 +237,7 @@ export interface Replayable {
 export interface EnginePayloads {
   "turn.started": { userText: string; entryId?: string; origin?: PromptOrigin };
   "turn.delta": { delta: TurnDelta };
-  "turn.completed": { message: Message; usage: Usage };
+  "turn.completed": { message: Message; usage: Usage; delivery?: string | null };
   "turn.interrupted": { message: Message };
   "turn.waiting": TurnWaiting;
   "turn.resumed": TurnResumed;
@@ -225,6 +250,7 @@ export interface EnginePayloads {
     isError: boolean;
     spill?: SpillReference;
     exitCode?: number;
+    fact?: ToolFact;
   };
   "gate.ask": { ask: PermissionAsk };
   "gate.permission": { decision: PermissionDecision };
@@ -307,7 +333,16 @@ export type MessagePart =
       isError: boolean;
       spill?: SpillReference;
       exitCode?: number;
+      fact?: ToolFact;
     };
+
+export type ToolFact = TemperamentFact;
+
+export interface TemperamentFact {
+  kind: "temperament";
+  manner: string;
+  favourite: string;
+}
 
 export interface Usage {
   inputTokens: number;
@@ -351,6 +386,7 @@ export interface PermissionAsk {
   rule: "policy" | "default" | "trusted";
   rules?: readonly PermissionRule[];
   preview?: ToolPreview;
+  carried?: boolean | undefined;
 }
 
 export interface ToolPreview {

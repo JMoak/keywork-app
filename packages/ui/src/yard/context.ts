@@ -23,7 +23,7 @@ export function createKeeperVoice(feed: Pick<ServerFeed, "subscribe">): Accessor
 function spokenByTheKeeper(envelope: BusEnvelope): boolean {
   return (
     envelope.type === "turn.started" &&
-    envelope.payload.origin === undefined &&
+    (envelope.payload.origin === undefined || envelope.payload.origin.kind === "keeper") &&
     envelope.payload.replay !== true &&
     !Number.isNaN(Date.parse(envelope.ts))
   );

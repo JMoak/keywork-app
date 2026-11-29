@@ -232,6 +232,7 @@ export {
   type ThreadKind,
   type ToolAtHand,
   threadsOf,
+  type UpkeepQuestion,
   type Waiting,
   type Workshop,
   type WorkshopHealth,

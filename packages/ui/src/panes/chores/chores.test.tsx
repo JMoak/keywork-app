@@ -47,7 +47,7 @@ describe("the chores pane, listing", () => {
       "weekdays at 09:00 (America/Chicago), until 2026-12-31 · to the conversation · notify only when it needs you · read-only",
     );
     expect(lines).toContain(
-      "every 2 hours · to docs/INDEX.md · notify every run, at the digest · write, 2 grants, accepted",
+      "every 2 hours · to docs/INDEX.md · notify every run, as a note · write, 2 grants, accepted",
     );
     expect(lines).toContain(
       "every day at 02:00 (America/Chicago) · to thread nightly · notify never; the log only · act, 1 grant, not accepted",
@@ -514,7 +514,7 @@ describe("the chores pane, the new-chore form", () => {
     type(container, "every (minutes)", "10080");
     choose(container, "a file");
     type(container, "file", "outputs/weekly.md");
-    choose(container, "every run, at the digest");
+    choose(container, "every run, as a note");
     choose(container, "write");
     expect(container.querySelector(".kw-chores-consent")?.textContent).toBe(
       "Saving accepts nothing: once saved, you read and accept these with a.",

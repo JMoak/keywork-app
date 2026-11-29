@@ -443,7 +443,9 @@ export function ParcelsBoard(props: ParcelsBoardProps) {
   return (
     <section class="kw-ov kw-parcels" aria-label={parcelsName} tabIndex={-1} ref={root}>
       <div class="kw-ov-head">
-        <span class="kw-ov-head-lead">{headLine(tallyOf(rows(), clock().now()))}</span>
+        <span class="kw-ov-head-lead">
+          {loaded() ? headLine(tallyOf(rows(), clock().now())) : ""}
+        </span>
         <span class="kw-ov-head-detail">{hintLine(parcelChords(keys()))}</span>
       </div>
       <Show when={health()}>{(text) => <p class="kw-parcels-health">{text()}</p>}</Show>

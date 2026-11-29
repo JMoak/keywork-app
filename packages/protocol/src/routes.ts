@@ -3,18 +3,22 @@ import { restoreTurnBody } from "./controls.ts";
 import { creatureProjectRoutes, projectThreadBody } from "./creature-projects.ts";
 import {
   creatureDraftBody,
+  creatureMannerBody,
   creaturePatchBody,
   creatureRoutes,
   recordIdBody,
   ruleClassBody,
 } from "./creatures.ts";
+import { deliveryRoutes } from "./deliveries.ts";
 import { honourRoutes } from "./honours.ts";
 import { ledgerRoutes } from "./ledger.ts";
 import { lifecycleRoutes } from "./lifecycle.ts";
 import { forgetApplyBody, forgetSourceBody } from "./memory.ts";
 import { creatureMessageBody, meshRoutes } from "./mesh.ts";
 import { modelRoutes } from "./models.ts";
+import { notificationRoutes, notificationSettingsBody } from "./notifications.ts";
 import { permissionRoutes } from "./permissions.ts";
+import { promiseAnswerBody, promiseRoutes } from "./promises.ts";
 import { routineFileBody, routineRoutes } from "./routines.ts";
 import { sceneRoutes } from "./scenes.ts";
 import { hunkVerdictBody, promptInjectionBody } from "./sessions.ts";
@@ -22,9 +26,9 @@ import { placementsReportBody, showAnswerBody, showOpeningBody, showRoutes } fro
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.14.0";
+export const protocolVersion = "0.15.0";
 
-export const contractVersion = "1.40";
+export const contractVersion = "1.41";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -51,6 +55,7 @@ export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   ],
   createCreature: creatureDraftBody,
   updateCreature: creaturePatchBody,
+  takeCreatureManner: creatureMannerBody,
   promoteCreatureClass: ruleClassBody,
   demoteCreatureClass: ruleClassBody,
   overturnCreatureDecision: recordIdBody,
@@ -65,6 +70,8 @@ export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   answerSetting: showAnswerBody,
   openSetting: showOpeningBody,
   reportPlacements: placementsReportBody,
+  changeNotifications: notificationSettingsBody,
+  answerCreatureQuestion: promiseAnswerBody,
 };
 
 export const routes = [
@@ -164,6 +171,9 @@ export const routes = [
   ...showRoutes,
   ...sceneRoutes,
   ...campaignRoutes,
+  ...notificationRoutes,
+  ...promiseRoutes,
+  ...deliveryRoutes,
 ] as const satisfies readonly RouteShape[];
 
 export type OperationId = (typeof routes)[number]["operationId"];

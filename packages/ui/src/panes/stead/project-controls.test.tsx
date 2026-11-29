@@ -8,7 +8,7 @@ import type {
   SteadProjectContext,
   SteadSessionReference,
 } from "./home-scope.ts";
-import { CreatureProjectControls } from "./project-controls.tsx";
+import { CreatureProjectControls, openAProjectLine } from "./project-controls.tsx";
 
 afterEach(cleanup);
 
@@ -81,7 +81,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 describe("the creature’s home and project controls", () => {
   it("opens the shared home conversation without selecting or binding a project", async () => {
     const h = harness();
-    expect(screen.getByText("Open a project when you want to send work to it.")).toBeTruthy();
+    expect(await screen.findByText(openAProjectLine)).toBeTruthy();
     fireEvent.click(button("Open Wren’s conversation"));
     await waitFor(() => expect(h.opened).toEqual([home]));
     expect(h.bind).not.toHaveBeenCalled();

@@ -8,12 +8,13 @@ import {
   type GateContext,
   gateLine,
   identityWord,
+  keysLine,
   rolesLine,
   waitingLine,
 } from "./copy.ts";
 import type { ParcelPairing, ParcelRow } from "./parcels.ts";
 
-export type DetailKind = "roles" | "gate" | "code" | "audit";
+export type DetailKind = "roles" | "keys" | "gate" | "code" | "audit";
 
 export interface DetailLine {
   readonly kind: DetailKind;
@@ -73,6 +74,7 @@ export interface DetailOptions {
 export function detailLines(row: ParcelRow, options: DetailOptions): DetailLine[] {
   return [
     ...(row.roles.length > 0 ? [line("roles", rolesLine(row.roles))] : []),
+    ...(row.keys === undefined ? [] : [line("keys", keysLine(row.keys))]),
     ...row.gates.map((gate) => line("gate", gateLine(gate, options.context))),
     ...pairingLines(row, options),
     ...(options.expanded

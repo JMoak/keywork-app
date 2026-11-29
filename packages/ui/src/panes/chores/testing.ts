@@ -4,7 +4,6 @@ import {
   type ChoreNeed,
   type ChoreRow,
   type CreatureRow,
-  type NotificationSettings,
   type RunRow,
   runsKey,
 } from "./wire.ts";
@@ -278,7 +277,6 @@ export interface ChoresReading {
   chores: Record<string, readonly ChoreRow[] | string>;
   runs: Record<string, readonly RunRow[]>;
   needs?: readonly ChoreNeed[] | undefined;
-  settings?: NotificationSettings | undefined;
 }
 
 export function reading(overrides: Partial<ChoresReading> = {}): ChoresReading {
@@ -346,7 +344,6 @@ export function recordingPort(
         ok: true,
         value: served.runs[runsKey(creature, id)] ?? [],
       }),
-    notificationSettings: async () => read("settings", served.settings),
     put: async (creature, file) =>
       write(`put ${creature}/${file.id}`, () => {
         puts.push(file);

@@ -9,6 +9,7 @@ import {
   type ListenerChange,
   listenerChangeSchema,
   type MeshEventType,
+  type MeshKeys,
   type MeshPath,
   type manifestRoles,
   meshEventTypes,
@@ -53,6 +54,7 @@ export interface ParcelRow {
   readonly gates: readonly Grant[];
   readonly audit: readonly AuditRow[];
   readonly target: PairingTarget | undefined;
+  readonly keys?: MeshKeys | undefined;
 }
 
 export interface ParcelSources {
@@ -277,7 +279,13 @@ function listedRow(peer: CensusPeer, here: boolean, sources: ParcelSources): Par
     gates: gatesOn(peer.stableId, sources),
     audit: auditOf(peer.stableId, sources),
     target: here || peer.node === null ? undefined : targetOf(peer),
+    keys: here ? (sources.pairs?.keys ?? undefined) : keysPublishedBy(peer),
   };
+}
+
+function keysPublishedBy(peer: CensusPeer): MeshKeys | undefined {
+  const protection = peer.manifest?.keys;
+  return protection === undefined ? undefined : { protection, store: null, reason: null };
 }
 
 function unlistedRow(id: string, sources: ParcelSources): ParcelRow {

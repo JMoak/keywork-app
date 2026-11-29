@@ -3,6 +3,7 @@ import "./mills.css";
 import { createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { z } from "zod";
 import { createTileFillStep, tileFill } from "../../chrome/stamp.ts";
+import { modelsChangedIn } from "../../shell/models.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { keepKeyboardHome } from "../keyboard-home.ts";
 import {
@@ -250,7 +251,7 @@ function MillsPane(props: PaneProps<MillsSpec>) {
   onCleanup(
     props.shell.feed.subscribe((batch) => {
       const names = new Set(batch.map(eventName));
-      if (names.has("models.changed")) void readInventory();
+      if (modelsChangedIn(batch)) void readInventory();
       if (names.has("creature.changed")) void readCreatures();
     }),
   );

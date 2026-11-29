@@ -58,16 +58,12 @@ describe("the needs-you queue", () => {
     expect(queue.items().map((item) => item.kind)).toEqual(["ask", "failed"]);
   });
 
-  it("forwards each source's arrivals, and a detached source stops counting", () => {
+  it("stops counting a detached source", () => {
     const queue = inRoot(createNeedsYouQueue);
-    const arrived: string[] = [];
-    queue.onArrival((item) => arrived.push(item.key));
     const work = fakeSource("C:/work", [askItem("c1")]);
     const detach = queue.attach(work.source);
-    work.arrive(askItem("c1"));
+    expect(queue.count()).toBe(1);
     detach();
-    work.arrive(askItem("c2"));
-    expect(arrived).toEqual(["C:/work#ask:c1"]);
     expect(queue.count()).toBe(0);
     expect(work.disposed()).toBe(1);
   });
@@ -84,13 +80,12 @@ describe("the needs-you queue", () => {
 });
 
 describe("a workspace's waiting source", () => {
-  it("seeds asks from the server, then follows the feed, announcing only live arrivals", async () => {
+  it("seeds asks from the server, then follows the feed", async () => {
     const harness = waitingHarness({ pending: [pendingAsk("c9")] });
     await settle();
     expect(keysOf(harness.source.items())).toEqual(["C:/work#ask:c9"]);
     harness.deliver([gateAsk("c1"), gateAsk("c2"), permission("c9")]);
     expect(keysOf(harness.source.items())).toEqual(["C:/work#ask:c1", "C:/work#ask:c2"]);
-    expect(harness.arrived).toEqual(["C:/work#ask:c1", "C:/work#ask:c2"]);
   });
 
   it("seeds the review asks a cold start missed from each session's verdict trail", async () => {
@@ -134,16 +129,11 @@ function inRoot<T>(make: () => T): T {
 
 function fakeSource(workspace: string, initial: NeedsYouItem[]) {
   const [items, setItems] = createSignal<readonly NeedsYouItem[]>(initial);
-  const listeners = new Set<(item: NeedsYouItem) => void>();
   let disposed = 0;
   const source: WaitingSource = {
     workspace,
     items,
     sessionName: (sessionId) => `${workspace} ${sessionId}`,
-    onArrival: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
     dispose: () => {
       disposed += 1;
     },
@@ -151,9 +141,6 @@ function fakeSource(workspace: string, initial: NeedsYouItem[]) {
   return {
     source,
     set: (next: NeedsYouItem[]) => setItems(next),
-    arrive: (item: NeedsYouItem) => {
-      for (const listener of [...listeners]) listener(item);
-    },
     disposed: () => disposed,
   };
 }
@@ -176,7 +163,6 @@ function waitingHarness(options: { pending: PendingAsk[]; reviews?: SessionVerdi
     entryDecisions: {},
   });
   let memoryReads = 0;
-  const arrived: string[] = [];
   const source = createWaiting({
     workspace: "C:/work",
     feed: {
@@ -201,11 +187,9 @@ function waitingHarness(options: { pending: PendingAsk[]; reviews?: SessionVerdi
     sessionName: (sessionId) => sessionId,
     now: () => "2026-10-15T12:00:00.000Z",
   });
-  source.onArrival((item) => arrived.push(item.key));
   return {
     source,
     pending,
-    arrived,
     memoryReads: () => memoryReads,
     setGarden: (garden: MemoryGarden) => setMemory("garden", garden),
     deliver: (envelopes: BusEnvelope[]) => {

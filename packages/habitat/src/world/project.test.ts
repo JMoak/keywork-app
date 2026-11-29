@@ -7,6 +7,7 @@ import type {
 } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
 import { hour } from "../clock/clock.ts";
+import { creatureReading } from "../creature/semantic.ts";
 import { bellLine, ringingTheBell } from "./bell.ts";
 import { coldStart } from "./cold-start.ts";
 import type { HabitatInput, KeeperNotice, RanchEvent } from "./inputs.ts";
@@ -60,6 +61,16 @@ function run(inputs: readonly HabitatInput[], from: HabitatState = emptyHabitat(
   return projectAll(from, inputs);
 }
 
+function wrensThread(state: HabitatState): HabitatState {
+  const thread = state.threads.s1;
+  if (thread === undefined) return state;
+  return withCreatures(
+    { ...state, threads: { ...state.threads, s1: { ...thread, creature: "wren" } } },
+    [{ slug: "wren", name: "Wren" }],
+    new Date(clock).toISOString(),
+  );
+}
+
 describe("a thread's day", () => {
   it("lights the lamp on turn.started, puts a tool in hand, and renews progress on every event", () => {
     const started = run([at("turn.started", { userText: "build it" })]);
@@ -104,7 +115,7 @@ describe("a thread's day", () => {
   it("comes back with a crate when the turn changed files, shelves it when viewed, and plants the tree once", () => {
     const back = run([
       at("turn.started", { userText: "write notes" }),
-      at("turn.completed", { message: said("Wrote notes.txt."), usage }),
+      at("turn.completed", { message: said("Wrote notes.txt."), usage, delivery: "d1" }),
       at("changes.updated", { paths: ["notes.txt"], turn: 1 }),
     ]);
     expect(back.threads.s1?.turn).toBeUndefined();
@@ -112,6 +123,7 @@ describe("a thread's day", () => {
       at: expect.any(String),
       preview: "Wrote notes.txt.",
       changes: ["notes.txt"],
+      crate: true,
     });
     expect(crateOf(back.threads.s1 as NonNullable<typeof back.threads.s1>)?.changes).toEqual([
       "notes.txt",
@@ -119,14 +131,21 @@ describe("a thread's day", () => {
     const viewed = run([keeper("keeper.viewed", { sessionId: "s1" })], back);
     expect(viewed.threads.s1?.back).toBeUndefined();
     expect(viewed.storehouse.shelves).toEqual([
-      { thread: "s1", creature: undefined, title: "", deliveredAt: viewed.asOf, changes: 1 },
+      {
+        thread: "s1",
+        creature: undefined,
+        title: "",
+        report: "Wrote notes.txt.",
+        deliveredAt: viewed.asOf,
+        changes: 1,
+      },
     ]);
     expect(viewed.landmarks.map((landmark) => landmark.kind)).toEqual(["tree"]);
     expect(viewed.history.map((happening) => happening.kind)).toEqual(["delivered", "first"]);
     const again = run(
       [
         at("turn.started", { userText: "more" }),
-        at("turn.completed", { message: said("More."), usage }),
+        at("turn.completed", { message: said("More."), usage, delivery: "d2" }),
         at("changes.updated", { paths: ["a.ts", "b.ts"], turn: 2 }),
         keeper("keeper.viewed", { sessionId: "s1" }),
       ],
@@ -136,16 +155,18 @@ describe("a thread's day", () => {
     expect(again.storehouse.shelves).toHaveLength(2);
   });
 
-  it("comes back with a crate when nothing changed, labelled by the creature's report line", () => {
+  it("comes back with no crate after a plain reply, labelled by the creature's report line, and shelves nothing when read", () => {
     const back = run([
       at("turn.started", { userText: "say hi" }),
-      at("turn.completed", { message: said("Hi."), usage }),
+      at("turn.completed", { message: said("Hi."), usage, delivery: null }),
     ]);
-    expect(crateOf(back.threads.s1 as NonNullable<typeof back.threads.s1>)).toEqual({
+    expect(back.threads.s1?.back).toEqual({
       at: back.asOf,
       preview: "Hi.",
       changes: [],
+      crate: false,
     });
+    expect(crateOf(back.threads.s1 as NonNullable<typeof back.threads.s1>)).toBeUndefined();
     expect(back.threads.s1?.report).toBeUndefined();
     const reported = run(
       [
@@ -165,8 +186,9 @@ describe("a thread's day", () => {
     );
     expect(reported.threads.s1?.report).toBe("Said hello. Nothing to change.");
     const viewed = run([keeper("keeper.viewed", { sessionId: "s1" })], reported);
-    expect(viewed.storehouse.shelves).toMatchObject([{ thread: "s1", changes: 0 }]);
-    expect(viewed.landmarks.map((landmark) => landmark.kind)).toEqual(["tree"]);
+    expect(viewed.threads.s1?.back).toBeUndefined();
+    expect(viewed.storehouse.shelves).toEqual([]);
+    expect(viewed.landmarks).toEqual([]);
     const next = run([at("turn.started", { userText: "again" })], viewed);
     expect(next.threads.s1?.report).toBeUndefined();
   });
@@ -243,11 +265,11 @@ describe("blocked, and the repair after a third failure", () => {
     expect(Object.keys(process.threads)).toEqual([]);
   });
 
-  it("counts failures in a row, resets on a completion, and viewing clears the block", () => {
+  it("counts failures in a row, resets on a completion, and viewing leaves the block standing", () => {
     const thrice = run([...failing(1), ...failing(2), ...failing(3)]);
     expect(thrice.threads.s1?.failures).toBe(3);
     const viewed = run([keeper("keeper.viewed", { sessionId: "s1" })], thrice);
-    expect(viewed.threads.s1?.failure).toBeUndefined();
+    expect(viewed.threads.s1?.failure).toBeDefined();
     expect(viewed.threads.s1?.failures).toBe(3);
     const mended = run(
       [
@@ -257,6 +279,21 @@ describe("blocked, and the repair after a third failure", () => {
       viewed,
     );
     expect(mended.threads.s1?.failures).toBe(0);
+  });
+
+  it("never reads a creature whose turn failed as idle: seen or hours old, it stays blocked until the turn is tried again or the keeper lets it go", () => {
+    const failed = wrensThread(run(failing(1)));
+    const stateOf = (state: HabitatState, later = 0): string =>
+      creatureReading(state, "wren", clock + later).state;
+    expect(stateOf(failed)).toBe("blocked");
+
+    const seen = run([keeper("keeper.viewed", { sessionId: "s1" })], failed);
+    expect(stateOf(seen)).toBe("blocked");
+    expect(stateOf(seen, 6 * hour)).toBe("blocked");
+
+    const letGo = run([keeper("keeper.let-go", { sessions: ["s1"] })], seen);
+    expect(stateOf(letGo)).toBe("idle");
+    expect(stateOf(run([at("turn.started", { userText: "again" })], seen))).toBe("working");
   });
 
   it("drops the failure when the session is removed and keeps the thread when restored", () => {
@@ -774,7 +811,11 @@ describe("the stead grows and never shrinks", () => {
       state = run(
         [
           at("turn.started", { userText: "n" }, { sessionId: `s${i}` }),
-          at("turn.completed", { message: said("n"), usage }, { sessionId: `s${i}` }),
+          at(
+            "turn.completed",
+            { message: said("n"), usage, delivery: `d${i}` },
+            { sessionId: `s${i}` },
+          ),
           at("changes.updated", { paths: ["f"] }, { sessionId: `s${i}` }),
           keeper("keeper.viewed", { sessionId: `s${i}` }),
         ],

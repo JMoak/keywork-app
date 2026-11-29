@@ -1,5 +1,4 @@
 import type { CellAddress } from "../layout.ts";
-import type { LaneAxis } from "./kit.ts";
 
 export interface HomeRect {
   readonly minCx: number;
@@ -10,8 +9,8 @@ export interface HomeRect {
 
 export interface LandPlace {
   readonly cell: CellAddress;
-  readonly axis: LaneAxis;
   readonly lane: readonly CellAddress[];
+  readonly door: CellAddress;
 }
 
 export const homeReach = 1;
@@ -70,36 +69,42 @@ export function landPlace(index: number, home: HomeRect): LandPlace {
 function across(edge: number, side: number, row: number, gap: number): LandPlace {
   return {
     cell: { cx: edge + side * (gap + 1), cz: row },
-    axis: "x",
-    lane: span(1, gap).map((step) => ({ cx: edge + side * step, cz: row })),
+    lane: span(1, gap)
+      .reverse()
+      .map((step) => ({ cx: edge + side * step, cz: row })),
+    door: { cx: edge, cz: row },
   };
 }
 
 function along(edge: number, side: number, column: number, gap: number): LandPlace {
   return {
     cell: { cx: column, cz: edge + side * (gap + 1) },
-    axis: "z",
-    lane: span(1, gap).map((step) => ({ cx: column, cz: edge + side * step })),
+    lane: span(1, gap)
+      .reverse()
+      .map((step) => ({ cx: column, cz: edge + side * step })),
+    door: { cx: column, cz: edge },
   };
 }
 
 function outer(beyond: number, home: HomeRect): LandPlace {
   const ring = Math.floor(beyond / 4);
-  const reach = 6 + 2 * ring;
-  switch (beyond % 4) {
-    case 0:
-      return lonely({ cx: home.maxCx + reach, cz: home.minCz - 2 - ring });
-    case 1:
-      return lonely({ cx: home.minCx - reach, cz: home.minCz - 2 - ring });
-    case 2:
-      return lonely({ cx: home.maxCx + reach, cz: home.maxCz + 2 + ring });
-    default:
-      return lonely({ cx: home.minCx - reach, cz: home.maxCz + 2 + ring });
-  }
-}
-
-function lonely(cell: CellAddress): LandPlace {
-  return { cell, axis: "x", lane: [] };
+  const east = beyond % 2 === 0 ? 1 : -1;
+  const south = beyond % 4 < 2 ? -1 : 1;
+  const door = { cx: east > 0 ? home.maxCx : home.minCx, cz: south > 0 ? home.maxCz : home.minCz };
+  const row = door.cz + south * (2 + ring);
+  const trunk = door.cx + east;
+  return {
+    cell: { cx: door.cx + east * (6 + 2 * ring), cz: row },
+    lane: [
+      ...span(2, 5 + 2 * ring)
+        .reverse()
+        .map((step) => ({ cx: door.cx + east * step, cz: row })),
+      ...span(0, 2 + ring)
+        .reverse()
+        .map((step) => ({ cx: trunk, cz: door.cz + south * step })),
+    ],
+    door,
+  };
 }
 
 function span(from: number, to: number): number[] {

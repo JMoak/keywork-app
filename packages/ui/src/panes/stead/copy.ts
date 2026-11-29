@@ -111,11 +111,14 @@ export function whatAreYouDoing(telling: Telling): string {
     }
     case "back": {
       const label = (carrier?.back?.report ?? carrier?.back?.preview ?? "").trim();
-      const result = label === "" ? "" : ` ${label}`;
-      return `Finished ${title} at ${when(carrier?.back?.at)}. The result is on the porch, not yet opened:${result} Delivery: unknown.`;
+      const result = label === "" ? "." : `: ${label}`;
+      if (carrier?.back?.crate !== true) {
+        return `Replied in ${title} at ${when(carrier?.back?.at)}, not yet read${result}`;
+      }
+      return `Finished ${title} at ${when(carrier?.back?.at)}. The result is on the porch, not yet opened${result}`;
     }
     case "blocked": {
-      const reason = thread?.failure?.message ?? "no reason recorded";
+      const reason = withoutItsFullStop(thread?.failure?.message ?? "no reason recorded");
       return `${title} stopped at ${when(thread?.failure?.at)}: ${reason}. Next step: open it.`;
     }
     case "paused":
@@ -158,6 +161,10 @@ export const noAskHere = "nothing is asking on the porch";
 export const opensWord = "opens";
 export const acceptHint = (approve: string): string =>
   `${approve} accepts its grants · the bubble opens the chores pane`;
+export const choreOpensHint = (open: string | undefined): string =>
+  `${open ?? "the bubble"} opens its chore`;
+export const nothingToAccept = (open: string | undefined): string =>
+  `this chore has nothing to accept · ${choreOpensHint(open)}`;
 export const acceptsOnly = (approve: string): string =>
   `a held chore takes only accept · ${approve} accepts its grants`;
 export const overturnHint = (overturn: string, open: string): string =>
@@ -165,6 +172,10 @@ export const overturnHint = (overturn: string, open: string): string =>
 export const overturnsOnly = (overturn: string): string =>
   `a decision made for you takes only overturn · ${overturn} overturns it`;
 export const nothingDecidedHere = "nothing decided for you stands on the porch";
+
+function withoutItsFullStop(sentence: string): string {
+  return sentence.replace(/[.\s]+$/, "");
+}
 
 function pauseReason(waiting: Waiting | undefined, parcel: string | undefined): string {
   if (waiting?.reason === "rate-limited") return "the provider is rate-limiting";

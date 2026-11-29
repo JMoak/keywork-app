@@ -71,6 +71,8 @@ export interface OutcomeMark {
   entryId: string;
   outcome: TurnOutcome;
   error?: string;
+  // Since contract 1.41, on a completed turn: what its live `turn.completed` carried.
+  delivery?: string | null;
 }
 
 export type SummaryKind = "compaction" | "branch_summary";
@@ -153,6 +155,7 @@ export interface PendingAsk {
   askedAt: string;
   rules?: readonly PermissionRule[];
   preview?: ToolPreview;
+  carried?: boolean | undefined;
 }
 
 export type AskVerdict = "granted" | "denied";

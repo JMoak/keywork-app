@@ -8,6 +8,9 @@ export type RunDelivery = "delivered" | "unknown" | "failed" | "none";
 
 export type NotificationTier = "interrupt" | "digest" | "log";
 
+// Since contract 1.41 a stopped chore's need is its creature's question, answered and not accepted.
+export type RoutineNeedAction = { verb: "accept"; digest: string } | { verb: "answer" };
+
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
@@ -96,10 +99,35 @@ export interface RoutineFile {
   budget?: RoutineBudget | undefined;
   enabled?: boolean | undefined;
   wake?: RoutineWake | undefined;
+  check?: RoutineCheck | undefined;
+}
+
+export interface RoutineCheck {
+  command: string;
+  timeoutSeconds: number;
+}
+
+export type CheckVerdict = "quiet" | "woke" | "failed";
+
+export interface CheckResult {
+  at: string;
+  command: string;
+  verdict: CheckVerdict;
+  exitCode: number | null;
+  ms: number;
+  found: string;
+  output: string;
+}
+
+export interface RoutineChecked {
+  creature: string;
+  routineId: string;
+  check: CheckResult;
 }
 
 export interface RoutineGrantsView {
   posture: ToolPosture;
+  check?: string | null | undefined;
   digest: string;
   needsAcceptance: boolean;
   accepted: boolean;
@@ -119,13 +147,18 @@ export interface RoutineView {
   id: string;
   file: string;
   routine:
-    | (Required<Omit<RoutineFile, "id" | "wake">> & { id: string; wake?: RoutineWake | undefined })
+    | (Required<Omit<RoutineFile, "id" | "wake" | "check">> & {
+        id: string;
+        wake?: RoutineWake | undefined;
+        check?: RoutineCheck | undefined;
+      })
     | null;
   problem: string | null;
   grants: RoutineGrantsView | null;
   schedule: RoutineScheduleView;
   activeRunId: string | null;
   lastRun: RunRow | null;
+  lastCheck?: CheckResult | null | undefined;
 }
 
 export type RoutineNeedKind = "invalid" | "disabled" | "grants" | "run";
@@ -137,8 +170,11 @@ export interface RoutineNeed {
   reason: string;
   runId: string | null;
   since: string | null;
-  action: { verb: "accept"; digest: string } | null;
+  action: RoutineNeedAction | null;
+  tier?: RoutineNeedTier | undefined;
 }
+
+export type RoutineNeedTier = Exclude<NotificationTier, "log">;
 
 export interface RoutineNeeds {
   creature: string;
@@ -169,8 +205,8 @@ export interface RoutineHookMint {
 }
 
 export interface RoutineHookFired {
-  runId: string;
-  status: RunStatus;
+  runId: string | null;
+  status: RunStatus | "checked";
 }
 
 export interface RoutinePut {
@@ -201,6 +237,9 @@ export const routineFileBody = [
   "budget.usd",
   "budget.minutes",
   "enabled",
+  "check",
+  "check.command",
+  "check.timeoutSeconds",
 ] as const;
 
 export const routineRoutes = [

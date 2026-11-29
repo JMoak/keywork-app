@@ -75,9 +75,9 @@ export function ptyHost(seams: PtySeams): PtyHost {
       held.set(id, { process, owner });
       return { id, title: titleOf(launch, request) };
     },
-    write: (owner, id, data) => ownedBy(owner, id)?.write(data),
+    write: (owner, id, data) => unlessItEnded(() => ownedBy(owner, id)?.write(data)),
     resize: (owner, id, cols, rows) => {
-      if (cols > 0 && rows > 0) ownedBy(owner, id)?.resize(cols, rows);
+      if (cols > 0 && rows > 0) unlessItEnded(() => ownedBy(owner, id)?.resize(cols, rows));
     },
     close: (owner, id) => {
       const process = ownedBy(owner, id);
@@ -268,6 +268,14 @@ function titleOf(launch: PtyLaunch, request: PtyOpenRequest): string {
   if (request.program === "keywork") return ["keywork", ...request.args].join(" ");
   const file = launch.file.replace(/\\/g, "/").split("/").at(-1) ?? launch.file;
   return file.replace(/\.exe$/i, "");
+}
+
+// On Windows node-pty reports a program's exit up to a second after it ends, and a resize in
+// between throws; uncaught in the main process that stops the whole app behind an error box.
+function unlessItEnded(act: () => void): void {
+  try {
+    act();
+  } catch {}
 }
 
 function end(process: PtyProcess, seams: PtySeams): void {

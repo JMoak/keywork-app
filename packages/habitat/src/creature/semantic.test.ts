@@ -52,13 +52,13 @@ describe("one thread's semantic state", () => {
     });
   });
 
-  it("is blocked after an error for an hour, then lets go in case the lifecycle was lost", () => {
+  it("is blocked after an error for as long as the failed turn stands", () => {
     const blocked = thread("s", { failure: { at: iso(t0), eventId: 1, message: "boom" } });
     expect(threadReading(blocked, world(blocked), t0 + 10 * minute)).toMatchObject({
       state: "blocked",
-      staleAt: t0 + staleAfter.blocked,
+      staleAt: undefined,
     });
-    expect(threadReading(blocked, world(blocked), t0 + 61 * minute).state).toBe("idle");
+    expect(threadReading(blocked, world(blocked), t0 + 61 * minute).state).toBe("blocked");
   });
 
   it("comes to the porch with a question after the third failure running, with no TTL", () => {
@@ -142,7 +142,9 @@ describe("one thread's semantic state", () => {
   });
 
   it("is back until viewed, for up to a week, with the crate labelled by the report when one came", () => {
-    const back = thread("s", { back: { at: iso(t0), preview: "Done.", changes: ["a.ts"] } });
+    const back = thread("s", {
+      back: { at: iso(t0), preview: "Done.", changes: ["a.ts"], crate: true },
+    });
     expect(threadReading(back, world(back), t0 + day)).toMatchObject({
       state: "back",
       back: { preview: "Done.", report: undefined },
@@ -150,15 +152,20 @@ describe("one thread's semantic state", () => {
     });
     expect(threadReading(back, world(back), t0 + 8 * day).state).toBe("idle");
     const emptyHanded = thread("s", {
-      back: { at: iso(t0), preview: "Hi.", changes: [] },
+      back: { at: iso(t0), preview: "Hi.", changes: [], crate: false },
       report: "Said hello; nothing to change.",
     });
     expect(threadReading(emptyHanded, world(emptyHanded), t0 + 1).back).toEqual({
       at: iso(t0),
       preview: "Hi.",
       report: "Said hello; nothing to change.",
+      crate: false,
     });
-    expect(creatureReading(world(emptyHanded), "tinker", t0 + 1).crates).toBe(1);
+    expect(creatureReading(world(back), "tinker", t0 + 1).crates).toBe(1);
+    expect(creatureReading(world(emptyHanded), "tinker", t0 + 1)).toMatchObject({
+      state: "back",
+      crates: 0,
+    });
   });
 
   it("keeps a finished tool at hand for one beat, then lets go of it", () => {
@@ -242,7 +249,9 @@ describe("a creature with many threads", () => {
   it("shows the highest priority across them, the most recent on a tie, and counts its lamps, notes and crates", () => {
     const working = thread("w", { turn: live(t0), queued: 2 });
     const later = thread("w2", { turn: live(t0 + 5000) });
-    const back = thread("b", { back: { at: iso(t0), preview: "Done.", changes: ["x"] } });
+    const back = thread("b", {
+      back: { at: iso(t0), preview: "Done.", changes: ["x"], crate: true },
+    });
     const reading = creatureReading(world(working, later, back), "tinker", t0 + 6000);
     expect(reading).toMatchObject({ state: "back", lamps: 2, notes: 2, crates: 1, asks: 0 });
     expect(reading.carrier?.thread).toBe("b");

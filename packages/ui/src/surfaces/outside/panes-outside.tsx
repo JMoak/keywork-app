@@ -244,6 +244,7 @@ export interface PanesOutside {
   pickHint(letters: readonly string[]): string | undefined;
   endHints(): void;
   focus(key: string): void;
+  raise(key: string): void;
   sendBehind(key: string): string | undefined;
   stepAcross(key: string, direction: Direction): Promise<Reshaped>;
   stepSize(key: string, step: number): Promise<Reshaped>;
@@ -1930,6 +1931,11 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     unlessTheyLeft([stand], port.focus(stand.pane.id));
   };
 
+  const raiseWithoutFocus = (key: string): void => {
+    const stand = stands.get(key);
+    if (stand !== undefined && restsOutside(stand)) raise(stand);
+  };
+
   const sendBehind = (key: string): string | undefined => {
     const stand = stands.get(key);
     const others = stacked().filter((other) => other !== stand);
@@ -2044,6 +2050,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     pickHint,
     endHints,
     focus,
+    raise: raiseWithoutFocus,
     sendBehind,
     stepAcross: (key, direction) => reshaped(key, acrossTheGrid(direction)),
     stepSize: (key, step) => reshaped(key, alongTheSizes(step)),

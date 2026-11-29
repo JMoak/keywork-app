@@ -165,11 +165,23 @@ export interface MeshOwner {
 
 export type MeshClaimState = "unclaimed" | "claimed";
 
+export const meshKeyProtections = ["os", "file"] as const;
+
+export type MeshKeyProtection = (typeof meshKeyProtections)[number];
+
+// Since contract 1.41: where this machine's mesh keys are kept.
+export interface MeshKeys {
+  protection: MeshKeyProtection;
+  store: string | null;
+  reason: string | null;
+}
+
 export interface MeshPairs {
   claim: MeshClaimState;
   owner: MeshOwner | null;
   pairs: readonly PairRecord[];
   pending: readonly PendingPairing[];
+  keys?: MeshKeys | undefined;
 }
 
 export interface PairingTarget {

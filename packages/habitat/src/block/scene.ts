@@ -16,6 +16,7 @@ import { easeOf, type Leisure, type Shared, sharedSpaces, type Waiting } from ".
 import {
   type Appearance,
   type BannerTier,
+  type BellState,
   type Construction,
   type Glow,
   identityCount,
@@ -119,6 +120,12 @@ export interface BlockSceneInput {
   readonly stances?: Readonly<Record<Slug, Stance>> | undefined;
   readonly waiting?: readonly Waiting[] | undefined;
   readonly leisure?: Leisure | undefined;
+  readonly porch?: PorchNow | undefined;
+}
+
+export interface PorchNow {
+  readonly quiet: boolean;
+  readonly note: boolean;
 }
 
 export interface Resident {
@@ -207,7 +214,7 @@ export function doingOf(
     case "blocked":
       return "blocked";
     case "back":
-      return "walk";
+      return reading?.carrier?.back?.crate === true ? "walk" : "wait";
     case "working":
       return "work";
     case "paused":
@@ -217,13 +224,31 @@ export function doingOf(
   }
 }
 
+export function standsAtThePorch(doing: Doing): boolean {
+  return doing === "porch" || doing === "wait";
+}
+
 export function deliveredBy(state: HabitatState, slug: Slug): number {
-  return threadsOf(state, slug).filter((thread) => thread.viewedAt !== undefined).length;
+  return state.storehouse.delivered[slug] ?? 0;
+}
+
+export function shelvesFilled(state: HabitatState): number {
+  return state.storehouse.kept?.shelved ?? state.storehouse.shelves.length;
+}
+
+export function cratesAtTheDoor(
+  state: HabitatState,
+  slug: Slug,
+  reading: CreatureReading | undefined,
+): number {
+  const kept = state.storehouse.kept;
+  return kept === undefined ? doorCrates(reading) : (kept.unopened[slug] ?? 0);
 }
 
 export function doorCrates(reading: CreatureReading | undefined): number {
   if (reading === undefined) return 0;
-  return Math.max(0, reading.crates - (reading.state === "back" ? 1 : 0));
+  const inHand = reading.state === "back" && reading.carrier?.back?.crate === true;
+  return Math.max(0, reading.crates - (inHand ? 1 : 0));
 }
 
 export function storeysFor(delivered: number): number {
@@ -329,13 +354,14 @@ class SceneBuilder {
   private keptFromGathering(creature: Creature | undefined): boolean {
     if (creature === undefined || creature.workshop.boardedAt !== undefined) return true;
     const doing = this.doingOf(creature);
-    return doing === "porch" || doing === "blocked";
+    return standsAtThePorch(doing) || doing === "blocked";
   }
 
   private house(): void {
     const built = this.kit.house({
       lit: this.night,
-      ringing: Object.values(this.readings).some((reading) => reading.state === "porch"),
+      bell: this.bell(),
+      note: this.input.porch?.note === true,
       vane: this.landmark("weathervane") !== undefined,
       tree: this.landmark("tree") !== undefined,
       smoke: this.night,
@@ -355,9 +381,15 @@ class SceneBuilder {
     }
   }
 
+  private bell(): BellState {
+    if (this.input.porch?.quiet === true) return "wrapped";
+    const asked = Object.values(this.readings).some((reading) => reading.state === "porch");
+    return asked ? "ringing" : "still";
+  }
+
   private storehouse(): void {
     const built = this.kit.storehouse({
-      shelves: Math.min(storehouseCells, this.state.storehouse.shelves.length),
+      shelves: Math.min(storehouseCells, shelvesFilled(this.state)),
     });
     this.place(reserved.storehouse, "storehouse", built, { target: { kind: "storehouse" } });
   }
@@ -410,7 +442,7 @@ class SceneBuilder {
     const ramp = identityRamp(resident.identity);
     const target: Target = { kind: "workshop", creature: creature.slug };
     this.place(resident.cell, "workshop", { ...built, annexes: [] }, { target, ramp });
-    const crates = Math.min(crateLimit, doorCrates(reading));
+    const crates = Math.min(crateLimit, cratesAtTheDoor(this.state, creature.slug, reading));
     const wall =
       resident.door === "pz" || resident.door === "nz"
         ? footprint.x1 - footprint.x0
@@ -539,7 +571,7 @@ class SceneBuilder {
         home,
         stands:
           call?.stands ??
-          (doing === "porch" && toThePorch !== undefined ? (this.porch ?? home) : home),
+          (standsAtThePorch(doing) && toThePorch !== undefined ? (this.porch ?? home) : home),
         road: toThePorch?.points ?? [],
         still: doing === "nap" || doing === "sit",
         parts,

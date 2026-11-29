@@ -8,7 +8,6 @@ import { type NeedsYouItem, type NeedsYouKind, urgency, waitingKey } from "./nee
 import {
   emptyWireLedger,
   foldWire,
-  freshAsks,
   memoryItems,
   needsYouCount,
   reconcileAsks,
@@ -72,12 +71,6 @@ describe("asks on the wire", () => {
       payload: { delta: { type: "text", text: "hello" } },
     } as BusEnvelope;
     expect(fold([delta, delta], asked)).toBe(asked);
-  });
-
-  it("names exactly the asks a batch brought, for the toast", () => {
-    const before = fold([ask("c1", "s1")]);
-    const after = fold([ask("c2", "s1"), ask("c3", "s2"), permission("c3")], before);
-    expect(freshAsks(before, after).map((item) => item.callId)).toEqual(["c2"]);
   });
 });
 

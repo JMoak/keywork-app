@@ -95,6 +95,7 @@ function askEnvelopes(detail: SessionDetail, pending: readonly PendingAsk[]): Bu
           rule: "default" as const,
           rules: ask.rules ?? [],
           ...(ask.preview === undefined ? {} : { preview: ask.preview }),
+          ...(ask.carried === true && { carried: true }),
         },
       },
     }));

@@ -19,7 +19,8 @@ import type { SteadPlace } from "@keywork-app/protocol";
 import "./gathering-cards.css";
 import { createMemo, For, Show } from "solid-js";
 import type { Rect } from "../../../layout/index.ts";
-import { besideTheBuilding, folderName } from "./site-card.tsx";
+import { type CardStage, clearSeat } from "./clear-seat.ts";
+import { folderName } from "./site-card.tsx";
 
 export interface GatheringCardsProps {
   readonly town: Town;
@@ -29,12 +30,7 @@ export interface GatheringCardsProps {
   readonly pointed: SteadPlace | undefined;
   readonly pointedCreature: string | undefined;
   readonly held: SteadPlace | undefined;
-  readonly stage: {
-    readonly rects: PlaceRects;
-    readonly cssPerArt: number;
-    readonly width: number;
-    readonly height: number;
-  };
+  readonly stage: CardStage & { readonly rects: PlaceRects; readonly cssPerArt: number };
 }
 
 export interface CouncilRow {
@@ -71,36 +67,48 @@ export function GatheringCards(props: GatheringCardsProps) {
   return (
     <>
       <Show when={council()}>
-        {(card) => (
-          <aside
-            class="kw-stead-site kw-stead-gathering"
-            role="status"
-            data-gathering="council"
-            data-held={councilAt(props.held) !== undefined ? "" : undefined}
-            style={besideTheBuilding(card().table, props.stage)}
-          >
-            <For each={card().rows}>
-              {(row) => (
-                <>
-                  <strong class="kw-stead-site-name">{folderName(row.directory)}</strong>
-                  <span class="kw-stead-site-worked">{row.sitting}</span>
-                </>
-              )}
-            </For>
-          </aside>
-        )}
+        {(card) => {
+          const seat = clearSeat(
+            () => card().table,
+            () => props.stage,
+          );
+          return (
+            <aside
+              class="kw-stead-site kw-stead-gathering"
+              role="status"
+              data-gathering="council"
+              data-held={councilAt(props.held) !== undefined ? "" : undefined}
+              {...seat}
+            >
+              <For each={card().rows}>
+                {(row) => (
+                  <>
+                    <strong class="kw-stead-site-name">{folderName(row.directory)}</strong>
+                    <span class="kw-stead-site-worked">{row.sitting}</span>
+                  </>
+                )}
+              </For>
+            </aside>
+          );
+        }}
       </Show>
       <Show when={line()}>
-        {(card) => (
-          <aside
-            class="kw-stead-site kw-stead-gathering"
-            role="status"
-            data-gathering="line"
-            style={besideTheBuilding(card().row, props.stage)}
-          >
-            <For each={card().lines}>{(words) => <span>{words}</span>}</For>
-          </aside>
-        )}
+        {(card) => {
+          const seat = clearSeat(
+            () => card().row,
+            () => props.stage,
+          );
+          return (
+            <aside
+              class="kw-stead-site kw-stead-gathering"
+              role="status"
+              data-gathering="line"
+              {...seat}
+            >
+              <For each={card().lines}>{(words) => <span>{words}</span>}</For>
+            </aside>
+          );
+        }}
       </Show>
     </>
   );

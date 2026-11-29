@@ -1,0 +1,56 @@
+.kw-app-fault {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.25rem 0.75rem 0.25rem 1.5rem;
+  background: var(--kw-panel);
+  box-shadow: inset 0 1px 0 var(--kw-border);
+  color: var(--kw-text-mid);
+  font-family: var(--kw-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.kw-app-fault[data-pinned] {
+  position: fixed;
+  inset: auto 0 0 0;
+}
+
+.kw-app-fault p {
+  display: flex;
+  gap: 1ch;
+  align-items: baseline;
+  min-width: 0;
+  margin: 0;
+}
+
+.kw-app-fault-said {
+  color: var(--kw-error);
+}
+
+.kw-app-fault-detail {
+  color: var(--kw-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.kw-app-fault-where {
+  color: var(--kw-text-dim);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.kw-app-fault-act {
+  font: inherit;
+  padding: 0 0.5ch;
+  border: none;
+  background: none;
+  color: var(--kw-accent);
+  cursor: pointer;
+}
+
+.kw-app-fault-act:hover,
+.kw-app-fault-act:focus-visible {
+  outline: none;
+  color: var(--kw-text);
+  background: var(--kw-panel-lift);
+}

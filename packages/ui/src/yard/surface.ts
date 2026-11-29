@@ -85,6 +85,7 @@ export function createYardSurface(options: YardSurfaceOptions): YardSurface {
     drafts: options.shell.drafts,
     streaming: (sessionId) => options.shell.store.projection(sessionId).streaming !== undefined,
     surroundings: options.host.surroundings,
+    quiet: () => options.shell.notifications?.quiet() ?? null,
     now,
   });
   const model = createYardModel({

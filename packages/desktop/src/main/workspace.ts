@@ -223,7 +223,16 @@ export function workspaceHost(seams: WorkspaceSeams): WorkspaceHost {
     const node = await servingNode(path);
     if (node !== undefined) return handToNode(path, node);
     if (seams.node?.required === true) return refusedBy(sharedRuntimeUnavailable());
-    return (await attach(path)) ?? spawn(path);
+    return (await attach(path)) ?? spawnOrJoin(path);
+  };
+
+  const spawnOrJoin = async (path: string): Promise<Reopened> => {
+    const spawned = await spawn(path);
+    if (spawned.result.ok) return spawned;
+    const servedMeanwhile = await attach(path);
+    if (servedMeanwhile?.result.ok !== true) return spawned;
+    await spawned.process?.stop();
+    return servedMeanwhile;
   };
 
   const serveAgain = async (path: string): Promise<Reopened> => {

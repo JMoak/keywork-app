@@ -18,6 +18,7 @@ export interface HallSpec {
 
 export interface SignpostSpec {
   readonly name: string;
+  readonly night: boolean;
 }
 
 export interface LaneSpec {

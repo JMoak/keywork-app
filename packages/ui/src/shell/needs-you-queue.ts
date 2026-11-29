@@ -6,13 +6,12 @@ import { dismissible, type NeedsYouItem, orderNeedsYou, whereOf } from "./needs-
 import {
   emptyWireLedger,
   foldWire,
-  freshAsks,
-  freshChores,
   memoryItems,
   needsYouCount,
   reconcileAsks,
   reconcileChores,
   reconcileReviews,
+  turnsPastAnAsk,
   type WireLedger,
   wireItems,
 } from "./needs-you-ledger.ts";
@@ -25,18 +24,14 @@ export interface NeedsYouQueue {
   where(item: NeedsYouItem): string;
   dismiss(item: NeedsYouItem): DismissOutcome;
   attach(source: WaitingSource): () => void;
-  onArrival(listener: ArrivalListener): () => void;
 }
 
 export type DismissOutcome = "dismissed" | "answer-it";
-
-export type ArrivalListener = (item: NeedsYouItem) => void;
 
 export interface WaitingSource {
   readonly workspace: string;
   items(): readonly NeedsYouItem[];
   sessionName(sessionId: string): string;
-  onArrival(listener: ArrivalListener): () => void;
   dispose(): void;
 }
 
@@ -73,7 +68,6 @@ export async function sessionVerdicts(
 export function createNeedsYouQueue(): NeedsYouQueue {
   const [sources, setSources] = createSignal<readonly WaitingSource[]>([]);
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
-  const listeners = new Set<ArrivalListener>();
   const everything = createMemo(() => sources().flatMap((source) => source.items()));
   const items = createMemo(() =>
     orderNeedsYou(everything().filter((item) => !dismissed().has(item.key))),
@@ -94,11 +88,7 @@ export function createNeedsYouQueue(): NeedsYouQueue {
       replaced.dispose();
     }
     setSources((held) => [...held.filter((kept) => kept.workspace !== source.workspace), source]);
-    const stopArrivals = source.onArrival((item) => {
-      for (const listener of [...listeners]) listener(item);
-    });
     return () => {
-      stopArrivals();
       setSources((held) => held.filter((kept) => kept !== source));
       source.dispose();
     };
@@ -112,10 +102,6 @@ export function createNeedsYouQueue(): NeedsYouQueue {
       whereOf(item, (sessionId) => sourceOf(item.workspace)?.sessionName(sessionId) ?? sessionId),
     dismiss,
     attach,
-    onArrival: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
   };
 }
 
@@ -123,7 +109,6 @@ export function createWaiting(seams: WaitingSeams): WaitingSource {
   const { workspace } = seams;
   const now = seams.now ?? (() => new Date().toISOString());
   const [wire, setWire] = createSignal(emptyWireLedger);
-  const listeners = new Set<ArrivalListener>();
   const firstSeen = new Map<string, string>();
 
   const seenAt = (key: string): string => {
@@ -131,12 +116,16 @@ export function createWaiting(seams: WaitingSeams): WaitingSource {
     firstSeen.set(key, seen);
     return seen;
   };
-  const reconcile = (knownBeforeAsking: ReadonlySet<string>): void => {
+  const readAsks = (): void => {
+    const knownBeforeAsking = new Set(wire().asks.keys());
     seams.asks().then(
       (pending) =>
         setWire((ledger) => reconcileAsks(ledger, workspace, pending, knownBeforeAsking)),
       () => undefined,
     );
+  };
+  const reconcile = (): void => {
+    readAsks();
     seams
       .chores?.()
       .then((needs) => setWire((ledger) => reconcileChores(ledger, workspace, needs)))
@@ -149,17 +138,12 @@ export function createWaiting(seams: WaitingSeams): WaitingSource {
 
   const stops = [
     seams.feed.subscribe((envelopes) => {
-      const before = wire();
-      const after = foldWire(before, workspace, envelopes);
-      if (after === before) return;
-      setWire(after);
-      for (const arrived of [...freshAsks(before, after), ...freshChores(before, after)]) {
-        for (const listener of [...listeners]) listener(arrived);
-      }
+      setWire((ledger) => foldWire(ledger, workspace, envelopes));
+      if (turnsPastAnAsk(wire(), envelopes)) readAsks();
     }),
-    onReconnected(seams.feed, () => reconcile(new Set(wire().asks.keys()))),
+    onReconnected(seams.feed, reconcile),
   ];
-  reconcile(new Set());
+  reconcile();
   if (!seams.memory.state.loaded) seams.memory.refresh().catch(() => undefined);
 
   return {
@@ -169,13 +153,8 @@ export function createWaiting(seams: WaitingSeams): WaitingSource {
       ...memoryItems(workspace, seams.memory.state.garden, seenAt),
     ],
     sessionName: seams.sessionName,
-    onArrival: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
     dispose: () => {
       for (const stop of stops) stop();
-      listeners.clear();
     },
   };
 }

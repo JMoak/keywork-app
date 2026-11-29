@@ -137,18 +137,43 @@ function unpreviewedConsequence(ask: AskShape): Consequence {
   const { path, ...rest }: Readonly<Record<string, unknown>> = isRecord(ask.arguments)
     ? ask.arguments
     : {};
+  const head = typeof path === "string" ? `${ask.tool} ${path}` : ask.tool;
+  if (ask.tool === "edit" || typeof rest.content !== "string") {
+    return {
+      kind: "unpreviewed",
+      head,
+      rows: argumentRows(rest),
+      reason: ask.tool === "edit" ? unpreviewedEdit : unpreviewedWrite,
+    };
+  }
+  const { content, ...others } = rest;
+  const text = textRow("content", content);
   return {
     kind: "unpreviewed",
-    head: typeof path === "string" ? `${ask.tool} ${path}` : ask.tool,
-    rows: argumentRows(rest),
-    reason: ask.tool === "edit" ? unpreviewedEdit : unpreviewedWrite,
+    head,
+    rows: [...argumentRows(others), text],
+    reason: text.fold === undefined ? wholeTextShown : partOfTheTextShown,
+  };
+}
+
+export const writtenLinesShown = 12;
+
+function textRow(name: string, text: string): ArgumentRow {
+  const lines = valueLines(text);
+  const shown = lines.slice(0, writtenLinesShown);
+  const more = lines.length - shown.length;
+  return {
+    name,
+    value: shown.join("\n"),
+    fold: more === 0 ? undefined : `… ${linesWord(more, "more ")}`,
   };
 }
 
 const unpreviewedEdit =
   "no preview from the server · the old text is not in the file exactly once, or the file is missing, too large or binary";
-const unpreviewedWrite =
-  "no preview from the server · the file is too large or binary to show, or it is a memory note";
+const unpreviewedWrite = "no preview from the server";
+const wholeTextShown = "no preview from the server · this is all it would write";
+const partOfTheTextShown = "no preview from the server · it would write more than is shown";
 
 const mcpToolSeparator = "__";
 const wildcardTail = " *";

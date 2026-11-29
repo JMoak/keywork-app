@@ -150,8 +150,8 @@ export function Composer(props: ComposerProps) {
                   ░
                 </span>
                 {prompt.text}
-                <Show when={prompt.origin}>
-                  {(origin) => <span class="kw-queue-origin">{originLabel(origin())}</span>}
+                <Show when={prompt.origin === undefined ? undefined : originLabel(prompt.origin)}>
+                  {(label) => <span class="kw-queue-origin">{label()}</span>}
                 </Show>
               </li>
             )}

@@ -1,4 +1,5 @@
-import type { ModelClass } from "./models.ts";
+import type { ConversationModel, ModelClass } from "./models.ts";
+import type { DenyReason } from "./permissions.ts";
 import type { WorkshopSubstrate } from "./workshops.ts";
 
 export type CreatureChange =
@@ -13,6 +14,11 @@ export type CreatureChange =
 export interface CreatureChanged {
   slug: string;
   change: CreatureChange;
+}
+
+export interface CreatureTalking {
+  slug: string;
+  talking: ConversationModel;
 }
 
 export interface CreatureHandoff {
@@ -66,7 +72,20 @@ export interface CreatureOrigin {
   thread: string;
 }
 
-export type PromptOrigin = ExternalOrigin | CreatureOrigin;
+export interface KeeperOrigin {
+  kind: "keeper";
+}
+
+export interface AnswerOrigin {
+  kind: "answer";
+  callId: string;
+  tool: string;
+  verdict: "granted" | "denied";
+  reason?: DenyReason;
+  note?: string;
+}
+
+export type PromptOrigin = ExternalOrigin | CreatureOrigin | KeeperOrigin | AnswerOrigin;
 
 export interface MessageOrigin extends CreatureOrigin {
   node: string;
@@ -104,6 +123,9 @@ export interface CreatureSummary {
   paused?: string | null | undefined;
   inbound?: InboundPolicy | undefined;
   temperament?: Temperament | undefined;
+  // Since contract 1.41: `temperament` is its favourite, `range` its three and `manner` the one it is in now.
+  range?: readonly Temperament[] | undefined;
+  manner?: Temperament | undefined;
 }
 
 export type CreatureThreadState = "working" | "waiting" | "back" | "blocked" | "paused";
@@ -135,6 +157,8 @@ export interface CreatureDetail extends Omit<CreatureSummary, "conversation" | "
   nextRun: RoutineRunAhead | null;
   usage: DayUsage;
   routines: string;
+  // Since contract 1.41: what its conversation talks on from its next turn.
+  talking?: ConversationModel | undefined;
 }
 
 export interface CreatureDraft {
@@ -322,12 +346,14 @@ export const creaturePatchBody = [
 
 export const ruleClassBody = ["ruleClass"] as const;
 export const recordIdBody = ["recordId"] as const;
+export const creatureMannerBody = ["manner"] as const;
 
 export const creatureRoutes = [
   { method: "GET", path: "/creatures", operationId: "listCreatures" },
   { method: "POST", path: "/creatures", operationId: "createCreature" },
   { method: "GET", path: "/creatures/{slug}", operationId: "readCreature" },
   { method: "PATCH", path: "/creatures/{slug}", operationId: "updateCreature" },
+  { method: "PUT", path: "/creatures/{slug}/manner", operationId: "takeCreatureManner" },
   { method: "GET", path: "/creatures/{slug}/report", operationId: "readCreatureReport" },
   { method: "POST", path: "/creatures/{slug}/promote", operationId: "promoteCreatureClass" },
   { method: "POST", path: "/creatures/{slug}/demote", operationId: "demoteCreatureClass" },

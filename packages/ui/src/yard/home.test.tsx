@@ -11,7 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
-import { fakeClient } from "../shell/client-testing.ts";
+import { fakeClient, noServerAnswers } from "../shell/client-testing.ts";
 import { aSetting, eventFeed, proposed, settled } from "./testing.ts";
 
 afterEach(() => {
@@ -120,7 +120,10 @@ async function openProjectWithHome() {
     },
     events: project.events,
   } as Partial<ConsoleClient>);
-  const host = browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } });
+  const host = browserHost({
+    server: { url: "http://127.0.0.1:4770", token: "t" },
+    fetch: noServerAnswers,
+  });
   host.openHome = async () => ({
     ok: true,
     opened: {

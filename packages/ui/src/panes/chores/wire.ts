@@ -138,7 +138,12 @@ export const choreNeedSchema = z.object({
   reason: z.string(),
   runId: z.string().nullable(),
   since: z.string().nullable(),
-  action: z.object({ verb: z.literal("accept"), digest: z.string() }).nullable(),
+  action: z
+    .union([
+      z.object({ verb: z.literal("accept"), digest: z.string() }),
+      z.object({ verb: z.literal("answer") }),
+    ])
+    .nullable(),
 }) satisfies z.ZodType<RoutineNeed>;
 
 export type ChoreNeed = RoutineNeed;
@@ -156,12 +161,6 @@ export type RunRow = z.output<typeof runRowSchema>;
 export type ChoreRow = z.output<typeof choreRowSchema>;
 export type GrantsView = NonNullable<ChoreRow["grants"]>;
 export type CreatureRow = z.output<typeof creatureRowSchema>;
-
-export interface NotificationSettings {
-  readonly tz?: string | undefined;
-  readonly digest: readonly string[];
-  readonly quietHours: { readonly start: string; readonly end: string } | null;
-}
 
 export type ChoreEvent =
   | {

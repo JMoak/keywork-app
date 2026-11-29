@@ -70,7 +70,7 @@ describe("pressing a place in the stead", () => {
     act("stead.down");
     await press("What needs you");
     act("stead.down");
-    await press("Parcels");
+    await press("What was delivered");
 
     expect(setOut).toEqual([
       [{ kind: "conversation", sessionId: "talk" }, workshop],
@@ -79,8 +79,10 @@ describe("pressing a place in the stead", () => {
       [{ kind: "chores", creature: "ada" }, workshop],
       [{ kind: "file", path: "lamps" }, project],
       [{ kind: "needs-you" }, { kind: "porch" }],
-      [{ kind: "parcels" }, { kind: "store" }],
     ]);
+    expect(container.querySelector(".kw-stead > .kw-ov-line")?.textContent).toBe(
+      "Nothing delivered yet.",
+    );
     expect(
       openingAt({ place: { kind: "mill" }, face: undefined }, sketchTown(1), "C:/work"),
     ).toEqual({ kind: "pane", spec: { kind: "mills" } });

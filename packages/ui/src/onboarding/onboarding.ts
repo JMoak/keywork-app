@@ -5,7 +5,9 @@ import { batch, createSignal } from "solid-js";
 import { z } from "zod";
 import { hueStop, rampStops } from "../chrome/pane-frame.tsx";
 import { prefersReducedMotion } from "../chrome/stamp.ts";
+import { modelsMatching, type RowsShown, rowsAround } from "../shell/models.ts";
 import {
+  chooseModelLine,
   nameRefused,
   nameTaken,
   readyLine,
@@ -73,7 +75,21 @@ export type Phase =
 export type Next =
   | { readonly kind: "conversation"; readonly sessionId: string }
   | { readonly kind: "connect" }
+  | { readonly kind: "choose"; readonly sessionId: string; readonly models: readonly string[] }
   | { readonly kind: "nothing" };
+
+export interface ModelsToChoose {
+  readonly shown: RowsShown<string>;
+  readonly picked: string | undefined;
+  readonly typed: string;
+  readonly narrows: boolean;
+}
+
+export type ModelChosen =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string; readonly usable: readonly string[] };
+
+export const modelsShownAtOnce = 6;
 
 export interface Made {
   readonly slug: string;
@@ -108,6 +124,13 @@ export interface OnboardingStorage {
 export interface OnboardingRecord {
   readonly made?: { readonly slug: string; readonly at: string } | undefined;
   readonly dismissedAt?: string | undefined;
+  readonly awaiting?: readonly AwaitedIntroduction[] | undefined;
+}
+
+export interface AwaitedIntroduction {
+  readonly slug: string;
+  readonly name: string;
+  readonly session: string;
 }
 
 export type Cancel = () => void;
@@ -118,6 +141,7 @@ export interface OnboardingSeams {
   cloud(): CloudStanding;
   seat(): Promise<void>;
   inject(sessionId: string, text: string, creature: string): Promise<unknown>;
+  chooseModel?(sessionId: string, creature: string, reference: string): Promise<ModelChosen>;
   openThread(sessionId: string): void;
   openConnect(): void;
   readonly storage: OnboardingStorage | undefined;
@@ -134,9 +158,12 @@ export interface Onboarding {
   hatchling(): Hatchling | undefined;
   trouble(): string | undefined;
   shakes(): number;
+  choosing(): ModelsToChoose | undefined;
   begin(): Promise<void>;
   rename(text: string): void;
   wear(coat: number): void;
+  narrow(text: string): void;
+  pick(reference: string): void;
   act(verb: Verb): boolean;
 }
 
@@ -202,6 +229,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
   const [typed, setTyped] = createSignal<string>();
   const [trouble, setTrouble] = createSignal<string>();
   const [shakes, setShakes] = createSignal(0);
+  const [narrowed, setNarrowed] = createSignal({ typed: "", at: 0 });
   let reach: Reach | undefined;
   let neighbours: readonly CreatureOnTheStead[] = [];
   let takenOnTheNode: readonly string[] = [];
@@ -404,14 +432,112 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       return { ...creature, lines, next: { kind: "nothing" } };
     }
     const introduction = introductionOf(reach, known.policy.strong);
-    if (introduction.kind === "waits") {
-      const lines = [threadWaitsLine(introduction.detail), workshop];
-      return { ...creature, lines, next: { kind: "connect" } };
+    if (introduction.kind === "choose" && seams.chooseModel !== undefined) {
+      awaitIntroduction({ ...creature, session: conversation });
+      const next: Next = { kind: "choose", sessionId: conversation, models: introduction.models };
+      return { ...creature, lines: [chooseModelLine, workshop], next };
     }
-    const frame = introductionFrame({ name: creature.name, workspace: seams.workspace });
-    await seams.inject(conversation, frame, creature.slug);
+    if (introduction.kind !== "promised") {
+      awaitIntroduction({ ...creature, session: conversation });
+      const detail = introduction.kind === "waits" ? introduction.detail : undefined;
+      return { ...creature, lines: [threadWaitsLine(detail), workshop], next: { kind: "connect" } };
+    }
+    await introduce(creature, conversation);
     const next: Next = { kind: "conversation", sessionId: conversation };
     return { ...creature, lines: [readyLine, workshop], next };
+  };
+
+  const introduce = (creature: { slug: string; name: string }, conversation: string) =>
+    seams.inject(
+      conversation,
+      introductionFrame({ name: creature.name, workspace: seams.workspace }),
+      creature.slug,
+    );
+
+  const choice = (): Extract<Next, { kind: "choose" }> | undefined => {
+    const current = phase();
+    return current.kind === "made" && current.made.next.kind === "choose"
+      ? current.made.next
+      : undefined;
+  };
+
+  const matching = (): string[] => modelsMatching(choice()?.models ?? [], narrowed().typed);
+
+  const choosing = (): ModelsToChoose | undefined => {
+    const offered = choice();
+    if (offered === undefined) return undefined;
+    const { typed, at } = narrowed();
+    const models = matching();
+    return {
+      shown: rowsAround(models, at, modelsShownAtOnce),
+      picked: models[at],
+      typed,
+      narrows: offered.models.length > modelsShownAtOnce,
+    };
+  };
+
+  const movePick = (by: number): void => {
+    const last = matching().length - 1;
+    setNarrowed(({ typed, at }) => ({ typed, at: Math.min(last, Math.max(0, at + by)) }));
+  };
+
+  const talkOn = async (reference: string | undefined): Promise<void> => {
+    const current = phase();
+    const asked = choice();
+    if (current.kind !== "made" || asked === undefined || reference === undefined) return;
+    const { made } = current;
+    setTrouble(undefined);
+    try {
+      const chosen = await seams.chooseModel?.(asked.sessionId, made.slug, reference);
+      if (chosen === undefined || phase() !== current) return;
+      if (!chosen.ok) return refuseModel(made, asked, chosen);
+      forgetIntroduction(made.slug);
+      await introduce(made, asked.sessionId);
+      setPhase({ kind: "closed" });
+      seams.openThread(asked.sessionId);
+    } catch (error) {
+      if (phase() === current) setTrouble(messageOf(error));
+    }
+  };
+
+  const refuseModel = async (
+    made: Made,
+    asked: Extract<Next, { kind: "choose" }>,
+    refused: Extract<ModelChosen, { ok: false }>,
+  ): Promise<void> => {
+    const standing = phase();
+    const models = refused.usable.length > 0 ? refused.usable : await offeredNow(asked.models);
+    if (phase() !== standing) return;
+    batch(() => {
+      setTrouble(refused.reason);
+      setNarrowed({ typed: "", at: 0 });
+      setPhase({
+        kind: "made",
+        made: models.length > 0 ? { ...made, next: { ...asked, models } } : waitingForAModel(made),
+      });
+    });
+  };
+
+  const offeredNow = (listedBefore: readonly string[]): Promise<readonly string[]> =>
+    seams.client.models().then(
+      (models) => reachOf(models, seams.cloud()).offered ?? [],
+      () => listedBefore,
+    );
+
+  const waitingForAModel = (made: Made): Made => ({
+    ...made,
+    lines: [threadWaitsLine(), ...made.lines.slice(1)],
+    next: { kind: "connect" },
+  });
+
+  const forgetIntroduction = (slug: string): void => {
+    const held = rememberedOnboarding(seams.storage, storageKey).awaiting ?? [];
+    remember({ awaiting: held.filter((each) => each.slug !== slug) });
+  };
+
+  const awaitIntroduction = (waiting: AwaitedIntroduction): void => {
+    const held = rememberedOnboarding(seams.storage, storageKey).awaiting ?? [];
+    remember({ awaiting: [...held.filter((each) => each.slug !== waiting.slug), waiting] });
   };
 
   const refusalIn = (creation: ServerReading, name: string): Refusal => {
@@ -486,12 +612,26 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     }
   };
 
+  const actWhileChoosing = (verb: Verb): boolean => {
+    if (verb === "up") movePick(-1);
+    else if (verb === "down") movePick(1);
+    else if (verb === "accept") void talkOn(choosing()?.picked);
+    else if (verb === "leave") finish(false);
+    else return false;
+    return true;
+  };
+
   return {
     phase,
     coat,
     hatchling,
     trouble,
     shakes,
+    choosing,
+    narrow: (text) => {
+      if (choice() !== undefined) setNarrowed({ typed: text, at: 0 });
+    },
+    pick: (reference) => void talkOn(reference),
     begin,
     rename: (text) => {
       if (phase().kind !== "meet") return;
@@ -506,6 +646,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     act: (verb) => {
       const kind = phase().kind;
       if (kind === "meet") return actWhileMeeting(verb);
+      if (choice() !== undefined) return actWhileChoosing(verb);
       if (kind === "made" && (verb === "accept" || verb === "leave")) {
         finish(verb === "accept");
         return true;
@@ -611,6 +752,9 @@ async function readNeighbours(client: OnboardingClient): Promise<CreatureOnTheSt
 const recordSchema = z.object({
   made: z.object({ slug: z.string(), at: z.string() }).optional(),
   dismissedAt: z.string().optional(),
+  awaiting: z
+    .array(z.object({ slug: z.string(), name: z.string(), session: z.string() }))
+    .optional(),
 });
 
 function messageOf(error: unknown): string {

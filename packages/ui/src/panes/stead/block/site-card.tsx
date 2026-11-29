@@ -1,26 +1,26 @@
 import { flagCuts, type ProjectSite } from "@keywork-app/habitat/block";
-import { For, Show } from "solid-js";
+import { createEffect, For, onCleanup, Show } from "solid-js";
 import type { Rect } from "../../../layout/index.ts";
+import { type CardStage, clearSeat, yields } from "./clear-seat.ts";
 
 export interface SiteCardProps {
   readonly site: ProjectSite;
   readonly building: Rect;
-  readonly stage: { readonly width: number; readonly height: number };
+  readonly stage: CardStage;
   readonly held: boolean;
   readonly now: number;
+  readonly onYield?: ((yielded: boolean) => void) | undefined;
 }
 
-export const cardGap = 6;
-export const roomAbove = 72;
-
 export function SiteCard(props: SiteCardProps) {
+  const seat = clearSeat(
+    () => props.building,
+    () => props.stage,
+  );
+  createEffect(() => props.onYield?.(yields(seat)));
+  onCleanup(() => props.onYield?.(false));
   return (
-    <aside
-      class="kw-stead-site"
-      role="status"
-      data-held={props.held ? "" : undefined}
-      style={besideTheBuilding(props.building, props.stage)}
-    >
+    <aside class="kw-stead-site" role="status" data-held={props.held ? "" : undefined} {...seat}>
       <strong class="kw-stead-site-name">{folderName(props.site.id)}</strong>
       <Show when={props.site.root}>
         {(root) => (
@@ -92,22 +92,4 @@ const dayMs = 86_400_000;
 
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
-export function besideTheBuilding(
-  building: Rect,
-  stage: { readonly width: number; readonly height: number },
-): Record<string, string> {
-  const middle = building.x + building.width / 2;
-  const across =
-    middle < stage.width / 2
-      ? { left: `${Math.max(cardGap, Math.round(building.x))}px` }
-      : {
-          right: `${Math.max(cardGap, Math.round(stage.width - building.x - building.width))}px`,
-        };
-  const down =
-    building.y >= roomAbove
-      ? { bottom: `${Math.round(stage.height - building.y + cardGap)}px` }
-      : { top: `${Math.round(building.y + building.height + cardGap)}px` };
-  return { ...across, ...down };
 }

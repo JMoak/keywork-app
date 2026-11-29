@@ -23,6 +23,9 @@ export interface HostPort {
   onServerRegained(listener: (regained: ServerRegained) => void): () => void;
   onUpdateReady(listener: (update: UpdateReady) => void): () => void;
   acceptUpdate(): Promise<void>;
+  onMainFault?(listener: (fault: MainFault) => void): () => void;
+  standingMainFault?(): Promise<MainFault | undefined>;
+  putMainFaultAway?(): Promise<void>;
   openExternal(url: string): Promise<void>;
   openInEditor(target: EditorTarget): Promise<EditorOpened>;
   writeClipboard(text: string): Promise<void>;
@@ -141,6 +144,13 @@ export interface UpdateReady {
   reviewRequired?: boolean;
 }
 
+export interface MainFault {
+  at: string;
+  message: string;
+  logPath: string;
+  count: number;
+}
+
 export interface ServerLoss {
   workspace: string;
   failure: WorkspaceFailure;
@@ -161,7 +171,8 @@ export interface OpenWorkspaceEntry {
 export type NeedsYouTrigger =
   | { kind: "ask"; workspace: string; sessionId: string; callId: string }
   | { kind: "memory-inbox"; workspace: string; pending: number }
-  | { kind: "chore"; workspace: string; creature: string; routineId: string };
+  | { kind: "chore"; workspace: string; creature: string; routineId: string }
+  | { kind: "porch"; workspace: string };
 
 export type SaveOutcome =
   | { saved: true; path: string }

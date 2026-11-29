@@ -1,5 +1,6 @@
 import { type Fetch, type RanchClient, type Temperament, temperaments } from "@keywork-app/client";
 import {
+  type ConversationModel,
   type CreatureDetail,
   type CreaturePause,
   type CreatureRemoval,
@@ -65,7 +66,19 @@ export const creatureSummarySchema = z.object({
   threads: z.number(),
   paused: z.string().nullable().optional(),
   temperament: z.enum(temperaments).optional(),
+  range: z.array(z.enum(temperaments)).optional(),
+  manner: z.enum(temperaments).optional(),
 }) satisfies z.ZodType<CreatureSummary>;
+
+export const talkingModelSchema = z.union([
+  z.object({
+    provider: z.string(),
+    model: z.string(),
+    mode: z.enum(["chat", "tools"]),
+    detail: z.string().optional(),
+  }),
+  z.object({ refused: z.string(), detail: z.string() }),
+]) satisfies z.ZodType<ConversationModel>;
 
 export const creatureThreadSchema = z.object({
   id: z.string(),
@@ -89,6 +102,7 @@ export const creatureDetailSchema = creatureSummarySchema
       costNanos: z.number().nullable(),
     }),
     routines: z.string(),
+    talking: talkingModelSchema.optional(),
   }) satisfies z.ZodType<CreatureDetail>;
 
 export const creatureRemovalSchema = z.object({
@@ -197,7 +211,12 @@ export interface CreatureChange {
 
 export type Reading<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly status: number; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly detail: string;
+      readonly usable?: readonly string[] | undefined;
+    };
 
 export type RanchRoutes = Pick<
   RanchClient,
@@ -299,8 +318,12 @@ export function creatureClient(seams: CreatureClientSeams): CreatureClient {
   };
 }
 
-export function refusal(status: number, detail: string): Reading<never> {
-  return { ok: false, status, detail };
+export function refusal(
+  status: number,
+  detail: string,
+  usable?: readonly string[],
+): Reading<never> {
+  return { ok: false, status, detail, ...(usable !== undefined && { usable }) };
 }
 
 export function statusOfRefusal(kind: ServedRefusalKind): number {
@@ -353,7 +376,11 @@ async function request<T>(
   }
   const payload = parseJson(await response.text());
   if (!response.ok && !accepted.includes(response.status)) {
-    return refusal(response.status, errorLineOf(payload) ?? response.statusText);
+    return refusal(
+      response.status,
+      errorLineOf(payload) ?? response.statusText,
+      usableModelsOf(payload),
+    );
   }
   return readShape(schema, payload, response.status, `${method} ${path}`);
 }
@@ -398,6 +425,14 @@ function errorLineOf(payload: unknown): string | undefined {
   if (typeof payload !== "object" || payload === null || !("error" in payload)) return undefined;
   const error = (payload as { error: unknown }).error;
   return typeof error === "string" ? error : undefined;
+}
+
+function usableModelsOf(payload: unknown): readonly string[] | undefined {
+  if (typeof payload !== "object" || payload === null || !("usable" in payload)) return undefined;
+  const usable = (payload as { usable: unknown }).usable;
+  return Array.isArray(usable)
+    ? usable.filter((model): model is string => typeof model === "string")
+    : undefined;
 }
 
 export function isModelClass(candidate: string): candidate is ModelClass {

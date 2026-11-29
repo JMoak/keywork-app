@@ -46,11 +46,14 @@ export interface Reach {
   readonly local: readonly ReachableModel[];
   readonly cloud: CloudStanding;
   readonly inherited: InheritedModel | undefined;
+  readonly talksOn?: string | undefined;
+  readonly offered?: readonly string[] | undefined;
   readonly detail: string | undefined;
 }
 
 export type Introduction =
   | { readonly kind: "promised"; readonly through: string | undefined }
+  | { readonly kind: "choose"; readonly models: readonly string[] }
   | { readonly kind: "waits"; readonly detail: string | undefined };
 
 export function reachOf(reading: ServerReading, cloud: CloudStanding): Reach {
@@ -72,6 +75,8 @@ export function reachOf(reading: ServerReading, cloud: CloudStanding): Reach {
     local: localModelsOf(report.data),
     cloud: standingWith(cloud, marketStanding(report.data)),
     inherited: report.data.inherits?.strong,
+    talksOn: referenceIn(report.data.conversation),
+    offered: modelsOfferedIn(report.data),
     detail: undefined,
   };
 }
@@ -81,9 +86,13 @@ export function introductionOf(reach: Reach | undefined, strong: ModelChoice): I
   if (inherited !== undefined && !("refused" in inherited)) {
     return { kind: "promised", through: `${inherited.provider}/${inherited.model}` };
   }
+  const talksOn = strong === "inherit" ? reach?.talksOn : undefined;
+  if (talksOn !== undefined) return { kind: "promised", through: talksOn };
   if (reach === undefined || nothingReachable(reach)) return { kind: "waits", detail: undefined };
-  return inherited === undefined
-    ? { kind: "promised", through: undefined }
+  if (inherited === undefined) return { kind: "promised", through: undefined };
+  const offered = reach.offered ?? [];
+  return noneChosen.has(inherited.refused) && offered.length > 0
+    ? { kind: "choose", models: offered }
     : { kind: "waits", detail: inherited.detail };
 }
 
@@ -131,6 +140,8 @@ export const nothingLocal = "no local model server answers on this machine";
 
 const answering: ReadonlySet<string> = new Set(["up", "loading"]);
 
+const noneChosen: ReadonlySet<string> = new Set(["ambiguous", "unconfigured"]);
+
 type Report = z.infer<typeof reportSchema>;
 
 function localModelsOf(report: Report): ReachableModel[] {
@@ -153,6 +164,31 @@ function localModelsOf(report: Report): ReachableModel[] {
           ),
       ),
   );
+}
+
+// A model that cannot call tools serves no class, yet a conversation still talks on it.
+function referenceIn(conversation: Report["conversation"]): string | undefined {
+  return conversation === undefined || "refused" in conversation
+    ? undefined
+    : `${conversation.provider}/${conversation.model}`;
+}
+
+function modelsOfferedIn(report: Report): string[] {
+  const local = report.nodes.flatMap((node) =>
+    node.servers.flatMap((server) =>
+      server.connection == null || server.health.state === "down"
+        ? []
+        : server.models.map((model) => `${server.connection}/${model.id}`),
+    ),
+  );
+  const market = (report.market ?? []).flatMap((provider) =>
+    provider.health.state === "down"
+      ? []
+      : (provider.models ?? []).map(
+          (model) => `${provider.connection ?? provider.kind}/${model.id}`,
+        ),
+  );
+  return [...new Set([...local, ...market])];
 }
 
 function marketStanding(report: Report): CloudStanding {
@@ -203,13 +239,19 @@ const serverSchema = z
   .object({
     kind: z.string(),
     root: z.string(),
+    connection: z.string().nullish(),
     health: z.object({ state: z.string() }).loose(),
     models: z.array(modelSchema),
   })
   .loose();
 
 const marketProviderSchema = z
-  .object({ kind: z.string(), health: z.object({ state: z.string() }).loose() })
+  .object({
+    kind: z.string(),
+    connection: z.string().nullish(),
+    health: z.object({ state: z.string() }).loose(),
+    models: z.array(z.object({ id: z.string() }).loose()).optional(),
+  })
   .loose();
 
 const inheritedSchema = z.union([
@@ -222,5 +264,6 @@ const reportSchema = z
     nodes: z.array(z.object({ node: z.string(), servers: z.array(serverSchema) }).loose()),
     market: z.array(marketProviderSchema).optional(),
     inherits: z.object({ strong: inheritedSchema }).loose().optional(),
+    conversation: inheritedSchema.optional(),
   })
   .loose();

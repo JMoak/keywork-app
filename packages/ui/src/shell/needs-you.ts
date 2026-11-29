@@ -1,6 +1,10 @@
-import type { PendingAsk, RoutineNeed, RoutineNeedKind } from "@keywork-app/protocol";
+import type {
+  PendingAsk,
+  RoutineNeed,
+  RoutineNeedKind,
+  RoutineNeedTier,
+} from "@keywork-app/protocol";
 import { stampGlyph } from "../chrome/stamp.ts";
-import type { HostNotice } from "../host/port.ts";
 
 export type NeedsYouItem =
   | AskWaiting
@@ -56,6 +60,8 @@ export interface ChoreWaiting extends Waiting {
   readonly reason: string;
   readonly runId: string | null;
   readonly digest: string | null;
+  readonly asks?: true | undefined;
+  readonly tier?: RoutineNeedTier | undefined;
 }
 
 export interface DecidedForYou extends Waiting {
@@ -148,6 +154,8 @@ export function askGloss(tool: string, subject = ""): string {
   return bubbleWords.question;
 }
 
+export const choreAsksGloss = "chore: its question is at the porch";
+
 export function glossOf(item: NeedsYouItem): string {
   switch (item.kind) {
     case "ask":
@@ -161,7 +169,7 @@ export function glossOf(item: NeedsYouItem): string {
     case "review":
       return `review: ${item.path} ${item.header}`;
     case "chore":
-      return `chore: ${item.reason}`;
+      return item.asks === true ? choreAsksGloss : `chore: ${item.reason}`;
     case "decided":
       return `${decidedForYouLine(item)} (${item.ruleClass})`;
   }
@@ -201,40 +209,8 @@ export function dismissNotice(item: NeedsYouItem): string {
   }
 }
 
-export const askReason = "needs you · ask";
-
-export function askNotice(item: AskWaiting, title: string): HostNotice {
-  return {
-    title,
-    body: askReason,
-    trigger: {
-      kind: "ask",
-      workspace: item.workspace,
-      sessionId: item.sessionId,
-      callId: item.callId,
-    },
-  };
-}
-
-export function choreNotice(item: ChoreWaiting): HostNotice {
-  return {
-    title: `${item.creature} · ${item.routineId}`,
-    body: glossOf(item),
-    trigger: {
-      kind: "chore",
-      workspace: item.workspace,
-      creature: item.creature,
-      routineId: item.routineId,
-    },
-  };
-}
-
 export function choreAcceptedLine(routineId: string): string {
   return `${routineId}: grants accepted, the parked run proceeds`;
-}
-
-export function interrupts(item: ChoreWaiting): boolean {
-  return item.need !== "grants" || item.runId !== null;
 }
 
 export function heldChoresAmong(items: readonly NeedsYouItem[]): RoutineNeed[] {
@@ -249,8 +225,18 @@ export function routineNeedOf(item: ChoreWaiting): RoutineNeed {
     reason: item.reason,
     runId: item.runId,
     since: item.since === "" ? null : item.since,
-    action: item.digest === null ? null : { verb: "accept", digest: item.digest },
+    action: actionOf(item),
+    ...(item.tier !== undefined && { tier: item.tier }),
   };
+}
+
+function actionOf(item: ChoreWaiting): RoutineNeed["action"] {
+  if (item.asks === true) return { verb: "answer" };
+  return item.digest === null ? null : { verb: "accept", digest: item.digest };
+}
+
+export function failedSessionsAmong(items: readonly NeedsYouItem[]): string[] {
+  return items.flatMap((item) => (item.kind === "failed" ? [item.sessionId] : []));
 }
 
 export function pendingAsksAmong(items: readonly NeedsYouItem[]): PendingAsk[] {
@@ -268,24 +254,6 @@ export function pendingAskOf(item: AskWaiting): PendingAsk {
 }
 
 export const inboxNeedsYouAt = 3;
-
-export function risingEdge(threshold = inboxNeedsYouAt): (count: number) => boolean {
-  let above = false;
-  return (count) => {
-    const now = count >= threshold;
-    const crossed = now && !above;
-    above = now;
-    return crossed;
-  };
-}
-
-export function inboxNotice(workspace: string, pending: number): HostNotice {
-  return {
-    title: "memory inbox",
-    body: `${pending} items wait for review`,
-    trigger: { kind: "memory-inbox", workspace, pending },
-  };
-}
 
 function askSubject(item: AskWaiting): string {
   if (item.subject === "") return item.tool;

@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/pro
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { contractVersion, protocolVersion } from "@keywork-app/protocol";
-import { moverRelease } from "./fetch-mover.ts";
+import { vignetteRelease } from "./fetch-mover.ts";
 import { repoRoot } from "./lib/repo-files.ts";
 
 export const sdkRepository = "JMoak/keywork-app";
@@ -19,9 +19,12 @@ export interface SdkBuild {
   engine: string;
   contract: string;
   electron: string;
-  // The version of Vignette's pane mover this build was made with. A product that packages the
-  // SDK ships that mover beside its engine, at `resources/sidecar/kw-panes-mover.exe` on Windows.
+  // The Vignette release this build was made with, named once for each of its two programs. A
+  // product that packages the SDK ships both beside its engine at these versions:
+  // `resources/sidecar/kw-panes-mover.exe` on Windows, and `resources/sidecar/kw-input-helper`
+  // (`.exe` on Windows) wherever Vignette publishes one.
   mover: string;
+  helper: string;
 }
 
 export interface SdkReleasePin extends SdkBuild {
@@ -107,7 +110,8 @@ export async function packDesktopSdk(output: string, expectedTag?: string): Prom
     engine: protocolVersion,
     contract: contractVersion,
     electron: manifest.devDependencies.electron,
-    mover: moverRelease.version,
+    mover: vignetteRelease.version,
+    helper: vignetteRelease.version,
   };
   await mkdir(output, { recursive: true });
   const stage = await mkdtemp(join(output, ".sdk-"));

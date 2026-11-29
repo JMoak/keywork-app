@@ -6,7 +6,8 @@ import type { NeedsYouItem } from "./needs-you.ts";
 export type NeedsYouPlace =
   | { readonly kind: "session"; readonly workspace: string; readonly sessionId: string }
   | { readonly kind: "memory"; readonly workspace: string }
-  | { readonly kind: "chores"; readonly workspace: string };
+  | { readonly kind: "chores"; readonly workspace: string }
+  | { readonly kind: "porch"; readonly workspace: string };
 
 export interface Reveal {
   readonly item: NeedsYouItem;
@@ -114,6 +115,8 @@ export function placeOfTrigger(trigger: NeedsYouTrigger): NeedsYouPlace {
       return { kind: "memory", workspace: trigger.workspace };
     case "chore":
       return { kind: "chores", workspace: trigger.workspace };
+    case "porch":
+      return { kind: "porch", workspace: trigger.workspace };
   }
 }
 
@@ -137,5 +140,7 @@ function triggered(item: NeedsYouItem, trigger: NeedsYouTrigger): boolean {
         item.creature === trigger.creature &&
         item.routineId === trigger.routineId
       );
+    case "porch":
+      return false;
   }
 }

@@ -49,8 +49,7 @@ import {
   screenAccess,
   senderPage,
 } from "./guards.ts";
-import { helperLaunch, launchSpawn } from "./helper/launch.ts";
-import { openHelper } from "./helper/port.ts";
+import { helperOpener } from "./helper/launch.ts";
 import { type ScreenHost, screenHost } from "./host.ts";
 import {
   bannerPage,
@@ -196,21 +195,18 @@ const silentTransport: SignalingTransport = {
   listen: () => () => {},
 };
 
-function helperOpener(path: string | undefined) {
-  if (path === undefined || path.trim() === "") return undefined;
-  const plan = helperLaunch(path);
-  if (!plan.ok) {
-    console.warn(plan.refusal);
-    return undefined;
-  }
-  return () => openHelper(launchSpawn(plan.launch));
-}
-
 function displayGeometry(displayId: string): DisplayGeometry | undefined {
   const display = screen.getAllDisplays().find((candidate) => String(candidate.id) === displayId);
-  return display === undefined
-    ? undefined
-    : { bounds: display.bounds, workArea: display.workArea, scaleFactor: display.scaleFactor };
+  if (display === undefined) return undefined;
+  return {
+    bounds: display.bounds,
+    workArea: display.workArea,
+    scaleFactor: display.scaleFactor,
+    // Windows lays displays of different scales out in units its pixels cannot be read back from.
+    ...(process.platform === "win32" && {
+      physical: screen.dipToScreenRect(null, display.bounds),
+    }),
+  };
 }
 
 async function captureDisplays(): Promise<DisplayTarget[]> {

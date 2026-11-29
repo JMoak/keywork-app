@@ -11,6 +11,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "denied",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -106,6 +107,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "granted",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -192,6 +194,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
 exports[`fixtures recorded from keywork serve > every fixture snapshot stays stable > controls 1`] = `
 {
   "decisions": {},
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -261,6 +264,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "granted",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -479,6 +483,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "granted",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -583,6 +588,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "denied",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -669,6 +675,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
 exports[`fixtures recorded from keywork serve > every fixture snapshot stays stable > injected 1`] = `
 {
   "decisions": {},
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -797,6 +804,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
 exports[`fixtures recorded from keywork serve > every fixture snapshot stays stable > plain 1`] = `
 {
   "decisions": {},
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -850,6 +858,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
 exports[`fixtures recorded from keywork serve > every fixture snapshot stays stable > queued 1`] = `
 {
   "decisions": {},
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -923,6 +932,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "granted",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -1020,6 +1030,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
 exports[`fixtures recorded from keywork serve > every fixture snapshot stays stable > thinking 1`] = `
 {
   "decisions": {},
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {
@@ -1086,6 +1097,7 @@ exports[`fixtures recorded from keywork serve > every fixture snapshot stays sta
       "verdict": "granted",
     },
   },
+  "delivered": false,
   "diagnostics": {},
   "entries": [
     {

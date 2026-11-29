@@ -27,7 +27,7 @@ import {
   type SteadPlace,
   steadHonourKinds,
 } from "@keywork-app/protocol";
-import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { hostFetch } from "../../../host/transport.ts";
 import { createFleetingNotice } from "../../overview/rows.tsx";
 import type { ShellSeams } from "../../registry.ts";
@@ -51,6 +51,7 @@ export interface WorldStanding {
 export interface HonourSeams {
   readHonours(): Promise<readonly Honour[] | undefined>;
   readonly feed: Pick<ServerFeed, "subscribe">;
+  readonly covered?: (() => boolean) | undefined;
 }
 
 export interface Earned {
@@ -129,12 +130,23 @@ export function createHonours(seams: HonourSeams, now: () => number = Date.now):
   let beforeTheListing: HonourChange[] | undefined = [];
   let disposed = false;
 
+  const covered = (): boolean => seams.covered?.() === true;
+  let earnedOutOfSight: readonly Honour[] = [];
+
   const hear = ({ change, honour }: HonourChange): void => {
     const others = earned().filter(
       (each) => honourKey(each.honour) !== honourKey(honour) && now() - each.heardAt < freshMs,
     );
-    setEarned(change === "earned" ? [...others, { honour, heardAt: now() }] : others);
+    earnedOutOfSight = earnedOutOfSight.filter((each) => honourKey(each) !== honourKey(honour));
+    if (change === "earned" && untrack(covered)) earnedOutOfSight = [...earnedOutOfSight, honour];
+    else setEarned(change === "earned" ? [...others, { honour, heardAt: now() }] : others);
   };
+  createEffect(() => {
+    if (covered() || earnedOutOfSight.length === 0) return;
+    const shown = earnedOutOfSight.map((honour) => ({ honour, heardAt: now() }));
+    earnedOutOfSight = [];
+    setEarned((held) => [...held, ...shown]);
+  });
   const follow = (change: HonourChange, live: boolean): void => {
     if (live) hear(change);
     if (beforeTheListing === undefined) setRows((held) => honoursAfter(held, change));

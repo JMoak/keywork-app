@@ -77,14 +77,16 @@ export function createPlacePanes(seams: PlacePanesSeams): PlacePanes {
       });
   };
 
-  const setOut = (spec: PaneSpec, place: SteadPlace, focus = true): void => {
+  const comeForward = (pane: PaneId): void => {
+    if (tiler.isOutside(pane) && !takesTheKeyboard(tiler.spec(pane))) outside.raise(pane);
+    else seams.act(tiler.focus(pane));
+  };
+
+  const setOut = (spec: PaneSpec, place: SteadPlace): void => {
     const standing = standingAs(spec);
-    if (standing !== undefined) {
-      if (focus) seams.act(tiler.focus(standing));
-      return;
-    }
-    if (!outside.reachesOutside || seams.keptInside(spec)) riseInside(spec, place);
-    else sendOutside(spec, place, focus);
+    if (standing !== undefined) comeForward(standing);
+    else if (!outside.reachesOutside || seams.keptInside(spec)) riseInside(spec, place);
+    else sendOutside(spec, place, takesTheKeyboard(spec));
   };
 
   const bringForward = (place: SteadPlace): boolean => {
@@ -97,10 +99,9 @@ export function createPlacePanes(seams: PlacePanesSeams): PlacePanes {
       .filter((pane) => !risenFrom.has(pane) && samePlace(seams.settingPlaceOf(pane), place));
     const panes = [...setOutHere, ...settingsHere];
     if (panes.length === 0) return false;
-    const [lead, ...rest] = panes;
-    for (const pane of [...rest.toReversed(), lead]) {
-      if (pane !== undefined) seams.act(tiler.focus(pane));
-    }
+    const typedInto = panes.filter((pane) => takesTheKeyboard(tiler.spec(pane)));
+    const looked = panes.filter((pane) => !typedInto.includes(pane));
+    for (const pane of [...looked.toReversed(), ...typedInto.toReversed()]) comeForward(pane);
     return true;
   };
 
@@ -131,18 +132,22 @@ export function createPlacePanes(seams: PlacePanesSeams): PlacePanes {
   };
 
   return {
-    setOut: (spec, place) => setOut(spec, place),
+    setOut,
     setOutTogether: (specs, place) => {
-      specs.forEach((spec, at) => {
+      for (const spec of specs) {
         const standing = standingAs(spec);
-        if (standing === undefined) setOut(spec, place, at === 0);
+        if (standing === undefined) setOut(spec, place);
         else risenFrom.set(standing, place);
-      });
+      }
     },
     bringForward,
     returning,
     placeOf,
   };
+}
+
+export function takesTheKeyboard(spec: PaneSpec | undefined): boolean {
+  return spec?.kind === "conversation";
 }
 
 export function settingPlaceOf(

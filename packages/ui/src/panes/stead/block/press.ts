@@ -24,7 +24,8 @@ export type PaneOpening =
 
 export type Opening =
   | { readonly kind: "pane"; readonly spec: PaneOpening }
-  | { readonly kind: "notice"; readonly line: string };
+  | { readonly kind: "notice"; readonly line: string }
+  | { readonly kind: "delivered" };
 
 export const faces = ["door", "bench", "shelf", "board"] as const;
 
@@ -58,7 +59,7 @@ export function openingAt(
     case "porch":
       return { kind: "pane", spec: { kind: "needs-you" } };
     case "store":
-      return { kind: "pane", spec: { kind: "parcels" } };
+      return { kind: "delivered" };
     case "mill":
       return { kind: "pane", spec: { kind: "mills" } };
     case "green":
@@ -80,13 +81,6 @@ export const outsideTheWorkspace = (directory: string): string =>
   `${directory} lies outside this workspace · no pane here opens it`;
 
 export const openToSeeIt = (project: string): string => `open ${project} to see it`;
-
-export const untitledSession = "(untitled session)";
-
-export function askedBy(title: string, creature: string): string {
-  const told = title.trim();
-  return told === "" || told === untitledSession ? creature : told;
-}
 
 export function threadItIsOn(world: HabitatState, slug: string, now: number): string | undefined {
   const carried = creatureReading(world, slug, now).carrier?.thread;

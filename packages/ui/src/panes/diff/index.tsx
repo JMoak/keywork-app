@@ -26,7 +26,13 @@ import { EmptyState } from "../empty-state.tsx";
 import { landFileAt } from "../file/landing.ts";
 import { rereadOnReturn } from "../file/rereading.ts";
 import { keepKeyboardHome } from "../keyboard-home.ts";
-import { definePane, type KeyHints, type PaneProps } from "../registry.ts";
+import {
+  definePane,
+  type KeyHints,
+  noUseForIt,
+  type PaneActionHandler,
+  type PaneProps,
+} from "../registry.ts";
 import {
   type MergeHunk,
   type MergeMount,
@@ -283,10 +289,10 @@ function turnVerb(action: string, verbs: TurnVerbs): void {
   if (action === "diff.redo") void verbs.redo();
 }
 
-function answeringFirst(verbs: TurnVerbs, act: (action: string) => void) {
-  return (action: string): void => {
-    if (verbs.asking() === undefined) act(action);
-    else verbs.answer(false);
+function answeringFirst(verbs: TurnVerbs, act: PaneActionHandler): PaneActionHandler {
+  return (action) => {
+    if (verbs.asking() === undefined) return act(action);
+    verbs.answer(false);
   };
 }
 
@@ -349,6 +355,8 @@ function FilesLevel(props: LevelProps) {
         case "diff.copy":
           void copyAtCursor();
           break;
+        case "diff.back":
+          return noUseForIt;
         default:
           turnVerb(action, props.verbs);
       }

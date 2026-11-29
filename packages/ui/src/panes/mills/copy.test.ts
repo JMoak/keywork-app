@@ -3,8 +3,8 @@ import { missingLine, probedLine, tallyLine } from "./copy.ts";
 
 describe("the mills words", () => {
   it("names the exact capability a class misses and counts only what happened", () => {
-    expect(missingLine("loop", ["tools", "decodeTokensPerSecond"])).toBe(
-      "not loop: needs tool calls and decode measured on this node",
+    expect(missingLine("loop", ["tools", "contextAllocated"])).toBe(
+      "not loop: needs tool calls and enough context allocated",
     );
     expect(missingLine("decide", ["somethingNew"])).toBe("not decide: needs somethingNew");
     expect(tallyLine({ parcels: 1, mills: 1, down: 0, loaded: 0, market: 0 })).toBe(

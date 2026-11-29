@@ -11,6 +11,7 @@ export type ServedRefusalKind =
 export interface ServedRefusal {
   refused: ServedRefusalKind;
   detail: string;
+  usable?: readonly string[] | undefined;
 }
 
 export function isServedRefusal(value: unknown): value is ServedRefusal {

@@ -1,5 +1,6 @@
 import type { SteadPlace } from "@keywork-app/protocol";
 import type { DrawList, Quad } from "./draw-list.ts";
+import { type PorchMark, porchMarks } from "./kit.ts";
 import { type Target, theCouncil } from "./model.ts";
 
 export interface ArtRect {
@@ -20,6 +21,25 @@ export function placeRectsOf(list: DrawList): PlaceRects {
     bounds.set(key, widened(bounds.get(key), cornersOf(quad)));
   }
   return new Map([...bounds].map(([key, held]) => [key, rectOf(held)]));
+}
+
+export function figureRectsOf(list: DrawList): ReadonlyMap<string, ArtRect> {
+  const bounds = new Map<string, Bounds>();
+  for (const quad of list.quads) {
+    const target = quad.hit?.target;
+    if (target?.kind !== "creature") continue;
+    bounds.set(target.creature, widened(bounds.get(target.creature), cornersOf(quad)));
+  }
+  return new Map([...bounds].map(([creature, held]) => [creature, rectOf(held)]));
+}
+
+export function markRectsOf(list: DrawList): ReadonlyMap<PorchMark, ArtRect> {
+  const bounds = new Map<PorchMark, Bounds>();
+  for (const quad of list.quads) {
+    const mark = porchMarks.find((each) => each === quad.hit?.meaning);
+    if (mark !== undefined) bounds.set(mark, widened(bounds.get(mark), cornersOf(quad)));
+  }
+  return new Map([...bounds].map(([mark, held]) => [mark, rectOf(held)]));
 }
 
 export function rectOfPlace(rects: PlaceRects, place: SteadPlace): ArtRect | undefined {

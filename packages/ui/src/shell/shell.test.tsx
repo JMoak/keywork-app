@@ -17,7 +17,7 @@ import { browserHost } from "../host/browser.ts";
 import { answersNeverWait } from "../page/ask-card-guard-testing.ts";
 import { attireStorageKey, createAttire } from "../theme/attire.ts";
 import { createWardrobe } from "../theme/wardrobe.ts";
-import { fakeClient } from "./client-testing.ts";
+import { fakeClient, noServerAnswers } from "./client-testing.ts";
 
 answersNeverWait();
 
@@ -208,7 +208,10 @@ function wearOnArcBeforeRender(workspace: string, slug: string, theme: string): 
 }
 
 function hostWithServer() {
-  return browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } });
+  return browserHost({
+    server: { url: "http://127.0.0.1:4770", token: "t" },
+    fetch: noServerAnswers,
+  });
 }
 
 describe("the app shell", () => {

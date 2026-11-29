@@ -53,6 +53,22 @@ describe("the map of the keeper's machines", () => {
     expect(seen(redrawn).studio).toEqual({ stands: ["hall"], lane: [], faded: true });
     expect(seen(redrawn).aardvark).toEqual({ stands: ["signpost"], lane: ["plank"], faded: false });
   });
+
+  it("draws a lane to every machine it has a way to, the thirteenth and those after it too", () => {
+    const peers = Array.from({ length: 17 }, (_, at) =>
+      machine(
+        `m${at}`,
+        `machine-${String(at + 1).padStart(2, "0")}`,
+        at % 2 === 0 ? "direct" : "derp",
+      ),
+    );
+    const census: MachineCensus = { self: machine("home", "moak-main", "unknown"), peers };
+    const drawn = seen(mapOf(census, landMemoryAfter(noLands, census)));
+
+    for (const [at, peer] of peers.entries()) {
+      expect(drawn[peer.machine]?.lane[0], peer.machine).toBe(at % 2 === 0 ? "plank" : "stones");
+    }
+  });
 });
 
 function machine(

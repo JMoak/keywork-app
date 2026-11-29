@@ -66,6 +66,9 @@
   color: var(--kw-text);
   overflow-wrap: anywhere;
 }
+.kw-ask-consequence[data-kind="unpreviewed"] dd {
+  white-space: pre-wrap;
+}
 .kw-ask-fold,
 .kw-ask-call-empty {
   color: var(--kw-text-dim);

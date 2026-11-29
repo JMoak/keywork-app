@@ -30,6 +30,7 @@ export interface HabitatSeams {
   asks?: (() => readonly PendingAsk[]) | undefined;
   chores?: (() => readonly RoutineNeed[]) | undefined;
   decided?: (() => readonly DecidedForYou[]) | undefined;
+  failed?: (() => readonly string[]) | undefined;
   routines?: ((creature: string) => Promise<readonly RoutineView[] | ServedRefusal>) | undefined;
   creatures?: (() => Promise<readonly CreatureOnTheWire[] | ServedRefusal>) | undefined;
   settings?: (() => Promise<readonly Setting[] | ServedRefusal>) | undefined;
@@ -101,6 +102,19 @@ export function createHabitatWorld(seams: HabitatSeams): HabitatWorld {
               standing: standing.map(standingDecision),
             }),
           ),
+      ),
+    );
+  }
+  const failed = seams.failed;
+  if (failed !== undefined) {
+    createEffect(
+      on(
+        () => [...failed()],
+        (waiting, before = []) => {
+          const sessions = before.filter((session) => !waiting.includes(session));
+          if (sessions.length === 0) return;
+          setState((held) => project(held, { type: "keeper.let-go", ts: stamp(), sessions }));
+        },
       ),
     );
   }

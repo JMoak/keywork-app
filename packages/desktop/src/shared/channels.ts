@@ -34,7 +34,17 @@ export const hostChannels = {
   saveAs: "host:save-as",
   surroundings: "host:surroundings",
   surroundingsChanged: "host:surroundings-changed",
+  mainFault: "host:main-fault",
+  standingMainFault: "host:standing-main-fault",
+  putMainFaultAway: "host:put-main-fault-away",
 } as const;
+
+export interface MainFault {
+  at: string;
+  message: string;
+  logPath: string;
+  count: number;
+}
 
 export interface Surroundings {
   fullscreen: boolean;

@@ -120,9 +120,11 @@ export function sketchTown(count: number, at: number = noon): HabitatState {
   const creatures: Record<string, Creature> = {};
   const threads: Record<string, Thread> = {};
   const gates: Record<string, Gate> = {};
+  const delivered: Record<string, number> = {};
   for (let index = 0; index < count; index += 1) {
     const slug = slugOf(index);
     const traits = sketchCreature(index);
+    delivered[slug] = traits.shelf;
     creatures[slug] = {
       slug,
       name: slug,
@@ -164,6 +166,7 @@ export function sketchTown(count: number, at: number = noon): HabitatState {
     thread: `shelf-${index}`,
     creature: undefined,
     title: `delivered ${index}`,
+    report: "",
     deliveredAt: iso(at - day),
     changes: 1,
   }));
@@ -204,7 +207,7 @@ export function sketchTown(count: number, at: number = noon): HabitatState {
             },
           }
         : {},
-    storehouse: { shelves, folded: 0, wings: 1 },
+    storehouse: { shelves, folded: 0, wings: 1, delivered },
     landmarks,
   };
 }
@@ -389,13 +392,9 @@ function threadsFor(slug: string, traits: SketchCreature, at: number): Thread[] 
     ...emptyThread(`${slug}-${id}`, iso(at - 3 * day)),
     creature: slug,
   });
-  const delivered = Array.from({ length: traits.shelf }, (_, index) => ({
-    ...old(`delivered-${index}`),
-    viewedAt: iso(at - 3 * day),
-  }));
   const stale = Array.from({ length: traits.crates }, (_, index) => ({
     ...old(`crate-${index}`),
-    back: { at: iso(at - 8 * day), preview: "done", changes: [] },
+    back: { at: iso(at - 8 * day), preview: "done", changes: [], crate: true },
   }));
   const recent = iso(at - 2 * minute);
   const running = (id: string): Thread => ({
@@ -426,7 +425,7 @@ function threadsFor(slug: string, traits: SketchCreature, at: number): Thread[] 
       now.push({
         ...emptyThread(`${slug}-carried`, recent),
         creature: slug,
-        back: { at: recent, preview: "done", changes: [] },
+        back: { at: recent, preview: "done", changes: [], crate: true },
       });
       if (traits.child) now.push({ ...running("loft"), kind: "child" });
       break;
@@ -444,7 +443,7 @@ function threadsFor(slug: string, traits: SketchCreature, at: number): Thread[] 
     case "nap":
       break;
   }
-  return [...delivered, ...stale, ...now];
+  return [...stale, ...now];
 }
 
 function ageDays(ivy: number): number {

@@ -53,6 +53,7 @@ import {
   type ScreenAuditRecord,
   type ServedRefusal,
   servedRefusalKindOf,
+  type Temperament,
   type WorkshopDetail,
   type WorkshopHealthReport,
   type WorkshopRemoval,
@@ -68,6 +69,7 @@ export interface RanchClient {
   createCreature(draft: CreatureDraft): Promise<CreatureSummary | ServedRefusal>;
   creature(slug: string): Promise<CreatureDetail | ServedRefusal>;
   updateCreature(slug: string, patch: CreaturePatch): Promise<CreatureSummary | ServedRefusal>;
+  takeCreatureManner(slug: string, manner: Temperament): Promise<CreatureSummary | ServedRefusal>;
   creatureReport(slug: string): Promise<CreatureReport | ServedRefusal>;
   pauseCreature(slug: string): Promise<CreaturePause | ServedRefusal>;
   resumeCreature(slug: string): Promise<CreaturePause | ServedRefusal>;
@@ -177,6 +179,7 @@ export const ranchOperations = {
   createCreature: "createCreature",
   creature: "readCreature",
   updateCreature: "updateCreature",
+  takeCreatureManner: "takeCreatureManner",
   creatureReport: "readCreatureReport",
   pauseCreature: "pauseCreature",
   resumeCreature: "resumeCreature",
@@ -371,7 +374,14 @@ export function ranchRoutes(request: RanchRequest): RanchClient {
       if (refusal !== undefined) return refusal;
       return response.body ?? { refused: "failed", detail: "the display stream has no body" };
     },
-    updateCreature: async (slug, patch) => answered(await request("PATCH", creature(slug), patch)),
+    updateCreature: async (slug, patch) => {
+      const response = await request("PATCH", creature(slug), patch);
+      return response.status === 409 ? modelRefusalOf(response) : answered(response);
+    },
+    takeCreatureManner: async (slug, manner) => {
+      const response = await request("PUT", creature(slug, "/manner"), { manner });
+      return response.status === 409 ? modelRefusalOf(response) : answered(response);
+    },
     creatureReport: async (slug) => answered(await request("GET", creature(slug, "/report"))),
     pauseCreature: async (slug) => answered(await request("POST", creature(slug, "/pause"))),
     promoteCreatureClass: async (slug, ruleClass) =>
@@ -439,6 +449,17 @@ export async function servedRefusalOf(response: Response): Promise<ServedRefusal
     return { refused: "failed", detail: `the server answered ${response.status}` };
   }
   return { refused, detail: await refusalDetailOf(response) };
+}
+
+async function modelRefusalOf(response: Response): Promise<ServedRefusal> {
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown; usable?: unknown };
+  return {
+    refused: "conflict",
+    detail: typeof body.error === "string" ? body.error : "the server answered 409",
+    ...(Array.isArray(body.usable) && {
+      usable: body.usable.filter((model): model is string => typeof model === "string"),
+    }),
+  };
 }
 
 function isRefusal(value: unknown): value is ServedRefusal {

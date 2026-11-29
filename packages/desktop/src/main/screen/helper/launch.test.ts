@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { helperLaunch, type LaunchingRuntime, launchSpawn } from "./launch.ts";
+import { bundledInputHelper, inputHelperPathFor } from "../../../shared/sidecar.ts";
+import { helperLaunch, helperOpener, type LaunchingRuntime, launchSpawn } from "./launch.ts";
 import { openHelper } from "./port.ts";
-import { standInScript } from "./stand-in.ts";
+import { standInScript, standInSpawn } from "./stand-in.ts";
 
 interface Host {
   readonly os: string;
@@ -68,6 +70,30 @@ describe("launching the input helper named by KEYWORK_INPUT_HELPER", () => {
       }
     });
   }
+
+  it("starts the helper that ships beside the engine when no other is named", async () => {
+    const resourcesPath = join("app", "resources");
+    const bundled = bundledInputHelper(resourcesPath, process.platform);
+    const started: string[] = [];
+    const open = helperOpener(
+      inputHelperPathFor({
+        platform: process.platform,
+        resourcesPath,
+        said: undefined,
+        exists: (path) => path === bundled,
+      }),
+      (launch) => {
+        started.push(launch.command);
+        return standInSpawn();
+      },
+    );
+
+    const port = await open?.();
+
+    expect(started).toEqual([bundled]);
+    expect(port?.impl).toBe("stand-in");
+    expect((await port?.stop())?.exited).toBe(true);
+  });
 
   it("starts the stand-in script on this runtime, and it says hello", async () => {
     const plan = helperLaunch(standInScript);

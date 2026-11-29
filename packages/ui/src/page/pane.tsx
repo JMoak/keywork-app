@@ -49,7 +49,7 @@ import { type DisplayRun, displayRunLine, displayRuns } from "./display-run.ts";
 import { followTail, type TailFollow } from "./follow.ts";
 import { LedgerLine, type LedgerVerbs, ledgerFacts, markText } from "./ledger.tsx";
 import { Markdown } from "./markdown.tsx";
-import { originLabel } from "./origin.ts";
+import { answerLine, originLabel } from "./origin.ts";
 import "./page.css";
 
 export type AskAnswerHandler = (
@@ -142,6 +142,11 @@ export function ConversationPane(props: ConversationPaneProps) {
     props.tailRef?.(following);
     onCleanup(() => following.dispose());
   });
+  const questionCarried = createMemo(() => props.projection.entries.some(asksAcrossAStop));
+  const answeredByItsQuestion = (entry: TranscriptEntry, index: number): boolean =>
+    entry.kind === "ending" &&
+    entry.outcome === "shutdown" &&
+    (questionCarried() || carriedOnByAnAnswer(props.projection.entries, index));
   const sentAt = createMemo(() => lastSentPrompt(props.projection));
   createEffect(
     on(sentAt, (sent, before) => {
@@ -166,7 +171,7 @@ export function ConversationPane(props: ConversationPaneProps) {
                   />
                 )}
               </Show>
-              <Show when={!foldedIntoItsRun(index)}>
+              <Show when={!foldedIntoItsRun(index) && !answeredByItsQuestion(entry(), index)}>
                 <Entry
                   entry={entry()}
                   forgotten={isForgotten(entry(), props.forgotten)}
@@ -184,6 +189,7 @@ export function ConversationPane(props: ConversationPaneProps) {
                   onResend={props.onResend}
                   untrusted={props.untrusted}
                   queuedBehind={callsQueuedBehind(props.projection.entries, index)}
+                  callAnswered={callAnsweredBy(props.projection.entries, entry())}
                 />
               </Show>
               <Show when={closingAt().get(index)}>
@@ -292,6 +298,7 @@ interface EntryProps {
   onResend?: ((prompt: string) => void) | undefined;
   queuedBehind?: number | undefined;
   untrusted?: boolean | undefined;
+  callAnswered?: string | undefined;
 }
 
 function Entry(props: EntryProps) {
@@ -323,6 +330,7 @@ function Entry(props: EntryProps) {
             forgotten={props.forgotten}
             unfolded={props.unfolded}
             onToggle={() => props.onToggle()}
+            callAnswered={props.callAnswered}
           />
         )}
       </Match>
@@ -411,6 +419,25 @@ function Entry(props: EntryProps) {
   );
 }
 
+export function asksAcrossAStop(entry: TranscriptEntry): boolean {
+  return entry.kind === "tool" && entry.run.phase === "asking" && entry.run.ask?.carried === true;
+}
+
+export function callAnsweredBy(
+  entries: readonly TranscriptEntry[],
+  entry: TranscriptEntry,
+): string | undefined {
+  if (entry.kind !== "user" || entry.origin?.kind !== "answer") return undefined;
+  const { callId } = entry.origin;
+  const asked = entries.find((each) => each.kind === "tool" && each.run.callId === callId);
+  return asked?.kind === "tool" ? toolRowSpans(asked.run)[0]?.text : undefined;
+}
+
+export function carriedOnByAnAnswer(entries: readonly TranscriptEntry[], ending: number): boolean {
+  const next = entries.slice(ending + 1).find((entry) => entry.kind === "user");
+  return next?.kind === "user" && next.origin?.kind === "answer";
+}
+
 export function endingLine(ending: Pick<EndingEntry, "outcome" | "text">): string {
   if (ending.outcome !== "failed") return `· ${ending.text}`;
   const step = failureNextStep(ending.text);
@@ -484,21 +511,35 @@ interface PromptRowProps {
   forgotten: boolean;
   unfolded: boolean;
   onToggle: () => void;
+  callAnswered?: string | undefined;
 }
 
 function PromptRow(props: PromptRowProps) {
+  const answer = () => (props.user.origin?.kind === "answer" ? props.user.origin : undefined);
+  return (
+    <Show when={answer()} fallback={<PromptWords {...props} />}>
+      {(given) => (
+        <Row voice="user" replay={props.user.replay}>
+          <p class="kw-user kw-user-answer">{answerLine(given(), props.callAnswered)}</p>
+        </Row>
+      )}
+    </Show>
+  );
+}
+
+function PromptWords(props: PromptRowProps) {
   const fold = createMemo(() => promptFold(props.user.text));
   const shown = () => {
     const folded = fold();
     return folded === undefined || props.unfolded ? props.user.text : `${folded.head}…`;
   };
+  const cameFrom = () =>
+    props.user.origin === undefined ? undefined : originLabel(props.user.origin);
   return (
     <Row voice="user" replay={props.user.replay}>
       <p class="kw-user" data-forgotten={props.forgotten ? "" : undefined}>
         {shown()}
-        <Show when={props.user.origin}>
-          {(origin) => <span class="kw-origin">{originLabel(origin())}</span>}
-        </Show>
+        <Show when={cameFrom()}>{(label) => <span class="kw-origin">{label()}</span>}</Show>
         <Show when={props.forgotten}>
           <span class="kw-forgotten">{forgottenTag}</span>
         </Show>

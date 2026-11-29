@@ -172,7 +172,6 @@ function deskShell(): ShellSeams {
     where: whereIn,
     dismiss: () => "dismissed",
     attach: () => () => undefined,
-    onArrival: () => () => undefined,
   };
   const store = {
     state: { summaries: sessions, projections, trash: [] },

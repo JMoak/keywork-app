@@ -39,6 +39,7 @@ import {
   type BenchReport,
   type CreaturePolicy,
   type HealthState,
+  type ModelCandidate,
   type ModelClass,
   type ModelCost,
   type ModelRow,
@@ -209,7 +210,7 @@ export function policyRows(
     return {
       modelClass,
       choice: `${slot.provider}/${slot.model}`,
-      where: whereServed(slot.model, modelClass, report),
+      where: whereServed(slot, modelClass, report),
       inherited: false,
     };
   });
@@ -283,8 +284,15 @@ function placeLines(place: Place, servers: readonly ServerRow[]): MillLine[] {
 function serverName(server: ServerRow, place: Place): string {
   const version = server.version === null ? [] : [server.version];
   const port = place.kind === "parcel" ? [`:${server.port}`] : [];
-  return [server.kind, ...version, ...port].join(" ");
+  const software = [server.kind, ...version, ...port].join(" ");
+  const connection = server.connection ?? undefined;
+  if (connection === undefined || connection === server.kind) return software;
+  return server.kind === bareEndpointKind
+    ? [connection, ...port].join(" ")
+    : `${connection} · ${software}`;
 }
+
+const bareEndpointKind = "openai-compatible";
 
 function serverHeldCell(server: ServerRow, place: Place): string {
   if (place.kind === "road") return marketHeld(server.models.length);
@@ -302,7 +310,9 @@ function modelCells(model: ModelRow, place: Place, step: number, now: number): L
     name: model.id,
     tag: isPreview(model.released, now) ? previewTag : undefined,
     health: healthWords[model.health.state],
-    held: onRoad ? marketModelHeld : modelHeld(model.loaded, model.installed),
+    held: onRoad
+      ? marketModelHeld
+      : modelHeld(model.loaded, model.installed, model.decodeTokensPerSecond),
     classes: classesCell(model),
     license: license.text,
     cost: costCell(model.cost),
@@ -361,7 +371,7 @@ function costCell(cost: ModelCost | null | undefined): string {
   return tag === "" ? figures : `${figures} ${tag}`;
 }
 
-interface Serving {
+export interface Serving {
   readonly place: string;
   readonly model: ModelRow;
 }
@@ -371,11 +381,11 @@ function placePhrase(place: Place): string {
 }
 
 function whereServed(
-  modelId: string,
+  chosen: ModelCandidate,
   modelClass: ModelClass,
   report: ModelsReport | undefined,
 ): string {
-  const servings = report === undefined ? [] : servingsOf(report, modelId);
+  const servings = report === undefined ? [] : servingsOf(report, chosen);
   if (servings.length === 0) return notInAnyMill;
   const eligible = servings.filter((serving) => serving.model.classes.includes(modelClass));
   if (eligible.length > 0) return servedAt(uniquePlaces(eligible));
@@ -386,17 +396,25 @@ function whereServed(
     : `${places} · ${lacksLine(missing)}`;
 }
 
-function servingsOf(report: ModelsReport, modelId: string): Serving[] {
+export function servingsOf(report: ModelsReport, chosen: ModelCandidate): Serving[] {
   const at = (place: Place, servers: readonly ServerRow[]): Serving[] =>
-    servers.flatMap((server) =>
-      server.models
-        .filter((model) => model.id === modelId)
-        .map((model) => ({ place: placePhrase(place), model })),
-    );
+    servers
+      .filter((server) => providerOf(server, place) === chosen.provider)
+      .flatMap((server) =>
+        server.models
+          .filter((model) => model.id === chosen.model)
+          .map((model) => ({ place: placePhrase(place), model })),
+      );
   return [
     ...report.nodes.flatMap((node) => at({ kind: "parcel", node: node.node }, node.servers)),
     ...at({ kind: "road" }, report.market ?? []),
   ];
+}
+
+function providerOf(server: ServerRow, place: Place): string | undefined {
+  return place.kind === "road"
+    ? (server.connection ?? server.kind)
+    : (server.connection ?? undefined);
 }
 
 function uniquePlaces(servings: readonly Serving[]): string[] {

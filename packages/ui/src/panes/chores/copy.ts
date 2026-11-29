@@ -1,3 +1,4 @@
+import type { NotificationSettings } from "@keywork-app/protocol";
 import { needYouCount } from "../../shell/needs-you.ts";
 import { type CronFields, cronFieldsOf, hourSpan, minuteSpan, progressionStep } from "./cron.ts";
 import { outcomeLine, runOutcome } from "./outcome.ts";
@@ -9,7 +10,6 @@ import {
   type GrantsView,
   isOn,
   isRunning,
-  type NotificationSettings,
   type NotifyChoice,
   type RunRow,
   type ToolPosture,
@@ -146,7 +146,7 @@ export function destinationWords(destination: ChoreDestination): string {
 }
 
 export const notifyWords: Readonly<Record<NotifyChoice, string>> = {
-  always: "every run, at the digest",
+  always: "every run, as a note",
   "only-when-needs-me": "only when it needs you",
   never: "never; the log only",
 };
@@ -219,18 +219,13 @@ export function minutesWords(run: RunRow): string {
 }
 
 export function settingsLine(settings: NotificationSettings): string {
-  const quiet =
-    settings.quietHours === null
-      ? "no quiet hours"
-      : `quiet ${settings.quietHours.start} to ${settings.quietHours.end}`;
-  const zone = settings.tz === undefined ? "" : ` (${settings.tz})`;
-  return `digest at ${settings.digest.join(", ")} · ${quiet}${zone}`;
+  const { on, start, end } = settings.quietHours;
+  if (settings.doNotDisturb) return "quiet now";
+  return on ? `quiet hours ${start} to ${end}` : "quiet hours off";
 }
 
-export const settingsUnservedLine = "Digest times and quiet hours are not available here yet.";
-
 export const settingsPointer =
-  "Scheduled chores run only while their engine runs: with background work off, quitting the app pauses them until you open it again. A run that needs you notifies you at once, or after quiet hours. Digest times and quiet hours are set in the engine's config.";
+  "Scheduled chores run only while their engine runs: with background work off, quitting the app pauses them until you open it again. A run that needs you notifies you at once, or after quiet hours.";
 
 export function acceptHeading(title: string, posture: ToolPosture, count: number): string {
   return `${title} asks for ${posture} with ${countOf(count, "grant", "grants")}:`;

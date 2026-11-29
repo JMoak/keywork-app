@@ -7,6 +7,7 @@ import type {
   CreatureRemoval,
   CreatureSummary,
   MemoryNotes,
+  ModelsReport,
   RoutineFile,
   RoutineView,
   ServedRefusal,
@@ -380,6 +381,7 @@ export interface CreatureStaging extends RanchStaging {
   notes?: number | undefined;
   inbox?: number | undefined;
   currentSession?: string | undefined;
+  models?: ModelsReport | undefined;
 }
 
 export interface CreatureHarness {
@@ -495,6 +497,7 @@ export function creatureHarness(staging: CreatureStaging = {}): CreatureHarness 
         ...ranch.routes,
         ...fakeLedger(staging.ledger ?? [], ledgerCalls),
         creatures: async () => creatures,
+        models: async () => staging.models ?? noMills,
         memoryNotes: async (layer?: string) => {
           layers.push(layer ?? "");
           return { trusted: true, notes };
@@ -528,6 +531,8 @@ export function creatureHarness(staging: CreatureStaging = {}): CreatureHarness 
     };
   });
 }
+
+const noMills: ModelsReport = { generatedAt: "2026-11-26T09:00:00.000Z", nodes: [] };
 
 export function envelope(
   id: number,

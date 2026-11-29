@@ -17,8 +17,11 @@ export interface CreatureProjectControlsProps {
     "activeProject" | "openMemory" | "openProject" | "openSession" | "projects" | "workspace"
   >;
   readonly feed: Pick<ServerFeed, "subscribe">;
+  readonly boundBuildingStands?: boolean | undefined;
   conversation(slug: string): Promise<string | undefined>;
 }
+
+export const openAProjectLine = "Open a project when you want to send work to it.";
 
 export function CreatureProjectControls(props: CreatureProjectControlsProps) {
   const scope = props.scope;
@@ -151,7 +154,9 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
         when={active()}
         fallback={
           <div class="kw-stead-project-actions">
-            <p>Open a project when you want to send work to it.</p>
+            <Show when={projects()?.length === 0 && props.boundBuildingStands !== true}>
+              <p>{openAProjectLine}</p>
+            </Show>
             <Show when={scope.openProject !== undefined}>
               <button type="button" onClick={() => scope.openProject?.()}>
                 Open project

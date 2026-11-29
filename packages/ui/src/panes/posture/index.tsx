@@ -124,7 +124,7 @@ export function restNotice(setup: TrustSetup, outcomes: readonly DecisionOutcome
 export function reviewLead(setup: TrustSetup, version: string | undefined): string {
   const focus = setup.focus();
   if (focus.length > 0) return `new since the last setup · ${factPhrases(focus).join(" · ")}`;
-  return version === undefined ? "the whole posture" : `the whole posture · keywork ${version}`;
+  return version === undefined ? "the whole posture" : `the whole posture · engine ${version}`;
 }
 
 export function postureWaitLine(state: TrustState): string | undefined {

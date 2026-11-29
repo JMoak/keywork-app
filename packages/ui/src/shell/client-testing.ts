@@ -5,6 +5,8 @@ import { inertMemoryClient } from "./memory-store-testing.ts";
 import { emptySurfacesClient } from "./surfaces-store-testing.ts";
 import { inertWorkspaceClient } from "./trust-testing.ts";
 
+export const noServerAnswers: typeof fetch = () => Promise.reject(new TypeError("fetch failed"));
+
 export function fakeClient(overrides: Partial<ConsoleClient> = {}): ConsoleClient {
   const client: KeyworkClient = { ...inertClient(), ...overrides };
   return client as ConsoleClient;

@@ -23,16 +23,18 @@ export interface Setback {
   readonly ramp?: RampKey | undefined;
 }
 
-export function chevronPaint(): Paint {
+// The cap line is the bright metal and the zigzag under it the dim one, so the band stays quiet.
+// A plain band has no zigzag: a project stage carries it on its top cornice only.
+export function chevronPaint(plain = false): Paint {
   return (brush, width, height) => {
     const r = brush.rect;
     r(0, 0, width, height, "timberDk");
     r(0, 0, width, 1, "trim");
     const band = height - 2;
-    for (let x = 0; x < width; x += 1) {
+    for (let x = 0; x < width && !plain; x += 1) {
       const turn = x % 4;
       const y = band >= 3 ? (turn === 0 ? 3 : turn === 2 ? 1 : 2) : band === 2 ? 1 + (x & 1) : 1;
-      if (band > 1 || !(x & 1)) r(x, y, 1, 1, "trim");
+      if (band > 1 || !(x & 1)) r(x, y, 1, 1, "trimLo");
     }
     r(0, height - 1, width, 1, "trimLo");
   };
@@ -68,9 +70,10 @@ export function cornice(
   y: number,
   tall: number,
   ramp?: RampKey,
+  plain = false,
 ): Part {
   return box(x0, x1, y, y + tall, z0, z1, {
-    sides: sameSides(chevronPaint(), "chevron"),
+    sides: sameSides(chevronPaint(plain), plain ? "band" : "chevron"),
     top: capTop(x1 - x0, z1 - z0),
     ramp,
   });

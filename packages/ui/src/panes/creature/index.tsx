@@ -21,6 +21,15 @@ import { hostFetch } from "../../host/transport.ts";
 import type { BindingSpec } from "../../keys/keymap.ts";
 import { onboardingActionId } from "../../onboarding/index.tsx";
 import { useKeyboardScope } from "../../shell/keyboard-claim.ts";
+import {
+  modelsChangedIn,
+  modelsOffered,
+  modelsReadingOf,
+  onlyTalksNote,
+  startingModelOnlyTalksNote,
+} from "../../shell/models.ts";
+import { ControlRow } from "../conversation/control-row.tsx";
+import { modelsAsk } from "../conversation/refused.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { keepKeyboardHome } from "../keyboard-home.ts";
 import {
@@ -40,7 +49,7 @@ import { resolveSkinId, skinIds } from "../stead/habitat-render.ts";
 import { coatOf } from "../stead/herd.ts";
 import { ChoiceActs } from "./choice-acts.tsx";
 import {
-  badModelReference,
+  alsoWords,
   badName,
   bodyLine,
   calibrationLine,
@@ -55,6 +64,7 @@ import {
   creatureWord,
   decidedForYouLine,
   emptyStateLine,
+  forNowWords,
   goneLine,
   groupWords,
   type HeadAct,
@@ -62,10 +72,10 @@ import {
   headActs,
   headActWords,
   hostWorkshopLine,
+  inheritWord,
   ledgerHint,
   memoryLine,
-  modelLabel,
-  modelPlaceholder,
+  modelClassLine,
   noAsksAnswered,
   noChoresToPause,
   noReportRoute,
@@ -79,6 +89,7 @@ import {
   opensMemoryWord,
   pausedLine,
   policyChangedLine,
+  rangeOf,
   refusedLine,
   renamedLine,
   renameLabel,
@@ -118,6 +129,7 @@ import {
   choresOf,
   creatureFilePath,
   dayWord,
+  modelChoices,
   nextChore,
   parseModelReference,
   pausePlan,
@@ -233,9 +245,9 @@ export const creaturePane = definePane<CreatureSpec>({
     ),
     "creature.temperament": action(
       "a",
-      "change its temperament",
+      "choose its favourite temperament",
       "creature-temperament",
-      "choose how the creature carries itself: calm, brisk, eager, playful, decisive or careful",
+      "choose, from the three it can be, the temperament the creature settles back to",
     ),
     "creature.earned": action(
       "h",
@@ -296,6 +308,7 @@ export const creaturePane = definePane<CreatureSpec>({
 });
 
 export const minuteMs = 60_000;
+export const modelRefusedStatus = 409;
 export const botLayerPrefix = "bot:";
 export const noRouteStatuses: ReadonlySet<number> = new Set([404, 405, 501]);
 
@@ -319,7 +332,10 @@ export function lifecycleOf(shell: ShellSeams, slug: string | undefined): Lifecy
 
 export function concernsCreature(envelope: BusEnvelope, slug: string): boolean {
   const type: string = envelope.type;
-  if (type === "creature.changed") return slugOfPayload(envelope.payload) === slug;
+  if (type === "creature.changed" || type === "creature.talking") {
+    return slugOfPayload(envelope.payload) === slug;
+  }
+  if (type === "models.changed") return modelsChangedIn([envelope]);
   return (
     type.startsWith("routine.") ||
     type === "workshop.changed" ||
@@ -346,7 +362,12 @@ type Prompt =
   | { kind: "skin" }
   | { kind: "temperament" }
   | { kind: "class" }
-  | { kind: "model"; modelClass: ModelClass };
+  | {
+      kind: "model";
+      modelClass: ModelClass;
+      refused?: string | undefined;
+      usable?: readonly string[] | undefined;
+    };
 
 interface Card {
   readonly removal: CreatureRemoval;
@@ -400,6 +421,7 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
   const [forgetting, setForgetting] = createSignal<ForgetSourcePlan>();
   const forgetter = forgetClient(hostFetch(shell.host, shell.workspace));
   const [report, { refetch: refetchReport }] = createResource(slug, (slug) => client.report(slug));
+  const models = modelsReadingOf(shell);
   const [prompt, setPrompt] = createSignal<Prompt>();
   const [card, setCard] = createSignal<Card>();
   const [notice, setNotice] = createSignal<string>();
@@ -505,6 +527,17 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
         : refusedLine(thing, outcome.detail),
     );
   };
+  const writeModel = async (modelClass: ModelClass, choice: ModelChoice): Promise<void> => {
+    const held = slug();
+    if (held === undefined) return;
+    const change = { models: { [modelClass]: choice } };
+    const outcome = await client.change(held, change);
+    if (outcome.ok || outcome.status !== modelRefusedStatus) {
+      return write("models", change, policyChangedLine(modelClass, choice));
+    }
+    setNotice(undefined);
+    setPrompt({ kind: "model", modelClass, refused: outcome.detail, usable: outcome.usable });
+  };
   const rename = (text: string): void => {
     setPrompt(undefined);
     const name = plainName(text);
@@ -524,16 +557,21 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
     void write("temperament", { temperament }, temperamentChangedLine(temperament));
   };
   const setModel = (modelClass: ModelClass, text: string): void => {
-    setPrompt(undefined);
+    leaveModels();
     const choice: ModelChoice | undefined = parseModelReference(text);
-    if (choice === undefined) {
-      setNotice(badModelReference);
-      return;
-    }
-    void write(
-      "models",
-      { models: { [modelClass]: choice } },
-      policyChangedLine(modelClass, choice),
+    if (choice !== undefined) void writeModel(modelClass, choice);
+  };
+  const leaveModels = (): void => {
+    setPrompt(undefined);
+    keyboard?.returnHome();
+  };
+  const chatOnly = (): string | undefined => {
+    const held = creature();
+    if (held?.talking !== undefined) return onlyTalksNote(held.talking);
+    const strong = held?.models.strong;
+    return startingModelOnlyTalksNote(
+      models.report()?.conversation,
+      strong === undefined || strong === "inherit" ? undefined : strong,
     );
   };
   const pause = async (): Promise<void> => {
@@ -775,7 +813,25 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
                         <>
                           <dt>{sectionWords.temperament}</dt>
                           <dd data-fact="temperament">
-                            <span>{temperamentWords[temperament()]}</span>
+                            <span>
+                              <span data-favourite>{temperamentWords[temperament()]}</span>
+                              <Show when={alsoWords(held())}>
+                                {(also) => (
+                                  <>
+                                    {" "}
+                                    <span class="kw-creature-also">{`· ${also()}`}</span>
+                                  </>
+                                )}
+                              </Show>
+                              <Show when={forNowWords(held())}>
+                                {(now) => (
+                                  <>
+                                    {" "}
+                                    <span class="kw-creature-for-now">{`· ${now()}`}</span>
+                                  </>
+                                )}
+                              </Show>
+                            </span>
                             <OpensAct {...pressable("creature.temperament", changesItWord)} />
                           </dd>
                         </>
@@ -805,6 +861,16 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
                         </>
                       )}
                     </For>
+                    <Show when={chatOnly()}>
+                      {(why) => (
+                        <>
+                          <dt />
+                          <dd data-fact="chat-only">
+                            <span>{why()}</span>
+                          </dd>
+                        </>
+                      )}
+                    </Show>
                   </dl>
                   <CreatureScenes shell={shell} creature={held().slug} />
                   <h3 class="kw-creature-heading">{sectionWords.threads}</h3>
@@ -922,9 +988,9 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
       <Show when={asking("temperament")}>
         <ChoiceActs
           question={temperamentQuestion(creature()?.name ?? "")}
-          choices={temperamentChoices}
-          chosen={choiceOfTemperament(creature()?.temperament)}
-          onChoose={(key) => temper(temperamentOfChoice(key))}
+          choices={temperamentChoices(rangeOf(creature() ?? {}))}
+          chosen={choiceOfTemperament(rangeOf(creature() ?? {}), creature()?.temperament)}
+          onChoose={(key) => temper(temperamentOfChoice(rangeOf(creature() ?? {}), key))}
           onCancel={() => setPrompt(undefined)}
         />
       </Show>
@@ -940,12 +1006,16 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
       </Show>
       <Show when={asking("model")} keyed>
         {(asked) => (
-          <DraftLine
-            label={`${asked.modelClass} ${modelLabel}`}
-            initial={modelText(creature()?.models[asked.modelClass])}
-            placeholder={modelPlaceholder}
-            onSubmit={(text) => setModel(asked.modelClass, text)}
-            onCancel={() => setPrompt(undefined)}
+          <ControlRow
+            ask={modelsAsk(
+              asked.refused ??
+                modelClassLine(asked.modelClass, modelText(creature()?.models[asked.modelClass])),
+              modelChoices(asked.usable ?? modelsOffered(models.report())),
+            )}
+            lines={[]}
+            onAnswer={(chosen) => setModel(asked.modelClass, chosen)}
+            onConfirm={leaveModels}
+            onDismiss={leaveModels}
           />
         )}
       </Show>
@@ -1093,7 +1163,9 @@ function choresText(
 }
 
 function modelText(choice: ModelChoice | undefined): string {
-  return choice === undefined || choice === "inherit" ? "" : `${choice.provider}/${choice.model}`;
+  return choice === undefined || choice === "inherit"
+    ? inheritWord
+    : `${choice.provider}/${choice.model}`;
 }
 
 function problemOf(reading: Reading<CreatureDetail> | undefined): string | undefined {

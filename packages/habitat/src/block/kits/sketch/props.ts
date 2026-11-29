@@ -1,4 +1,4 @@
-import type { Construction, PropSpec, SpriteArt } from "../../kit.ts";
+import type { BellState, Construction, PropSpec, SpriteArt } from "../../kit.ts";
 import type { Part } from "../../model.ts";
 import type { Role } from "../../texture.ts";
 import { councilTable } from "./council.ts";
@@ -97,8 +97,9 @@ export function vane(): SpriteArt {
   ]);
 }
 
-export function bell(ringing: boolean): SpriteArt {
-  const colour: Role = ringing ? "accent" : "lamp";
+export function bell(state: BellState): SpriteArt {
+  if (state === "wrapped") return spriteOf([wrappedBell()]);
+  const colour: Role = state === "ringing" ? "accent" : "lamp";
   const drawn = (swing: number) =>
     anchored(`bell|${colour}|${swing}`, -3, 0, 7, 8, (put) => {
       put(0, 0, 1, 2, "ink");
@@ -107,9 +108,30 @@ export function bell(ringing: boolean): SpriteArt {
       put(-2 + swing, 6, 5, 1, "ink");
       put(swing, 7, 1, 1, "ink");
     });
-  return ringing
+  return state === "ringing"
     ? spriteOf([drawn(0), drawn(-1), drawn(1)], [1, 1, 2, 2], 0)
     : spriteOf([drawn(0)]);
+}
+
+export function note(): SpriteArt {
+  return spriteOf([
+    anchored("note", -3, -6, 7, 6, (put) => {
+      put(-3, -6, 7, 6, "chalk");
+      put(-2, -4, 5, 1, "ink");
+      put(-2, -2, 3, 1, "ink");
+    }),
+  ]);
+}
+
+function wrappedBell() {
+  return anchored("bell|wrapped", -3, 0, 7, 8, (put) => {
+    put(0, 0, 1, 2, "ink");
+    put(-1, 1, 3, 1, "chalk");
+    put(-2, 2, 5, 4, "chalk");
+    put(-2, 6, 5, 2, "chalk");
+    put(-2, 4, 5, 1, "ink");
+    put(3, 4, 1, 3, "ink");
+  });
 }
 
 export function star(): SpriteArt {

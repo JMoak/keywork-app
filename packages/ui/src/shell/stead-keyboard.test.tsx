@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, expect, it } from "vitest";
 import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
-import { fakeClient } from "./client-testing.ts";
+import { fakeClient, noServerAnswers } from "./client-testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -25,7 +25,10 @@ it("leaves Enter and Space to the stead's native controls through workspace key 
   };
   render(() => (
     <App
-      host={browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } })}
+      host={browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      })}
       connect={() => fakeClient({ creatures: async () => [creature] })}
     />
   ));
@@ -35,7 +38,7 @@ it("leaves Enter and Space to the stead's native controls through workspace key 
   await screen.findByText("sessions", { selector: ".kw-frame-name" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   fireEvent.keyDown(document.body, { key: "0" });
-  const style = await screen.findByRole("button", { name: /^building style Neon/ });
+  const style = await screen.findByRole("button", { name: /^building style Deco Silver/ });
   style.focus();
   for (const key of ["Enter", " "]) {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
@@ -43,7 +46,7 @@ it("leaves Enter and Space to the stead's native controls through workspace key 
     expect(event.defaultPrevented).toBe(false);
   }
   fireEvent.click(style);
-  expect(style.getAttribute("aria-label")).toMatch(/^building style Lantern/);
+  expect(style.getAttribute("aria-label")).toMatch(/^building style Deco Rose/);
   await waitFor(() =>
     expect(document.querySelector(".kw-stead .kw-ov-head-lead")?.textContent).toMatch(
       /^1 creature/,

@@ -71,16 +71,16 @@ export function millsReport(now: number): ModelsReport {
         node: "moak-main",
         servers: [
           server(moakOllama, {
+            source: "connection",
+            connection: "ollama",
             models: [
               model("qwen3.8-27b", {
                 loaded: true,
                 contextAllocated: 131_072,
+                decodeTokensPerSecond: 41.6,
                 health: health("up", "ollama 0.40.14 answers", true),
-                classes: ["strong", "vision"],
-                ineligible: [
-                  { class: "loop", missing: ["decodeTokensPerSecond"] },
-                  { class: "decide", missing: ["decisionEndpoint"] },
-                ],
+                classes: ["strong", "loop", "vision"],
+                ineligible: [{ class: "decide", missing: ["decisionEndpoint"] }],
                 license: "Apache-2.0",
                 licenseAcknowledgement: "not-required",
                 released: daysBefore(now, 92),
@@ -89,10 +89,7 @@ export function millsReport(now: number): ModelsReport {
                 classes: ["vision"],
                 ineligible: [
                   { class: "strong", missing: ["tools", "contextAllocated"] },
-                  {
-                    class: "loop",
-                    missing: ["tools", "contextAllocated", "decodeTokensPerSecond"],
-                  },
+                  { class: "loop", missing: ["tools", "contextAllocated"] },
                   { class: "decide", missing: ["decisionEndpoint"] },
                 ],
                 license: "Gemma",
@@ -105,10 +102,7 @@ export function millsReport(now: number): ModelsReport {
                 classes: ["decide"],
                 ineligible: [
                   { class: "strong", missing: ["tools", "contextAllocated"] },
-                  {
-                    class: "loop",
-                    missing: ["tools", "contextAllocated", "decodeTokensPerSecond"],
-                  },
+                  { class: "loop", missing: ["tools", "contextAllocated"] },
                   { class: "vision", missing: ["imageInput"] },
                 ],
                 license: "MIT",
@@ -154,6 +148,8 @@ export function millsReport(now: number): ModelsReport {
     market: [
       server(openRouter, {
         kind: "openrouter",
+        source: "registry",
+        connection: "openrouter",
         port: 443,
         auth: "key",
         fingerprint: null,

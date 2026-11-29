@@ -358,8 +358,13 @@ function pushPart(
     light: undefined,
     fog,
     haze: 0,
-    hit: item.target === undefined ? undefined : { target: item.target },
+    hit: spriteHit(item.target, sprite.meaning),
   });
+}
+
+function spriteHit(target: Target | undefined, meaning: string | undefined): Hit | undefined {
+  if (target === undefined) return undefined;
+  return meaning === undefined ? { target } : { target, meaning };
 }
 
 function pushBox(

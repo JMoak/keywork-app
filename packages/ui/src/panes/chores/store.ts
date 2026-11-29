@@ -8,7 +8,6 @@ import {
   type ChoreRow,
   type CreatureRow,
   choreEventOf,
-  type NotificationSettings,
   type RunRow,
   runsKey,
 } from "./wire.ts";
@@ -33,7 +32,6 @@ export interface ChoresState {
   runs: Record<string, readonly RunRow[]>;
   runRefusals: Record<string, string | undefined>;
   needs: Record<string, readonly ChoreNeed[]>;
-  settings: NotificationSettings | undefined;
 }
 
 export interface ChoresStore {
@@ -65,7 +63,6 @@ export function createChoresStore(port: ChoresPort, feed: ChoresFeed): ChoresSto
     runs: {},
     runRefusals: {},
     needs: {},
-    settings: undefined,
   });
 
   const reloadChores = async (creature: string): Promise<void> => {
@@ -89,12 +86,7 @@ export function createChoresStore(port: ChoresPort, feed: ChoresFeed): ChoresSto
   };
 
   const load = async (): Promise<void> => {
-    const [creatures, settings] = await Promise.all([
-      port.creatures(),
-      port.notificationSettings(),
-      reloadNeeds(),
-    ]);
-    setState("settings", settings);
+    const [creatures] = await Promise.all([port.creatures(), reloadNeeds()]);
     if (!creatures.ok) {
       setState({ loaded: true, refusal: creatures.error, creatures: [] });
       return;

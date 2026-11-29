@@ -109,8 +109,11 @@ import type {
   WriteResult,
 } from "@keywork-app/protocol";
 import { type CreatureProjectsClient, creatureProjectClient } from "./creature-projects.ts";
+import { type DeliveriesClient, deliveryRoutes } from "./deliveries.ts";
 import { type HonoursClient, honourRoutes } from "./honours.ts";
 import { type ModelWaitsClient, modelWaitRoutes } from "./model-waits.ts";
+import { type NotificationsClient, notificationRoutes } from "./notifications.ts";
+import { type PromisesClient, promiseRoutes } from "./promises.ts";
 import { type RanchClient, ranchRoutes } from "./ranch.ts";
 import { type ScenesClient, sceneRoutes } from "./scenes.ts";
 import { type ShowClient, showRoutes } from "./show.ts";
@@ -237,7 +240,10 @@ export type ConsoleClient = KeyworkClient &
   ShowClient &
   ScenesClient &
   HonoursClient &
-  ModelWaitsClient;
+  ModelWaitsClient &
+  NotificationsClient &
+  PromisesClient &
+  DeliveriesClient;
 
 export interface ServerDocument {
   version: string;
@@ -276,6 +282,16 @@ export class ServerRefusal extends Error {
     super(detail);
     this.name = "ServerRefusal";
     this.status = status;
+  }
+}
+
+export class PromptRefusal extends ServerRefusal {
+  readonly refused: string;
+
+  constructor(detail: string, refused: string) {
+    super(409, detail);
+    this.name = "PromptRefusal";
+    this.refused = refused;
   }
 }
 
@@ -338,6 +354,7 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
         behavior,
       });
       if (response.status === 404) return "missing";
+      if (response.status === 409) throw await promptRefusalOf(response);
       const outcome = await json<{ queued: boolean }>(response);
       return outcome.queued ? "queued" : "started";
     },
@@ -455,6 +472,9 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
     ...sceneRoutes(request),
     ...honourRoutes(request),
     ...modelWaitRoutes(request),
+    ...notificationRoutes(request),
+    ...promiseRoutes(request),
+    ...deliveryRoutes(request),
     events: (options = {}) =>
       resumingEvents(
         options,
@@ -568,6 +588,7 @@ function queueRoutes(request: Request): QueueRoutes {
         behavior: "now",
       });
       if (response.status === 404) return "missing";
+      if (response.status === 409) throw await promptRefusalOf(response);
       return (await json<{ setAside?: QueuedPrompt[] }>(response)).setAside ?? [];
     },
     moveQueued: async (id, itemId, to) => {
@@ -582,6 +603,14 @@ function queueRoutes(request: Request): QueueRoutes {
       return json<QueueReport>(response);
     },
   };
+}
+
+async function promptRefusalOf(response: Response): Promise<ServerRefusal> {
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown; refused?: unknown };
+  const detail = typeof body.error === "string" ? body.error : "the server answered 409";
+  return typeof body.refused === "string"
+    ? new PromptRefusal(detail, body.refused)
+    : new ServerRefusal(409, detail);
 }
 
 async function queueMissOf(response: Response): Promise<"missing" | "unknown-item"> {

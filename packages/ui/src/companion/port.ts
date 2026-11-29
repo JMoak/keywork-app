@@ -58,7 +58,7 @@ export interface CompanionCreature {
   skin?: string | undefined;
 }
 
-export type TeamDoing = "work" | "porch" | "walk" | "nap" | "idle" | "blocked" | "sit";
+export type TeamDoing = "work" | "porch" | "walk" | "wait" | "nap" | "idle" | "blocked" | "sit";
 
 export interface TeamMember {
   slug: string;

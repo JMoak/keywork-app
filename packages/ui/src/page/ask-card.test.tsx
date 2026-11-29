@@ -238,6 +238,17 @@ describe("the ask card", () => {
     expect(answers).toEqual([]);
   });
 
+  it("offers only once and deny for a question carried through a stop, though a grant could remember it", async () => {
+    const asked = askingRun("g1");
+    const carried = { ...asked, ask: asked.ask && { ...asked.ask, carried: true } };
+    const { container, answers, press } = mountCard(carried);
+    expect(container.querySelector(".kw-ask-rules")).toBeNull();
+    expect(answerLabels(container)).toEqual(["once y", "deny n"]);
+    await press("s");
+    await press("w");
+    expect(answers).toEqual([]);
+  });
+
   it("offers only once and deny when the call has nothing a grant could remember", () => {
     const { container } = mountCard(askingRun("g5"));
     expect(answerLabels(container)).toEqual(["once y", "deny n"]);

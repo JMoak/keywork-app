@@ -16,6 +16,7 @@ import {
   type ModelFallback,
   type PermissionAsk,
   type PermissionDecision,
+  type PromptOrigin,
   type SessionSettlement,
   type ToolCallPart,
   type TurnDelta,
@@ -64,13 +65,16 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "turn.delta":
       return streamDelta(state, envelope.payload.delta, envelope.ts, replay);
     case "turn.completed":
-      return endTurn(
-        settleUsage(
-          noteEmptyReply(state, envelope.payload.message),
-          envelope.payload.usage,
-          replay,
+      return {
+        ...endTurn(
+          settleUsage(
+            noteEmptyReply(state, envelope.payload.message),
+            envelope.payload.usage,
+            replay,
+          ),
         ),
-      );
+        delivered: typeof envelope.payload.delivery === "string",
+      };
     case "turn.interrupted":
       return endTurnWith(state, "interrupted", undefined, replay);
     case "turn.waiting":
@@ -128,10 +132,14 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "creature.worksites":
     case "creature.honours":
     case "creature.scenes":
+    case "creature.promises":
+    case "creature.deliveries":
+    case "creature.talking":
     case "model.wait":
     case "routine.fired":
     case "routine.finished":
     case "routine.needs":
+    case "routine.checked":
     case "workshop.changed":
     case "models.changed":
     case "mesh.listener":
@@ -145,6 +153,10 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "show.changed":
     case "show.settled":
     case "show.arranged":
+    case "notifications.notice":
+    case "notifications.quiet":
+    case "notifications.digest":
+    case "notifications.settings":
       return state;
     case "model.fallback":
       return replay ? state : notice(state, "info", fallbackLine(envelope.payload));
@@ -264,8 +276,12 @@ function resendablePrompt(
   prompt: UserEntry | undefined,
 ): string | undefined {
   const asked = state.turn ?? prompt;
-  if (asked === undefined || asked.origin?.kind === "creature") return undefined;
+  if (asked === undefined || writtenByTheEngine(asked.origin)) return undefined;
   return "userText" in asked ? asked.userText : asked.text;
+}
+
+function writtenByTheEngine(origin: PromptOrigin | undefined): boolean {
+  return origin?.kind === "creature" || origin?.kind === "answer";
 }
 
 function isUserEntry(entry: TranscriptEntry): entry is UserEntry {
@@ -424,22 +440,23 @@ function settleTool(
 
 function settledRun(run: ToolRun, payload: EnginePayloads["tool.finished"], ts: string): ToolRun {
   const provenance = run.child === undefined ? undefined : childProvenanceOf(payload.output);
-  const stopped = run.phase !== "refused" && payload.isError && isStop(payload.output);
+  const refused = run.phase === "refused";
+  const stopped = !refused && payload.isError && stoppedShort(payload.output);
   const answer = provenance === undefined ? payload.output : childAnswerOf(payload.output);
   const shown = stopped ? (run.streamed ?? "") : answer;
-  const unexplained =
-    run.phase !== "refused" && payload.isError && !stopped && provenance === undefined;
+  const unexplained = !refused && payload.isError && !stopped && provenance === undefined;
   const { streamed: _, ...settling } = run;
   const exitNote = payload.isError ? undefined : exitNoteOf(run.name, payload);
   return {
     ...settling,
-    phase: run.phase === "refused" ? "refused" : payload.isError ? "failed" : "done",
+    ...(payload.fact !== undefined && { fact: payload.fact }),
+    phase: refused ? "refused" : payload.isError ? "failed" : "done",
     ...(stopped && { stopped }),
     ...(exitNote !== undefined && { exitNote }),
     live: undefined,
     reason: unexplained ? plainFailure(firstLine(payload.output), run.subject) : run.reason,
     durationMs:
-      run.replay || run.phase === "refused" || run.startedAt === undefined
+      run.replay || refused || run.startedAt === undefined
         ? undefined
         : Math.max(0, elapsed(run.startedAt, ts) - (run.waitedMs ?? 0)),
     outputChars: payload.spill?.bytes ?? payload.output.length,
@@ -457,11 +474,20 @@ function streamedInto(run: ToolRun, chunk: string): ToolRun {
 
 const streamedLimit = 64_000;
 
-function isStop(output: string): boolean {
-  return firstLine(output) === abortedCommand;
+function stoppedShort(output: string): boolean {
+  return (
+    firstLine(output) === abortedCommand ||
+    engineStoppedResults.some((words) => output.startsWith(words))
+  );
 }
 
 const abortedCommand = "Command aborted";
+
+const engineStoppedResults = [
+  "not run yet: the engine stopped",
+  "not run: the engine stopped",
+  "stopped: the engine stopped",
+];
 
 function exitNoteOf(
   tool: string,
@@ -535,6 +561,8 @@ function askFor(state: SessionProjection, ask: PermissionAsk, ts: string): Sessi
   if (index !== undefined) {
     return updateRun(state, index, (run) => ({ ...run, phase: "asking", ask, askedAt: ts }));
   }
+  const cutShort = ask.carried === true ? runIndexOf(state, ask.callId) : undefined;
+  if (cutShort !== undefined) return askingAgain(state, cutShort, ask, ts);
   const call: ToolCallPart = {
     type: "tool-call",
     callId: ask.callId,
@@ -549,6 +577,22 @@ function askFor(state: SessionProjection, ask: PermissionAsk, ts: string): Sessi
   });
 }
 
+function askingAgain(
+  state: SessionProjection,
+  index: number,
+  ask: PermissionAsk,
+  ts: string,
+): SessionProjection {
+  const waiting = updateRun(state, index, (run) => ({
+    ...run,
+    phase: "asking",
+    ask,
+    askedAt: ts,
+    stopped: undefined,
+  }));
+  return { ...waiting, running: { ...state.running, [ask.callId]: index } };
+}
+
 function decide(
   state: SessionProjection,
   decision: PermissionDecision,
@@ -558,6 +602,9 @@ function decide(
   const index = state.running[decision.callId];
   if (index === undefined) return { ...state, decisions };
   const refused = decision.verdict === "denied";
+  if (!refused && waitedThroughAStop(state.entries[index])) {
+    return { ...stoppedWithTheEngine(state, decision, index, ts), decisions };
+  }
   return {
     ...updateRun(state, index, (run) => ({
       ...run,
@@ -569,6 +616,28 @@ function decide(
     })),
     decisions,
   };
+}
+
+function waitedThroughAStop(entry: TranscriptEntry | undefined): boolean {
+  return entry?.kind === "tool" && entry.run.phase === "asking" && entry.run.ask?.carried === true;
+}
+
+function stoppedWithTheEngine(
+  state: SessionProjection,
+  decision: PermissionDecision,
+  index: number,
+  ts: string,
+): SessionProjection {
+  const { [decision.callId]: _, ...running } = state.running;
+  const settled = updateRun(state, index, (run) => ({
+    ...run,
+    ...answeredAt(run, ts),
+    decision,
+    phase: "failed",
+    stopped: true,
+    ask: undefined,
+  }));
+  return { ...settled, running };
 }
 
 function answeredAt(run: ToolRun, ts: string): Pick<ToolRun, "askedAt" | "waitedMs"> {
@@ -638,7 +707,8 @@ function journaledNotice(
 ): SessionProjection {
   const entryId = journalEntryOf(payload);
   if (entryId !== undefined && drawsNotice(state, entryId)) return state;
-  const text = noticeLine(payload, sessionId);
+  const text = noticeLine(state, payload, sessionId);
+  if (text === undefined) return state;
   const entry: NoticeEntry = {
     kind: "notice",
     level: "info",
@@ -657,8 +727,13 @@ function drawsNotice(state: SessionProjection, entryId: string): boolean {
   return state.entries.some((entry) => entry.kind === "notice" && entry.entryId === entryId);
 }
 
-function noticeLine(payload: ExtensionNotice, sessionId: string): string {
-  return labelsOwnTurn(payload, sessionId) ? crateDeliveredLine : extensionLine(payload);
+function noticeLine(
+  state: SessionProjection,
+  payload: ExtensionNotice,
+  sessionId: string,
+): string | undefined {
+  if (!labelsOwnTurn(payload, sessionId)) return extensionLine(payload);
+  return state.delivered === true ? crateDeliveredLine : undefined;
 }
 
 function labelsOwnTurn(payload: ExtensionNotice, sessionId: string): boolean {

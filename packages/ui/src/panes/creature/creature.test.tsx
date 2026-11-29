@@ -1,9 +1,9 @@
+import type { CreatureDetail, ModelsReport } from "@keywork-app/protocol";
 import { cleanup, fireEvent } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { mountPane, settle } from "../overview/testing.tsx";
 import { skinIds } from "../stead/habitat-render.ts";
 import {
-  badModelReference,
   deleteTitle,
   doesNotUndoLine,
   goesLine,
@@ -85,8 +85,8 @@ describe("the creature profile", () => {
     expect(harness.shell.creatureNames?.nameOf("wren")).toBe("Wren");
   });
 
-  it("changes the body among the registered skins and a model class through provider/model, empty meaning inherit", async () => {
-    const { container, act, harness } = await open();
+  it("changes the body among the registered skins, and a model class by picking among the models that are connected, inherit first", async () => {
+    const { container, act, harness } = await open({ models: oneMill });
     harness.served.serve("PATCH /creatures/wren", () => ({
       status: 200,
       body: { ...wrenDetail(), conversation: null, threads: 2 },
@@ -105,25 +105,63 @@ describe("the creature profile", () => {
       "which class of Wren's models · s strong · l loop · d decide · v vision · any other key cancels",
     );
     choose(container, "l");
-    expect(container.querySelector(".kw-ov-draft span")?.textContent).toBe("loop provider/model");
-    type_(container, "ollama/qwen3:8b");
+    expect(container.querySelector(".kw-controls-reason")?.textContent).toBe("loop · now inherit");
+    expect(modelsListed(container)).toEqual(["inherit", "ollama/qwen3:8b"]);
+    pick(container, "ollama/qwen3:8b");
     await settle();
     expect(lastCall(harness.served, "PATCH")?.body).toEqual({
       models: { loop: { provider: "ollama", model: "qwen3:8b" } },
     });
     act("creature.policy");
     choose(container, "d");
-    expect((container.querySelector(".kw-ov-draft input") as HTMLInputElement).value).toBe(
-      "ollama/qwen3:8b",
+    expect(container.querySelector(".kw-controls-reason")?.textContent).toBe(
+      "decide · now ollama/qwen3:8b",
     );
-    type_(container, "");
+    pick(container, "inherit");
     await settle();
     expect(lastCall(harness.served, "PATCH")?.body).toEqual({ models: { decide: "inherit" } });
+    harness.served.serve("PATCH /creatures/wren", () => ({
+      status: 409,
+      body: {
+        error: refusedInWords,
+        refused: "unavailable-credential",
+        usable: ["mill/puppet:7b"],
+      },
+    }));
     act("creature.policy");
     choose(container, "v");
-    type_(container, "nonsense");
+    pick(container, "ollama/qwen3:8b");
     await settle();
-    expect(lineText(container)).toBe(badModelReference);
+    expect(container.querySelector(".kw-controls-reason")?.textContent).toBe(refusedInWords);
+    expect(modelsListed(container)).toEqual(["inherit", "mill/puppet:7b"]);
+  });
+
+  it("shows its favourite, the two others it can be and the one it is in for now, and offers only its three as the favourite", async () => {
+    const detail: CreatureDetail = {
+      ...wrenDetail(),
+      temperament: "calm",
+      range: ["calm", "eager", "tentative"],
+      manner: "eager",
+    };
+    const { container, act, harness } = await open({ detail });
+    const temperament = () =>
+      container.querySelector("dd[data-fact='temperament'] > span")?.textContent;
+    expect(temperament()).toBe("calm · also eager or careful · eager for now");
+
+    harness.served.serve("PATCH /creatures/wren", () => ({ status: 200, body: detail }));
+    act("creature.temperament");
+    expect(container.querySelector("[data-tone='ask']")?.textContent).toBe(
+      "favourite temperament for Wren · 1 calm · 2 eager · 3 careful · any other key cancels",
+    );
+    choose(container, "1");
+    await settle();
+    expect(lastCall(harness.served, "PATCH")?.body).toEqual({ temperament: "calm" });
+
+    detail.manner = "calm";
+    harness.emit([envelope(11, "", "creature.changed", { slug: "wren", change: "updated" })]);
+    await settle();
+    await settle();
+    expect(temperament()).toBe("calm · also eager or careful");
   });
 
   it("pauses through POST /creatures/{slug}/pause, resumes a paused creature through resume, and says when there is nothing", async () => {
@@ -283,6 +321,68 @@ function type_(container: HTMLElement, value: string): void {
 function choose(container: HTMLElement, key: string): void {
   fireEvent.keyDown(container.querySelector("[data-tone='ask']") as HTMLElement, { key });
 }
+
+function modelsListed(container: HTMLElement): string[] {
+  return [...container.querySelectorAll(".kw-controls-option")].map(
+    (option) => option.textContent ?? "",
+  );
+}
+
+function pick(container: HTMLElement, model: string): void {
+  const option = [...container.querySelectorAll<HTMLElement>(".kw-controls-option")].find(
+    (held) => held.textContent === model,
+  );
+  if (option !== undefined) fireEvent.click(option);
+}
+
+const refusedInWords =
+  "ollama/qwen3:8b cannot answer for seeing images: it takes no images. These would: mill/puppet:7b.";
+
+const oneMill: ModelsReport = {
+  generatedAt: "2026-11-26T09:00:00.000Z",
+  nodes: [
+    {
+      node: "home-desk",
+      servers: [
+        {
+          kind: "ollama",
+          root: "http://127.0.0.1:11434",
+          port: 11434,
+          source: "connection",
+          connection: "ollama",
+          auth: "none",
+          fingerprint: "ollama@0.21.0",
+          version: "0.21.0",
+          health: {
+            state: "up",
+            resident: null,
+            detail: "",
+            checkedAt: "2026-11-26T09:00:00.000Z",
+          },
+          models: [
+            {
+              id: "qwen3:8b",
+              installed: true,
+              loaded: true,
+              contextAllocated: 131072,
+              health: {
+                state: "up",
+                resident: true,
+                detail: "",
+                checkedAt: "2026-11-26T09:00:00.000Z",
+              },
+              classes: ["strong", "loop"],
+              ineligible: [],
+              license: null,
+              licenseAcknowledgement: "not-required",
+              cost: { source: "local_estimate", usdPerMillionInput: 0, usdPerMillionOutput: 0 },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 function buttonWords(card: HTMLElement): string[] {
   return [...card.querySelectorAll("button")].map((button) => button.textContent ?? "");

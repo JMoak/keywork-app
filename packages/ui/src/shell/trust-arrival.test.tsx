@@ -130,7 +130,7 @@ function settleBefore(mcp: string[]): void {
 }
 
 describe("trust setup arriving with trust", () => {
-  it("opens the guided setup the moment the workspace is trusted, and records only what is accepted", async () => {
+  it("opens the guided setup the moment the workspace is trusted, records only what is accepted, and leaves once all is settled", async () => {
     const served = servedWorkspace({ trusted: false, mcp: [] });
     await open(served);
     pressLeader("u");
@@ -139,10 +139,11 @@ describe("trust setup arriving with trust", () => {
     expect(served.writes).toEqual(["trust"]);
     press("a");
     await waitFor(() =>
-      expect(document.querySelector(".kw-setup .kw-ov-line")?.textContent).toBe(
+      expect(statusNotice()).toBe(
         "settled · 2 accepted · 0 declined · the server holds every accepted rule",
       ),
     );
+    expect(document.querySelector(".kw-setup")).toBeNull();
     expect(served.answers).toEqual([]);
     expect(served.writes).toEqual(["trust", "grant", "grant"]);
   });

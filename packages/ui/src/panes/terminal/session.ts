@@ -126,7 +126,7 @@ export function mirrorPainter(surface: TerminalSurface): MirrorPainter {
 }
 
 export function bridgeArgs(spec: { sessionId?: string | undefined; verb?: string | undefined }) {
-  if (spec.verb === "connect") return ["connect"];
+  if (spec.verb === "connect") return ["connect", "--console"];
   return spec.sessionId === undefined ? ["attach"] : ["attach", "--session", spec.sessionId];
 }
 

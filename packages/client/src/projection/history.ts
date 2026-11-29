@@ -53,7 +53,7 @@ export function historyEnvelopes(
     replayForgottenAt(index);
     const entryId = marked.get(index) ?? placed.get(index) ?? outcomes.get(index)?.entryId;
     if (message.role === "user") replayPrompt(message, entryId, emit, frames.get(index));
-    else if (message.role === "assistant") replayAssistant(message, calls, emit);
+    else if (message.role === "assistant") replayAssistant(message, calls, emit, ending?.delivery);
     else replayToolResults(message, calls, decisions, emit);
   });
   closeTurn(undefined);
@@ -180,7 +180,12 @@ function replayForgotten(edit: ContextEditMark, emit: Emit): void {
   });
 }
 
-function replayAssistant(message: Message, calls: Map<string, ToolCallPart>, emit: Emit): void {
+function replayAssistant(
+  message: Message,
+  calls: Map<string, ToolCallPart>,
+  emit: Emit,
+  delivery: string | null | undefined,
+): void {
   for (const part of message.parts) {
     if (part.type === "text" || part.type === "visible-thinking") {
       emit({ type: "turn.delta", payload: { delta: part, replay: true } });
@@ -196,7 +201,15 @@ function replayAssistant(message: Message, calls: Map<string, ToolCallPart>, emi
     }
   }
   if (!message.parts.some((part) => part.type === "tool-call")) {
-    emit({ type: "turn.completed", payload: { message, usage: zeroUsage, replay: true } });
+    emit({
+      type: "turn.completed",
+      payload: {
+        message,
+        usage: zeroUsage,
+        ...(delivery !== undefined && { delivery }),
+        replay: true,
+      },
+    });
   }
 }
 
@@ -222,6 +235,7 @@ function replayToolResults(
         isError: part.isError,
         ...(part.spill !== undefined && { spill: part.spill }),
         ...(part.exitCode !== undefined && { exitCode: part.exitCode }),
+        ...(part.fact !== undefined && { fact: part.fact }),
         replay: true,
       },
     });

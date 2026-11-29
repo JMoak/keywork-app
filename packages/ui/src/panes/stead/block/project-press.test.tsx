@@ -93,15 +93,16 @@ describe("pressing a project in the stead", () => {
     await pressTheBuilding();
     await waitFor(() => expect(desk.opened).toHaveLength(3));
     expect(desk.opened).toEqual([
-      { spec: { kind: "file", path: "barn" }, focus: true, place: barnPlace },
-      { spec: { kind: "conversation", sessionId: "talk" }, focus: false, place: barnPlace },
+      { spec: { kind: "file", path: "barn" }, focus: false, place: barnPlace },
+      { spec: { kind: "conversation", sessionId: "talk" }, focus: true, place: barnPlace },
       { spec: { kind: "diff", sessionId: "talk" }, focus: false, place: barnPlace },
     ]);
     desk.focused.splice(0);
     await pressTheBuilding();
-    await waitFor(() => expect(desk.focused).toHaveLength(3));
+    await waitFor(() => expect(desk.raised).toHaveLength(2));
     expect(desk.opened).toHaveLength(3);
-    expect(desk.focused.at(-1)).toBe(desk.paneOf({ kind: "file", path: "barn" }));
+    expect(desk.raised.at(-1)).toBe(desk.paneOf({ kind: "file", path: "barn" }));
+    expect(desk.focused).toEqual([desk.paneOf({ kind: "conversation", sessionId: "talk" })]);
 
     act("stead.down");
     expect(container.querySelector(".kw-stead-place-name")?.textContent).toBe(
@@ -113,10 +114,43 @@ describe("pressing a project in the stead", () => {
     expect(container.querySelector(".kw-stead > .kw-ov-line")?.textContent).toBe(
       "hay at dawn set out",
     );
-    desk.focused.splice(0);
+    desk.raised.splice(0);
     await pressTheBuilding();
-    await waitFor(() => expect(desk.focused).toHaveLength(2));
+    await waitFor(() => expect(desk.raised).toHaveLength(2));
     expect(scenesSetOut).toEqual(["hay at dawn"]);
+  });
+});
+
+describe("the keyboard after a press sets panes out", () => {
+  it("goes to the conversation among them, and stays with the stead when there is nothing to type into", async () => {
+    const desk = deskOfPanes();
+    const placePanes = createPlacePanes({
+      tiler: desk.tiler,
+      outside: desk.outside,
+      onPage: () => undefined,
+      settingPlaceOf: () => undefined,
+      slotOf: () => undefined,
+      openInside: () => undefined,
+      keptInside: () => false,
+      motion: () => ({ reducedMotion: true, tier: "interact" }),
+      act: () => undefined,
+    });
+    const folder: PaneSpec = { kind: "file", path: "barn" };
+    const talk: PaneSpec = { kind: "conversation", sessionId: "talk" };
+    const changes: PaneSpec = { kind: "diff", sessionId: "talk" };
+
+    placePanes.setOutTogether([folder, talk, changes], barnPlace);
+    placePanes.setOut({ kind: "parcels" }, { kind: "store" });
+    await waitFor(() => expect(desk.opened).toHaveLength(4));
+    expect(desk.opened.filter((pane) => pane.focus).map((pane) => pane.spec)).toEqual([talk]);
+
+    expect(placePanes.bringForward(barnPlace)).toBe(true);
+    expect(desk.raised).toEqual([desk.paneOf(changes), desk.paneOf(folder)]);
+    expect(desk.focused).toEqual([desk.paneOf(talk)]);
+
+    placePanes.setOut({ kind: "parcels" }, { kind: "store" });
+    expect(desk.focused).toEqual([desk.paneOf(talk)]);
+    expect(desk.raised.at(-1)).toBe(desk.paneOf({ kind: "parcels" }));
   });
 });
 
@@ -148,7 +182,7 @@ describe("pressing a bound project's building", () => {
         creatures: async () => [wren],
         routines: async () => [],
         creatureHandoffs: async () => [],
-        creatureWorksites: async () => [orchardNotes],
+        creatureWorksites: async () => [orchardWork],
         creatureScenes: async () => [],
       } as unknown as ShellSeams["client"],
       host: {
@@ -206,25 +240,26 @@ describe("pressing a bound project's building", () => {
     const pressTheBuilding = async (): Promise<void> => {
       fireEvent.click(await page.findByRole("button", { name: "Files" }));
     };
-    await waitFor(() => expect(counted).toEqual(["C:/work/orchard/notes"]));
+    await waitFor(() => expect(counted).toEqual(["C:/work/orchard"]));
     act("stead.down");
     act("stead.down");
     expect(container.querySelector(".kw-stead-place-name")?.textContent).toBe(
-      "notes · Wren's project",
+      "orchard · Wren's project",
     );
 
     await pressTheBuilding();
     await waitFor(() => expect(desk.opened).toHaveLength(3));
     expect(desk.opened).toEqual([
-      { spec: { kind: "file", path: "notes" }, focus: true, place: notesPlace },
-      { spec: { kind: "conversation", sessionId: "p1" }, focus: false, place: notesPlace },
-      { spec: { kind: "diff", sessionId: "p1" }, focus: false, place: notesPlace },
+      { spec: { kind: "file", path: "" }, focus: false, place: orchardPlace },
+      { spec: { kind: "conversation", sessionId: "p1" }, focus: true, place: orchardPlace },
+      { spec: { kind: "diff", sessionId: "p1" }, focus: false, place: orchardPlace },
     ]);
     expect(container.querySelector(".kw-stead > .kw-ov-line")).toBeNull();
 
     desk.focused.splice(0);
     await pressTheBuilding();
-    await waitFor(() => expect(desk.focused).toHaveLength(3));
+    await waitFor(() => expect(desk.raised).toHaveLength(2));
+    expect(desk.focused).toEqual([desk.paneOf({ kind: "conversation", sessionId: "p1" })]);
     expect(desk.opened).toHaveLength(3);
   });
 });
@@ -239,6 +274,7 @@ function deskOfPanes() {
   const panes = new Map<PaneId, PaneSpec>();
   const opened: Opened[] = [];
   const focused: PaneId[] = [];
+  const raised: PaneId[] = [];
   const settings: { id: string; place: SteadPlace }[] = [];
   const open = (spec: PaneSpec): PaneId => {
     const pane = `pane-${panes.size + 1}`;
@@ -262,12 +298,14 @@ function deskOfPanes() {
       opened.push({ spec, focus: sending.focus, place: sending.place });
       return open(spec);
     },
+    raise: (pane: PaneId) => void raised.push(pane),
   } as unknown as OutsidePanes;
   return {
     tiler,
     outside,
     opened,
     focused,
+    raised,
     settings,
     paneOf: (spec: PaneSpec) =>
       [...panes].find(([, held]) => JSON.stringify(held) === JSON.stringify(spec))?.[0],
@@ -327,14 +365,13 @@ const barn = worksite("C:/work/barn", at);
 const hay = worksite("C:/work/hay", later);
 
 const orchardId = "4e1c0d9a7b23";
-const notesPlace: SteadPlace = {
+const orchardPlace: SteadPlace = {
   kind: "project",
   creature: "wren",
-  directory: "C:/work/orchard/notes",
+  directory: "C:/work/orchard",
 };
-const orchardNotes: CreatureWorksite = {
-  ...worksite("C:/work/orchard/notes", later),
-  root: "C:/work/orchard",
+const orchardWork: CreatureWorksite = {
+  ...worksite("C:/work/orchard", later),
   project: orchardId,
   conversations: 1,
 };

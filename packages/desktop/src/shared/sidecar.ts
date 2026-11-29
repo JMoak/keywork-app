@@ -16,6 +16,14 @@ export function bundledMover(resourcesPath: string): string {
   return join(resourcesPath, sidecarDirectory, moverBinaryName);
 }
 
+export function inputHelperBinaryName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "kw-input-helper.exe" : "kw-input-helper";
+}
+
+export function bundledInputHelper(resourcesPath: string, platform: NodeJS.Platform): string {
+  return join(resourcesPath, sidecarDirectory, inputHelperBinaryName(platform));
+}
+
 export interface MoverChoice {
   platform: NodeJS.Platform;
   resourcesPath: string;
@@ -24,7 +32,15 @@ export interface MoverChoice {
   exists(path: string): boolean;
 }
 
-const moverOffWords: ReadonlySet<string> = new Set(["off", "0", "false", "no", "none"]);
+export interface InputHelperChoice {
+  platform: NodeJS.Platform;
+  resourcesPath: string;
+  // KEYWORK_INPUT_HELPER: another helper by its absolute path, or "off" to share for viewing only.
+  said: string | undefined;
+  exists(path: string): boolean;
+}
+
+const offWords: ReadonlySet<string> = new Set(["off", "0", "false", "no", "none"]);
 
 // The mover that ships beside the engine is used when it is there. Without one, panes are moved
 // from JavaScript, which is also what every system but Windows does.
@@ -36,7 +52,21 @@ export function moverPathFor({
 }: MoverChoice): string | undefined {
   if (platform !== "win32") return undefined;
   const named = said?.trim() ?? "";
-  if (named !== "") return moverOffWords.has(named.toLowerCase()) ? undefined : named;
+  if (named !== "") return offWords.has(named.toLowerCase()) ? undefined : named;
   const bundled = bundledMover(resourcesPath);
+  return exists(bundled) ? bundled : undefined;
+}
+
+// The input helper that ships beside the engine is used when it is there. Without one, this
+// machine shares its screen for viewing only.
+export function inputHelperPathFor({
+  platform,
+  resourcesPath,
+  said,
+  exists,
+}: InputHelperChoice): string | undefined {
+  const named = said?.trim() ?? "";
+  if (named !== "") return offWords.has(named.toLowerCase()) ? undefined : named;
+  const bundled = bundledInputHelper(resourcesPath, platform);
   return exists(bundled) ? bundled : undefined;
 }

@@ -86,9 +86,12 @@ describe("thread rows", () => {
         turn: { startedAt: at, lastProgressAt: at, tool: undefined, stumbledAt: undefined },
       }),
     ).toBe("working");
-    expect(liveState({ ...emptyThread("x", at), back: { at, preview: "done", changes: [] } })).toBe(
-      "back",
-    );
+    expect(
+      liveState({
+        ...emptyThread("x", at),
+        back: { at, preview: "done", changes: [], crate: false },
+      }),
+    ).toBe("back");
     expect(liveState(emptyThread("x", at))).toBeUndefined();
   });
 });

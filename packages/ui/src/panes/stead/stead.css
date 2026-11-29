@@ -35,6 +35,9 @@
   justify-content: safe flex-end;
   pointer-events: none;
 }
+.kw-stead-bubble-seat[data-clear="below"] {
+  justify-content: flex-start;
+}
 
 .kw-stead-bubble {
   pointer-events: auto;
@@ -47,6 +50,10 @@
   color: var(--kw-text);
   box-shadow: inset 0 0 0 1px var(--kw-accent);
   cursor: default;
+}
+.kw-stead-bubble-seat[data-clear] > .kw-stead-bubble {
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .kw-stead-bubble-open {

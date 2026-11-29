@@ -1,4 +1,9 @@
-import type { ToolRun, TranscriptEntry } from "@keywork-app/client";
+import {
+  isTemperament,
+  type ToolRun,
+  type TranscriptEntry,
+  temperamentWords,
+} from "@keywork-app/client";
 
 export interface DisplayRun {
   readonly head: number;
@@ -14,7 +19,7 @@ export function displayRuns(entries: readonly TranscriptEntry[]): ReadonlyMap<nu
   let head = 0;
   while (head < entries.length) {
     const runs = rowsRunningFrom(entries, head);
-    if (runs.length >= fewestInARun) {
+    if (runs.length >= fewestInARun || runs.some(namesATemperament)) {
       for (let row = head; row < head + runs.length; row += 1) byRow.set(row, { head, runs });
     }
     head += Math.max(1, runs.length);
@@ -27,7 +32,7 @@ export function displayRunLine(runs: readonly ToolRun[]): string {
   const told = displayTools
     .filter((tool) => done.some((run) => run.name === tool))
     .toSorted((one, other) => firstOf(done, one) - firstOf(done, other))
-    .map((tool) => words[tool](done.filter((run) => run.name === tool)));
+    .flatMap((tool) => words[tool](done.filter((run) => run.name === tool)));
   const fell = runs.filter((run) => run.phase === "failed" || run.phase === "refused").length;
   const clauses = [...told, ...(fell === 0 ? [] : [`${fell} did not go through`])];
   return clauses.length === 0 ? settingOutLine : clauses.join(" · ");
@@ -37,13 +42,35 @@ export const settingOutLine = "setting things out";
 
 const fewestInARun = 2;
 
-const words: Readonly<Record<DisplayTool, (done: readonly ToolRun[]) => string>> = {
-  show: (done) =>
+export const keptItsTemperament = "kept its temperament";
+
+const words: Readonly<Record<DisplayTool, (done: readonly ToolRun[]) => string[]>> = {
+  show: (done) => [
     `set out ${counted(sum(done.map(thingsSetOut)))}${done.every(saysOutside) ? " outside" : ""}`,
-  arrange: () => "arranged them",
-  withdraw: (done) => `took ${done.length} back`,
-  shown: () => "looked over what is out",
+  ],
+  arrange: (done) => [
+    ...(done.some((run) => !namesATemperament(run)) ? ["arranged them"] : []),
+    ...mannerWords(done.filter(namesATemperament)),
+  ],
+  withdraw: (done) => [`took ${done.length} back`],
+  shown: () => ["looked over what is out"],
 };
+
+function namesATemperament(run: ToolRun): boolean {
+  return /"temperament":/.test(run.args);
+}
+
+function mannerWords(asked: readonly ToolRun[]): string[] {
+  if (asked.length === 0) return [];
+  return [asked.map(mannerTaken).findLast((taken) => taken !== undefined) ?? keptItsTemperament];
+}
+
+function mannerTaken(run: ToolRun): string | undefined {
+  if (run.fact?.kind !== "temperament") return undefined;
+  const { manner, favourite } = run.fact;
+  const word = isTemperament(manner) ? temperamentWords[manner] : manner;
+  return manner === favourite ? `is back to ${word}, its favourite` : `is ${word} for now`;
+}
 
 function rowsRunningFrom(entries: readonly TranscriptEntry[], head: number): ToolRun[] {
   const runs: ToolRun[] = [];

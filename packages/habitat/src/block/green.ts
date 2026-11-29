@@ -88,12 +88,12 @@ export const councilSpot: Point = { x: 0, z: 8 };
 export const councilSeats: readonly (readonly [across: number, toward: number])[] = [
   [-15, -2],
   [15, -2],
-  [0, 16],
   [0, -13],
-  [-14, -14],
-  [14, -14],
-  [-14, 16],
-  [14, 16],
+  [-24, -13],
+  [24, -13],
+  [-21, 10],
+  [21, 10],
+  [0, -24],
 ];
 export const fartherEachLap = 0.35;
 export const seatMargin = 3;

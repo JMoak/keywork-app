@@ -6,8 +6,9 @@ import {
   appUserModelIdFor,
   consoleHoldsFocus,
   isNotice,
-  memoryInboxThreshold,
   type NeedsYouTrigger,
+  notificationsSilenced,
+  notificationsSwitch,
   packagedAppUserModelId,
   shouldNotify,
   witnessForeground,
@@ -17,28 +18,21 @@ const ask: NeedsYouTrigger = { kind: "ask", workspace: "C:/w", sessionId: "s1", 
 
 describe("shouldNotify", () => {
   it("never interrupts a focused window", () => {
-    expect(shouldNotify(ask, true)).toBe(false);
-    expect(
-      shouldNotify(
-        { kind: "memory-inbox", workspace: "C:/w", pending: memoryInboxThreshold },
-        true,
-      ),
-    ).toBe(false);
+    expect(shouldNotify(true, {})).toBe(false);
   });
 
-  it("fires for a pending ask while the window is unfocused", () => {
-    expect(shouldNotify(ask, false)).toBe(true);
-  });
-
-  it("fires for a chore held on the keeper, the engine's interrupt tier, while the window is unfocused", () => {
+  it("fires while the window is unfocused for whatever the engine marked an interrupt, and never in a run that switched notifications off", () => {
+    expect(shouldNotify(false, {})).toBe(true);
+    const off = { [notificationsSwitch]: "off" };
+    expect(notificationsSilenced(off)).toBe(true);
+    expect(shouldNotify(false, off)).toBe(false);
+    expect(shouldNotify(false, { [notificationsSwitch]: "on" })).toBe(true);
     const chore: NeedsYouTrigger = {
       kind: "chore",
       workspace: "C:/w",
       creature: "wren",
       routineId: "triage",
     };
-    expect(shouldNotify(chore, false)).toBe(true);
-    expect(shouldNotify(chore, true)).toBe(false);
     expect(isNotice({ title: "wren · triage", body: "chore: accept", trigger: chore })).toBe(true);
     expect(
       isNotice({
@@ -47,16 +41,6 @@ describe("shouldNotify", () => {
         trigger: { kind: "chore", workspace: "C:/w", creature: 1 },
       }),
     ).toBe(false);
-  });
-
-  it("fires for the memory inbox only at the threshold", () => {
-    const inbox = (pending: number): NeedsYouTrigger => ({
-      kind: "memory-inbox",
-      workspace: "C:/w",
-      pending,
-    });
-    expect(shouldNotify(inbox(memoryInboxThreshold - 1), false)).toBe(false);
-    expect(shouldNotify(inbox(memoryInboxThreshold), false)).toBe(true);
   });
 });
 
@@ -71,6 +55,9 @@ describe("isNotice", () => {
       }),
     ).toBe(true);
     expect(isNotice({ title: "done", body: "turn finished" })).toBe(false);
+    expect(isNotice({ title: "x", body: "y", trigger: { kind: "porch", workspace: "C:/w" } })).toBe(
+      true,
+    );
     expect(
       isNotice({ title: "x", body: "y", trigger: { kind: "completion", workspace: "C:/w" } }),
     ).toBe(false);
@@ -100,12 +87,6 @@ describe("the Windows toast identity", () => {
 });
 
 describe("focus by the OS foreground window", () => {
-  const chore: NeedsYouTrigger = {
-    kind: "chore",
-    workspace: "C:/w",
-    creature: "hal",
-    routineId: "stamp-note",
-  };
   const console = { handle: "4242", visible: true, minimized: false };
   const browser = "777";
   let release: () => void = () => undefined;
@@ -115,32 +96,31 @@ describe("focus by the OS foreground window", () => {
   it("raises the toast for a console Electron calls focused while another app holds the foreground", () => {
     release = witnessForeground(() => holdsForeground(browser, [console]));
     expect(consoleHoldsFocus(true)).toBe(false);
-    expect(shouldNotify(chore, true)).toBe(true);
-    expect(shouldNotify(ask, true)).toBe(true);
+    expect(shouldNotify(true, {})).toBe(true);
   });
 
   it("holds the toast only while the console window is the foreground window and visible", () => {
     release = witnessForeground(() => holdsForeground(console.handle, [console]));
-    expect(shouldNotify(chore, true)).toBe(false);
+    expect(shouldNotify(true, {})).toBe(false);
     release();
     release = witnessForeground(() =>
       holdsForeground(console.handle, [{ ...console, minimized: true }]),
     );
-    expect(shouldNotify(chore, true)).toBe(true);
+    expect(shouldNotify(true, {})).toBe(true);
     release();
     release = witnessForeground(() =>
       holdsForeground(console.handle, [{ ...console, visible: false }]),
     );
-    expect(shouldNotify(chore, true)).toBe(true);
+    expect(shouldNotify(true, {})).toBe(true);
   });
 
   it("trusts Electron's blur at once and its focus only until the OS has answered", () => {
     release = witnessForeground(() => holdsForeground(console.handle, [console]));
-    expect(shouldNotify(chore, false)).toBe(true);
+    expect(shouldNotify(false, {})).toBe(true);
     release();
     release = witnessForeground(() => holdsForeground(undefined, [console]));
-    expect(shouldNotify(chore, true)).toBe(false);
+    expect(shouldNotify(true, {})).toBe(false);
     release();
-    expect(shouldNotify(chore, true)).toBe(false);
+    expect(shouldNotify(true, {})).toBe(false);
   });
 });

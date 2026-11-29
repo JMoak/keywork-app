@@ -1,3 +1,4 @@
+import type { Quiet } from "@keywork-app/protocol";
 import { type Accessor, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { Surroundings, SurroundingsPort } from "../host/port.ts";
 import type { DraftLedger } from "../shell/drafts.ts";
@@ -22,6 +23,7 @@ export interface KeeperSignalSeams {
   readonly drafts: Pick<DraftLedger, "open"> | undefined;
   streaming(sessionId: string): boolean;
   readonly surroundings: SurroundingsPort | undefined;
+  readonly quiet?: Accessor<Quiet | null> | undefined;
   readonly page?: KeeperPage | undefined;
   now(): number;
 }
@@ -64,8 +66,8 @@ export function createKeeperSignals(seams: KeeperSignalSeams): Accessor<KeeperSi
     fullscreen: pageFullscreen() || surroundings().fullscreen,
     fullscreenElsewhere: surroundings().fullscreenElsewhere,
     displayShared: surroundings().displayShared,
-    doNotDisturb: false,
-    quietHours: false,
+    doNotDisturb: seams.quiet?.()?.reason === "do-not-disturb",
+    quietHours: seams.quiet?.()?.reason === "quiet-hours",
   });
 }
 

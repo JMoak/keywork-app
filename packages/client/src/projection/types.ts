@@ -13,6 +13,7 @@ import type {
   SessionState,
   SpillReference,
   SummaryKind,
+  ToolFact,
   TurnOutcome,
   Usage,
 } from "@keywork-app/protocol";
@@ -34,6 +35,7 @@ export interface SessionProjection {
   readonly summaries: Readonly<Record<string, SummaryKind>>;
   readonly flushes: Readonly<Record<string, readonly string[]>>;
   readonly outcomes: Readonly<Record<string, OutcomeMark>>;
+  readonly delivered?: boolean | undefined;
   readonly forkedFrom?: ForkOrigin;
   readonly lastError: string | undefined;
   readonly lastEventId: number | undefined;
@@ -145,6 +147,7 @@ export interface ToolRun {
   readonly ask: PermissionAsk | undefined;
   readonly child: ChildMark | undefined;
   readonly recall: MemoryDecision | undefined;
+  readonly fact?: ToolFact | undefined;
 }
 
 export interface ChildMark {

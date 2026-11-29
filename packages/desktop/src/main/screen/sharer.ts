@@ -41,6 +41,7 @@ import {
 import type { SenderCommand } from "./channels.ts";
 import {
   type Control,
+  controlRefusalWords,
   type DisplayGeometry,
   type InputVerdict,
   noInputs,
@@ -285,14 +286,14 @@ export function sharer(transport: SignalingTransport, seams: SharerSeams): Share
             localInput: () => void localInput(record.sessionId),
           });
     if (sharing.get(record.sessionId) !== record) {
-      await opened?.stop();
+      if (opened?.ok) await opened.control.stop();
       return;
     }
-    if (opened === undefined) {
-      await dropControl(record.sessionId, "the input helper did not start");
+    if (opened === undefined || !opened.ok) {
+      await dropControl(record.sessionId, controlRefusalWords(opened?.reason));
       return;
     }
-    record.control = opened;
+    record.control = opened.control;
     await controlRow(record, "granted", "the keeper allowed control");
     showIndicator(record, target);
   };

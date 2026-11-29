@@ -37,6 +37,13 @@ export interface Porch {
   readonly chores: Readonly<Record<string, HeldChore>>;
   readonly decided: Readonly<Record<string, DecidedForKeeper>>;
   readonly questions: Readonly<Record<string, ProjectQuestion>>;
+  readonly upkeep?: Readonly<Record<string, UpkeepQuestion>> | undefined;
+}
+
+export interface UpkeepQuestion {
+  readonly id: string;
+  readonly creature: Slug;
+  readonly since: string;
 }
 
 export interface ProjectQuestion {
@@ -68,6 +75,7 @@ export interface HeldChore {
   readonly runId: string | null;
   readonly since: string | undefined;
   readonly digest: string | undefined;
+  readonly tier?: "interrupt" | "digest" | undefined;
 }
 
 export interface Creature {
@@ -150,6 +158,7 @@ export interface Back {
   readonly at: string;
   readonly preview: string;
   readonly changes: readonly string[];
+  readonly crate: boolean;
 }
 
 export interface Failure {
@@ -212,12 +221,20 @@ export interface Storehouse {
   readonly shelves: readonly Shelf[];
   readonly folded: number;
   readonly wings: number;
+  readonly delivered: Readonly<Record<Slug, number>>;
+  readonly kept?: KeptDeliveries | undefined;
+}
+
+export interface KeptDeliveries {
+  readonly shelved: number;
+  readonly unopened: Readonly<Record<Slug, number>>;
 }
 
 export interface Shelf {
   readonly thread: SessionId;
   readonly creature: Slug | undefined;
   readonly title: string;
+  readonly report: string;
   readonly deliveredAt: string;
   readonly changes: number;
 }
@@ -267,7 +284,7 @@ export function emptyHabitat(offsetMinutes = 0): HabitatState {
     gates: {},
     mills: {},
     spyglasses: {},
-    storehouse: { shelves: [], folded: 0, wings: 1 },
+    storehouse: { shelves: [], folded: 0, wings: 1, delivered: {} },
     porch: { inbox: undefined, chores: {}, decided: {}, questions: {} },
     landmarks: [],
     history: [],
@@ -316,7 +333,7 @@ export function gateOpen(gate: Gate, now: number): boolean {
 }
 
 export function crateOf(thread: Thread): Back | undefined {
-  return thread.back;
+  return thread.back?.crate === true ? thread.back : undefined;
 }
 
 export function threadsOf(state: HabitatState, creature: Slug): Thread[] {

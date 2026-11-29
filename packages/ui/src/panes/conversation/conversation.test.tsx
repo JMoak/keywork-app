@@ -191,7 +191,7 @@ function mount(
   spec: ConversationSpec = { kind: "conversation", sessionId: "s1" },
 ) {
   const sent: Sent = { prompts: [], verbs: [], followed: [] };
-  let handle: (action: string) => void = () => {};
+  let handle: (action: string, argument?: string) => void = () => {};
   const shell = shellOver(sent, fakes);
   render(() => (
     <conversationPane.component
@@ -204,8 +204,8 @@ function mount(
       }}
     />
   ));
-  const act = async (action: string) => {
-    handle(action);
+  const act = async (action: string, argument?: string) => {
+    handle(action, argument);
     await settle();
   };
   return { sent, act, shell };
@@ -382,20 +382,17 @@ describe("the conversation pane's controls", () => {
     expect(lines()).toEqual(["effort at the provider default · from your next prompt on"]);
   });
 
-  it("picks a model from what the server reported or takes free text", async () => {
+  it("picks a model from a list of what the server reported, and takes a typed one only as the command's argument", async () => {
     const { sent, act } = mount({ models: ["mock/alpha", "mock/beta"] });
     await act("conversation.model");
-    const choices = [...document.querySelectorAll(".kw-controls-choice")].map((c) => c.textContent);
-    expect(choices).toEqual(["mock/alpha", "mock/beta"]);
-    const input = document.querySelector(".kw-controls-input") as HTMLInputElement;
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    expect(input.value).toBe("mock/beta");
-    fireEvent.keyDown(input, { key: "Enter" });
+    await settle();
+    const listed = [...document.querySelectorAll(".kw-controls-option")];
+    expect(listed.map((option) => option.textContent)).toEqual(["mock/alpha", "mock/beta"]);
+    expect(document.querySelector(".kw-controls-input")).toBeNull();
+    fireEvent.click(listed[1] as HTMLElement);
     await settle();
     expect(lines()).toEqual(["model → mock/beta"]);
-    await act("conversation.model");
-    answer("mock/gamma");
+    await act("conversation.model", "mock/gamma");
     await settle();
     expect(sent.verbs).toEqual(["model s1 mock/beta", "model s1 mock/gamma"]);
     expect(lines()).toEqual(["no model matches mock/gamma"]);

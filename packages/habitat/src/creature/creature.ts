@@ -18,7 +18,7 @@ import {
   release,
 } from "../pose/pose.ts";
 import { referenceRows } from "../pose/skin.ts";
-import { decidedFor } from "../world/bell.ts";
+import { choresThatInterrupt, decidedFor } from "../world/bell.ts";
 import {
   gateOpen,
   type HabitatState,
@@ -27,6 +27,7 @@ import {
   type ProjectQuestion,
   type Slug,
   threadsOf,
+  type UpkeepQuestion,
 } from "../world/types.ts";
 import {
   admit,
@@ -268,7 +269,7 @@ function enterState(creature: Creature, previous: CreatureReading, world: Habita
     (reading.state !== "idle" && reading.carrier?.thread !== previous.carrier?.thread);
   const settled = changed ? interrupted(creature) : creature;
   const stumbled = stumbleOnce(raiseWorkshop(settled, world));
-  if (!changed) return stumbled;
+  if (!changed) return reading.state === "back" ? celebrateOnce(stumbled) : stumbled;
   switch (reading.state) {
     case "porch":
       return ringOnce(stumbled);
@@ -332,6 +333,7 @@ function ringOnce(creature: Creature): Creature {
 function ringKey(reading: CreatureReading): string {
   const carrier = reading.carrier;
   if (carrier?.state === "porch") return `${carrier.thread}:${carrier.since}`;
+  if (reading.upkeep !== undefined) return `upkeep:${reading.upkeep.id}`;
   if (reading.chore !== undefined) {
     return `chore:${reading.chore.creature}/${reading.chore.routineId}`;
   }
@@ -345,6 +347,8 @@ export function heldAtThePorch(
   world: HabitatState,
   slug: Slug,
 ): CreatureReading {
+  const upkeep = upkeepAskedBy(world, slug);
+  if (upkeep !== undefined) return { ...reading, state: "porch", upkeep };
   const chore = heldChoreOf(world, slug);
   if (chore !== undefined) return { ...reading, state: "porch", chore };
   const question = askedInAProject(world, slug);
@@ -353,8 +357,14 @@ export function heldAtThePorch(
   return decided === undefined ? reading : { ...reading, state: "porch", decided };
 }
 
+function upkeepAskedBy(world: HabitatState, slug: Slug): UpkeepQuestion | undefined {
+  return Object.values(world.porch.upkeep ?? {})
+    .filter((asked) => asked.creature === slug)
+    .sort((a, b) => a.since.localeCompare(b.since))[0];
+}
+
 function heldChoreOf(world: HabitatState, slug: Slug): HeldChore | undefined {
-  return Object.values(world.porch.chores)
+  return choresThatInterrupt(world)
     .filter((held) => held.creature === slug)
     .sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""))[0];
 }
@@ -367,7 +377,7 @@ function askedInAProject(world: HabitatState, slug: Slug): ProjectQuestion | und
 
 function celebrateOnce(creature: Creature): Creature {
   const back = creature.reading.carrier?.back;
-  if (back === undefined || creature.marks.celebrated === back.at) return creature;
+  if (back === undefined || !back.crate || creature.marks.celebrated === back.at) return creature;
   return {
     ...creature,
     marks: { ...creature.marks, celebrated: back.at },

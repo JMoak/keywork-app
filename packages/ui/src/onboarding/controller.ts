@@ -33,6 +33,7 @@ export type OnboardingController = ReturnType<typeof createOnboardingController>
 
 export const steadVerbs: Readonly<Record<string, Verb>> = {
   "stead.open": "accept",
+  "stead.back": "leave",
   "stead.up": "up",
   "stead.down": "down",
   "stead.turn-left": "previous",

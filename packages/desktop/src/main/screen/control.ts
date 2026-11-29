@@ -8,13 +8,15 @@ import {
   type ScreenGrant,
 } from "@keywork-app/screen";
 import type { HelperPort, HelperStopped } from "./helper/port.ts";
-import type { HelperInput } from "./helper/protocol.ts";
+import type { HelperInput, HelperRefusal } from "./helper/protocol.ts";
 import { indicatorLayout, type Rect } from "./indicator.ts";
 
 export interface DisplayGeometry {
   readonly bounds: Rect;
   readonly workArea: Rect;
   readonly scaleFactor: number;
+  // The display in the system's own pixels, where Electron's units cannot be turned back into them.
+  readonly physical?: Rect | undefined;
 }
 
 export type InputVerdict =
@@ -49,19 +51,39 @@ export interface Control {
   counts(): InputCounts;
 }
 
+export type ControlRefusal = HelperRefusal | "silent";
+
+export type OpenedControl =
+  | { readonly ok: true; readonly control: Control }
+  | { readonly ok: false; readonly reason: ControlRefusal };
+
 export const noInputs: InputCounts = { pointer: 0, keys: 0 };
 
-export async function openControl(options: ControlOptions): Promise<Control | undefined> {
-  const granted = await options.helper.grant({
+export async function openControl(options: ControlOptions): Promise<OpenedControl> {
+  const { bounds, scaleFactor, physical } = options.geometry;
+  const answer = await options.helper.grant({
     grantId: options.grant.id,
     expiresAt: options.grant.expiresAt,
-    display: { ...options.geometry.bounds, scaleFactor: options.geometry.scaleFactor },
+    display: { ...bounds, scaleFactor, ...(physical !== undefined && { physical }) },
   });
-  if (!granted) {
-    await options.helper.stop();
-    return undefined;
+  if (answer.granted) return { ok: true, control: control(options) };
+  await options.helper.stop();
+  return { ok: false, reason: answer.reason };
+}
+
+export function controlRefusalWords(reason: ControlRefusal | undefined): string {
+  switch (reason) {
+    case undefined:
+      return "the input helper did not start";
+    case "silent":
+      return "the input helper did not answer";
+    case "display":
+      return "the input helper could not find the shared display on this machine";
+    case "access":
+      return "this machine's system did not let the input helper send input";
+    default:
+      return `the input helper refused the grant (${reason})`;
   }
-  return control(options);
 }
 
 export function indicatorZones(geometry: DisplayGeometry): readonly Rect[] {

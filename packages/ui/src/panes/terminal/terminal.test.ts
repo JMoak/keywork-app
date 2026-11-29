@@ -311,6 +311,6 @@ describe("modes and the bridge", () => {
   it("attaches to the current session, or runs connect for onboarding, never carrying a token", () => {
     expect(bridgeArgs({})).toEqual(["attach"]);
     expect(bridgeArgs({ sessionId: "s1" })).toEqual(["attach", "--session", "s1"]);
-    expect(bridgeArgs({ sessionId: "s1", verb: "connect" })).toEqual(["connect"]);
+    expect(bridgeArgs({ sessionId: "s1", verb: "connect" })).toEqual(["connect", "--console"]);
   });
 });

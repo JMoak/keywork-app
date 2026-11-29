@@ -18,12 +18,14 @@ import {
   decideReport,
   health,
   millsReport,
+  moakLlama,
   moakOllama,
   model,
   openRouter,
   server,
+  sparkOllama,
 } from "./testing.ts";
-import type { ModelRow } from "./wire.ts";
+import type { ModelRow, ModelsReport } from "./wire.ts";
 
 const now = Date.UTC(2026, 10, 5, 12);
 const parcel = { kind: "parcel", node: "moak-main" } as const;
@@ -135,6 +137,39 @@ describe("the mills rows", () => {
       ["decide", "inherit", inheritWhere],
       ["vision", "ollama/gemma-4-31b", notInAnyMill],
     ]);
+  });
+
+  it("matches a creature's model to a server by its connection and the model, never by the model's name alone", () => {
+    const puppet = model("puppet", { classes: ["strong"] });
+    const connected = { source: "connection" as const, models: [puppet] };
+    const inventory: ModelsReport = {
+      generatedAt: "",
+      nodes: [
+        {
+          node: "home-desk",
+          servers: [
+            server(moakOllama, { ...connected, connection: "mill" }),
+            server(moakLlama, { source: "probed", connection: null, models: [puppet] }),
+          ],
+        },
+        {
+          node: "spark-ad4d",
+          servers: [server(sparkOllama, { ...connected, connection: "spark" })],
+        },
+      ],
+      market: [
+        server(openRouter, { kind: "openrouter", connection: "openrouter", models: [puppet] }),
+      ],
+    };
+    const whereItRuns = (provider: string): string | undefined =>
+      policyRows(
+        { slug: "osk", name: "Osk", models: { strong: { provider, model: "puppet" } } },
+        inventory,
+      )[0]?.where;
+    expect(whereItRuns("mill")).toBe("on home-desk");
+    expect(whereItRuns("spark")).toBe("on spark-ad4d");
+    expect(whereItRuns("openrouter")).toBe("on the market road");
+    expect(whereItRuns("ollama")).toBe(notInAnyMill);
   });
 
   it("tables a decide bench with the fitted threshold and every spread", () => {

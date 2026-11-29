@@ -3,7 +3,8 @@ import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 export type NeedsYouTrigger =
   | { kind: "ask"; workspace: string; sessionId: string; callId: string }
   | { kind: "memory-inbox"; workspace: string; pending: number }
-  | { kind: "chore"; workspace: string; creature: string; routineId: string };
+  | { kind: "chore"; workspace: string; creature: string; routineId: string }
+  | { kind: "porch"; workspace: string };
 
 export interface Notice {
   title: string;
@@ -11,7 +12,11 @@ export interface Notice {
   trigger: NeedsYouTrigger;
 }
 
-export const memoryInboxThreshold = 3;
+export const notificationsSwitch = "KEYWORK_NOTIFICATIONS";
+
+export function notificationsSilenced(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[notificationsSwitch]?.trim().toLowerCase() === "off";
+}
 
 export const packagedAppUserModelId = keyworkProfile.appId;
 
@@ -42,16 +47,11 @@ export function consoleHoldsFocus(electronFocused: boolean): boolean {
   return electronFocused && foregroundWitness() !== false;
 }
 
-export function shouldNotify(trigger: NeedsYouTrigger, windowFocused: boolean): boolean {
-  if (consoleHoldsFocus(windowFocused)) return false;
-  switch (trigger.kind) {
-    case "ask":
-      return true;
-    case "memory-inbox":
-      return trigger.pending >= memoryInboxThreshold;
-    case "chore":
-      return true;
-  }
+export function shouldNotify(
+  windowFocused: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return !notificationsSilenced(env) && !consoleHoldsFocus(windowFocused);
 }
 
 export function isNotice(candidate: unknown): candidate is Notice {
@@ -76,5 +76,6 @@ function isTrigger(candidate: unknown): candidate is NeedsYouTrigger {
   if (trigger.kind === "chore") {
     return typeof trigger.creature === "string" && typeof trigger.routineId === "string";
   }
+  if (trigger.kind === "porch") return true;
   return trigger.kind === "memory-inbox" && typeof trigger.pending === "number";
 }

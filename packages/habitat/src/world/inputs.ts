@@ -17,6 +17,7 @@ import type {
   SessionId,
   Slug,
   ThreadKind,
+  UpkeepQuestion,
   WaitingReason,
   WorkshopHealth,
 } from "./types.ts";
@@ -80,6 +81,11 @@ export const ranchEventTypes: readonly RanchEventType[] = [
 
 export type KeeperNotice =
   | { readonly type: "keeper.viewed"; readonly ts: string; readonly sessionId: SessionId }
+  | {
+      readonly type: "keeper.let-go";
+      readonly ts: string;
+      readonly sessions: readonly SessionId[];
+    }
   | { readonly type: "keeper.presence"; readonly ts: string; readonly present: boolean }
   | { readonly type: "keeper.asks"; readonly ts: string; readonly asks: readonly PendingAsk[] }
   | { readonly type: "keeper.chores"; readonly ts: string; readonly needs: readonly RoutineNeed[] }
@@ -94,6 +100,11 @@ export type KeeperNotice =
       readonly questions: readonly ProjectQuestion[];
     }
   | {
+      readonly type: "keeper.upkeep";
+      readonly ts: string;
+      readonly questions: readonly UpkeepQuestion[];
+    }
+  | {
       readonly type: "keeper.routines";
       readonly ts: string;
       readonly creature: Slug;
@@ -105,6 +116,19 @@ export type KeeperNotice =
       readonly sessions: readonly SessionRow[];
     }
   | { readonly type: "keeper.show"; readonly ts: string; readonly settings: readonly Setting[] }
+  | {
+      readonly type: "keeper.deliveries";
+      readonly ts: string;
+      readonly shelved: number;
+      readonly unopened: Readonly<Record<Slug, number>>;
+      readonly delivered: Readonly<Record<Slug, number>>;
+    }
+  | {
+      readonly type: "keeper.mills";
+      readonly ts: string;
+      readonly node: NodeId;
+      readonly servers: readonly MillSummary[];
+    }
   | {
       readonly type: "keeper.attend";
       readonly ts: string;
@@ -160,14 +184,18 @@ export type KeeperNoticeType = KeeperNotice["type"];
 
 export const keeperNoticeTypes: readonly KeeperNoticeType[] = Object.keys({
   "keeper.viewed": true,
+  "keeper.let-go": true,
   "keeper.presence": true,
   "keeper.asks": true,
   "keeper.chores": true,
   "keeper.decided": true,
   "keeper.questions": true,
+  "keeper.upkeep": true,
   "keeper.routines": true,
   "keeper.sessions": true,
   "keeper.show": true,
+  "keeper.mills": true,
+  "keeper.deliveries": true,
   "keeper.attend": true,
 } satisfies Record<KeeperNoticeType, true>) as KeeperNoticeType[];
 

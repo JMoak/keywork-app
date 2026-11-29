@@ -121,7 +121,7 @@ describe("first light on moak-main, the second run, replayed", () => {
       working,
       stream.filter((envelope) => envelope.id > 11),
     );
-    expect(vey(completed, runTwo.settling)).toMatchObject({ state: "back", lamps: 0, crates: 1 });
+    expect(vey(completed, runTwo.settling)).toMatchObject({ state: "back", lamps: 0, crates: 0 });
 
     const echoed = project(completed, {
       type: "keeper.sessions",

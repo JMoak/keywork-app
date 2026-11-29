@@ -223,6 +223,10 @@ export function creatureFilePath(slug: string): string {
   return `.keywork/bots/${slug}/creature.json`;
 }
 
+export function modelChoices(offered: readonly string[]): string[] {
+  return [inheritWord, ...offered];
+}
+
 export function parseModelReference(text: string): ModelChoice | undefined {
   const flat = text.trim();
   if (flat === "" || flat === inheritWord) return "inherit";

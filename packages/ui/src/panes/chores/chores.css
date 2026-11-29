@@ -139,6 +139,7 @@
 }
 
 .kw-chores-settings {
+  position: relative;
   margin-top: auto;
   padding: 0.35rem 0.75rem;
   border-top: 1px solid var(--kw-border);
@@ -147,6 +148,15 @@
 
 .kw-chores-settings p {
   margin: 0;
+}
+
+.kw-chores-settings .kw-key-act {
+  text-align: left;
+}
+
+.kw-chores-settings .kw-stead-quiet {
+  margin: 0.3rem 0;
+  text-align: left;
 }
 
 .kw-chores-form {

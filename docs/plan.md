@@ -2549,6 +2549,17 @@ Deco's is the brighter one the sheet gives it by night. A top face is painted fo
 is seen on: one unit across and two deep seen front on, the other way seen side on
 (`frontOnGrid`, `sideOnGrid`), so Deco's brass rims and the road inlay read one pixel thick.
 
+Since 2026-11-28 Deco is one architecture in two colourways, each its own kit, and the jade, brass and
+amber above are gone: `deco-silver` (slate-blue stone, silver piers, pale gold light) and `deco-rose`
+(plum stone, rose-gold piers, peach light), both in `kits/deco/`. Each keeps to one stone, one metal
+and one light, and gold is kept for what is earned. Deco Silver is the first kit, so a stead with no
+style chosen opens in it; the keeper steps on to Deco Rose, Neon, Lantern and Terrace. A stead kept
+under the earlier name `deco` opens in Deco Silver (`kitNamed`). The blocks are calmer as well: a
+workshop at work lights every other window column, a project in use lights 45 in 100 of its windows
+where the other kits light 80 (`litShare.piers`), the zigzag of a cornice is drawn in the dim metal,
+and a project stage carries it on its top cornice only, with a plain band at each lower setback.
+The comparison with the sketch below was made before this change and has not been repeated.
+
 The six project stages (shack, shed, house, tower, high-rise, skyscraper) are built by every kit
 (`kits/sketch/projects.ts`; Deco adds a chevron cornice at each setback and its sunburst crown)
 and drawn in stills as the sheet's ladder, from the front and from a corner

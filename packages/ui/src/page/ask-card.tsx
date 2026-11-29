@@ -257,7 +257,7 @@ export function quietStillAsks(run: ToolRun): string {
 
 export function rememberableRules(run: ToolRun): readonly PermissionRule[] {
   const ask = run.ask;
-  if (ask === undefined || onceOnlyTools.has(ask.tool)) return [];
+  if (ask === undefined || ask.carried === true || onceOnlyTools.has(ask.tool)) return [];
   return ask.rules ?? [];
 }
 

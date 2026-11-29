@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Construction,
   type GroundSpec,
+  type HouseSpec,
   type ProjectSpec,
   projectStages,
   type RoadGrade,
@@ -75,7 +76,7 @@ describe("what every architecture supplies", () => {
       expect(new Set(reaches.slice(1)).size).toBe(5);
       for (const stage of projectStages) {
         const lit = kit.project(project(stage, true));
-        if (stage !== "shack" || kit.id === "deco") {
+        if (stage !== "shack" || kit.id.startsWith("deco")) {
           expect(fingerprint(lit), stage).not.toBe(fingerprint(kit.project(project(stage, false))));
         }
         expectTexturesFit([
@@ -88,12 +89,31 @@ describe("what every architecture supplies", () => {
   }
 });
 
+describe("what a workshop has earned", () => {
+  it("shows its banner on a workshop of one storey, in its own colour and then in gold", () => {
+    for (const kit of kits) {
+      const flying = ([0, 1, 2] as const).map((banner) =>
+        paintedBoxes(kit.workshop({ ...plainWorkshop, storeys: 1, banner })),
+      );
+      expect(new Set(flying).size, kit.id).toBe(3);
+    }
+  });
+});
+
 function project(stage: ProjectSpec["stage"], lit: boolean): ProjectSpec {
   return { stage, seed: 4, order: 5, lit };
 }
 
-function house(ringing: boolean) {
-  return { lit: true, ringing, vane: true, tree: true, smoke: true, night: true };
+function house(ringing: boolean): HouseSpec {
+  return {
+    lit: true,
+    bell: ringing ? "ringing" : "still",
+    note: false,
+    vane: true,
+    tree: true,
+    smoke: true,
+    night: true,
+  };
 }
 
 function groundWith(grade: RoadGrade): GroundSpec {
@@ -140,6 +160,20 @@ function fingerprint(built: Construction): string {
             ),
           }
         : { ...part.sprite, frames: part.sprite.frames.map((frame) => frame.key) },
+    ),
+  );
+}
+
+function paintedBoxes(built: Construction): string {
+  return JSON.stringify(
+    partsOf(built).flatMap((part) =>
+      "box" in part
+        ? [
+            Object.values(part.box.faces).map((paint) =>
+              "texture" in paint ? [paint.texture.roles, [...paint.texture.indices]] : paint.fill,
+            ),
+          ]
+        : [],
     ),
   );
 }

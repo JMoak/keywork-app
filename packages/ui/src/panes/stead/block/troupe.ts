@@ -22,7 +22,6 @@ import {
   tickMs,
   turnsToDawdle,
   type Walker,
-  walkerAt,
 } from "@keywork-app/habitat/block";
 
 export interface Troupe {
@@ -37,12 +36,12 @@ export const dawdleMs = 55;
 export const dawdles = turnsToDawdle;
 export const eighthMs = 70;
 export const clearOfTheWall = 2;
-export const atItsDoor = 4;
 
 export function createTroupe(): Troupe {
   const tracks = new Map<string, Track>();
   const members = new Map<string, CastMember>();
   const homeward = new Map<string, Point>();
+  const setOut = new Map<string, number>();
   let held: HeldTown | undefined;
 
   const goingHome = (world: BlockWorld, walker: Walker, now: number): CastMember | undefined => {
@@ -51,15 +50,21 @@ export function createTroupe(): Troupe {
     const track = slug === undefined ? undefined : tracks.get(slug);
     if (slug === undefined || member === undefined || track === undefined) return undefined;
     if (world.cast.some((each) => each.slug === slug)) return undefined;
-    const door =
-      homeward.get(slug) ?? (awayFromHome(track, member) ? doorOf(walker, member) : undefined);
-    if (door === undefined || joinedItsRoad(track, walker, door, now)) {
+    const door = homeward.get(slug) ?? doorOf(walker, member);
+    if (door === undefined) return undefined;
+    if (standsAt(track, door)) {
       homeward.delete(slug);
+      setOut.set(slug, phaseSettingOutFrom(walker, door, now));
       return undefined;
     }
     homeward.set(slug, door);
     const { order, home, road, ramp } = member;
     return { slug, order, home, stands: home, road, still: false, parts: walker.parts, ramp };
+  };
+
+  const onItsOwnLap = (walker: Walker): Walker => {
+    const phase = setOut.get(walkerSlug(walker) ?? "");
+    return phase === undefined ? walker : { ...walker, phase };
   };
 
   return {
@@ -71,13 +76,20 @@ export function createTroupe(): Troupe {
       for (const slug of homeward.keys()) {
         if (!going.some((member) => member.slug === slug)) homeward.delete(slug);
       }
-      if (going.length === 0) return world;
-      const key = going.map((member) => member.slug).join(" ");
+      const walking = new Set(world.walkers.map(walkerSlug));
+      for (const slug of setOut.keys()) if (reduced || !walking.has(slug)) setOut.delete(slug);
+      if (going.length === 0 && setOut.size === 0) return world;
+      const key = [
+        ...going.map((member) => member.slug),
+        ...[...setOut].map(([slug, phase]) => `${slug}@${phase}`),
+      ].join(" ");
       if (held?.world === world && held.key === key) return held.town;
       const leaving = new Set(going.map((member) => member.slug));
       const town: BlockWorld = {
         ...world,
-        walkers: world.walkers.filter((walker) => !leaving.has(walkerSlug(walker) ?? "")),
+        walkers: world.walkers
+          .filter((walker) => !leaving.has(walkerSlug(walker) ?? ""))
+          .map(onItsOwnLap),
         cast: [...world.cast, ...going],
       };
       held = { world, key, town };
@@ -217,13 +229,6 @@ function gaitOf(member: CastMember, manner: Manner): readonly number[] {
   return member.still || manner.gait === undefined ? [paceOf(member)] : manner.gait;
 }
 
-function awayFromHome(track: Track, member: CastMember): boolean {
-  const { cell } = member.home;
-  return (
-    track.walk !== undefined || track.plot.cell.cx !== cell.cx || track.plot.cell.cz !== cell.cz
-  );
-}
-
 function doorOf(walker: Walker, member: CastMember): Point | undefined {
   const { ground } = member.home;
   const middle = { x: (ground.x0 + ground.x1) / 2, z: (ground.z0 + ground.z1) / 2 };
@@ -233,9 +238,18 @@ function doorOf(walker: Walker, member: CastMember): Point | undefined {
   return ends.sort((a, b) => apart(a, middle) - apart(b, middle))[0];
 }
 
-function joinedItsRoad(track: Track, walker: Walker, door: Point, now: number): boolean {
-  const home = track.walk === undefined && track.to.x === door.x && track.to.z === door.z;
-  return home && apart(walkerAt(walker, Math.floor(now / tickMs)), door) <= atItsDoor;
+function standsAt(track: Track, door: Point): boolean {
+  return track.walk === undefined && track.to.x === door.x && track.to.z === door.z;
+}
+
+function phaseSettingOutFrom(walker: Walker, door: Point, now: number): number {
+  const lap = 2 * pathLength(walker.path);
+  if (lap === 0) return walker.phase;
+  const first = walker.path[0];
+  const fromItsStart = first !== undefined && first.x === door.x && first.z === door.z;
+  const travelled = fromItsStart ? 0 : lap / 2;
+  const walked = Math.floor(now / tickMs) * walker.pace;
+  return (((travelled - walked) % lap) + lap) % lap;
 }
 
 function walkerSlug(walker: Walker): string | undefined {

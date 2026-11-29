@@ -126,7 +126,7 @@ function threadFacts(thread: Thread, reading: ThreadReading, answersFor: Answers
     finishedUnseen: reading.state === "back",
     paused: reading.state === "paused",
     tool: workToolOf(reading.tool?.name),
-    crate: reading.back !== undefined,
+    crate: reading.back?.crate === true,
     ask:
       ask === undefined
         ? undefined

@@ -1,7 +1,7 @@
 .kw-mills-heads,
 .kw-mills-button {
   display: grid;
-  grid-template-columns: 1.25rem minmax(14ch, 1fr) 9ch 18ch 22ch 20ch 15ch;
+  grid-template-columns: 1.25rem minmax(14ch, 1fr) 9ch 23ch 22ch 20ch 15ch;
   gap: 0.35rem;
   align-items: baseline;
 }

@@ -9,6 +9,7 @@ import { isSurfaceRefusal } from "@keywork-app/protocol";
 import {
   createEffect,
   createMemo,
+  createRoot,
   createSignal,
   For,
   Match,
@@ -20,6 +21,7 @@ import {
   untrack,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { type AppFault, AppFaultCard, faultCommands } from "../chrome/app-fault.tsx";
 import { FirstRun } from "../chrome/first-run.tsx";
 import { gapSeamReach, rootRemPx } from "../chrome/gap.ts";
 import { createStripPreference, NeedsYouStrip, stripLine } from "../chrome/needs-you-strip.tsx";
@@ -71,6 +73,9 @@ import {
 } from "../layout/index.ts";
 import { OrdinalBadge, ZoomBadge } from "../layout/pane-badges.tsx";
 import { createOnboardingController } from "../onboarding/controller.ts";
+import { cloudStandingOf } from "../onboarding/index.tsx";
+import { introducingClient } from "../onboarding/introduction.ts";
+import { followIntroductions } from "../onboarding/introductions.ts";
 import type { AskPick } from "../page/ask-card.tsx";
 import { actionCommand } from "../palette/action-commands.ts";
 import { CommandRegistry, type CommandSpec } from "../palette/commands.ts";
@@ -95,7 +100,8 @@ import {
 } from "../panes/index.ts";
 import { holdKeysWherePressed, sendStrayKeysHome } from "../panes/keyboard-home.ts";
 import { workingSession } from "../panes/overview/working-session.ts";
-import { createCloseGate, type PaneActionHandler } from "../panes/registry.ts";
+import { settledNotice } from "../panes/posture/index.tsx";
+import { createCloseGate, noUseForIt, type PaneActionHandler } from "../panes/registry.ts";
 import { kindWorkedIn, settingShownBy } from "../panes/setting/index.tsx";
 import { createSteadPlaceBoard } from "../panes/stead/block/board.ts";
 import { type SteadHomeScope, shellForStead } from "../panes/stead/home-scope.ts";
@@ -142,9 +148,11 @@ import {
 } from "./keyboard-claim.ts";
 import { createRoomMaker, roomNotices } from "./making-room.ts";
 import { createPaneMarks } from "./marks.ts";
+import { modelsReadingOf } from "./models.ts";
 import { choreAcceptedLine, heldChoresAmong } from "./needs-you.ts";
 import { createJumps, type NeedsYouPlace } from "./needs-you-jumps.ts";
 import type { NeedsYouQueue } from "./needs-you-queue.ts";
+import type { KeeperNotifications } from "./notifications.ts";
 import { connectingPane, OpenFailureCard, type OpenFailureNotice } from "./open-failure.tsx";
 import { createOutsidePanes, kindsKeptInside, outsideNotices } from "./outside-panes.ts";
 import { decidedAmong, overturnStanding } from "./overturn.ts";
@@ -178,6 +186,7 @@ export interface WorkspaceViewProps {
   steadHomeFailure?: string | undefined;
   steadHome?: ((shell: ShellSeams) => SteadHomeScope | undefined) | undefined;
   openFailure?: OpenFailureNotice | undefined;
+  appFault?: AppFault | undefined;
   host: HostPort;
   workspace: string;
   serverLabel: string;
@@ -185,6 +194,7 @@ export interface WorkspaceViewProps {
   client: ConsoleClient;
   feed: ServerFeed;
   needsYou: NeedsYouQueue;
+  notifications?: KeeperNotifications | undefined;
   attached?: boolean | undefined;
   standing?: ServerStanding | undefined;
   keymap?: Keymap | undefined;
@@ -220,6 +230,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   const registry = new CommandRegistry();
   const update = createUpdateOffer(props.host);
   registry.addSource(() => updateCommands(update, profile));
+  registry.addSource(() => (props.appFault === undefined ? [] : faultCommands(props.appFault)));
   const wardrobe = createWardrobe({
     serverThemes: () => props.store.surfaces.state.themes,
     storage,
@@ -430,6 +441,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       : undefined;
   };
   const showPlace = (place: NeedsYouPlace): void => {
+    if (place.kind === "porch") {
+      act(tiler.summon({ kind: steadPane.kind }, screen()));
+      return;
+    }
     if (place.workspace !== props.workspace) {
       const scope = steadHome();
       if (scope?.shell.workspace === place.workspace) {
@@ -499,6 +514,13 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     if (looking !== undefined) reads.read(looking);
   });
 
+  const steadIsTheFront = profile.startup === "creature";
+  const giveKeysToTheStead = (): boolean => {
+    const stead = steadIsTheFront ? tiler.lastFocusedOf(steadPane.kind) : undefined;
+    if (stead === undefined || stead === tiler.focused()) return false;
+    act(tiler.focus(stead));
+    return true;
+  };
   const steadPlaces = createSteadPlaceBoard();
   const openInside = (spec: PaneSpec): void => {
     if (spec.kind === "conversation" && spec.sessionId !== undefined)
@@ -539,6 +561,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         jumps.toPlace({ kind: "session", workspace: props.workspace, sessionId }),
       dressed: dressedSession,
     },
+    get notifications() {
+      return props.notifications;
+    },
     server: standing,
     openPane: (spec) => {
       const parsed = parsePaneSpec(spec);
@@ -558,6 +583,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       );
     },
     bringForward: (place) => placePanes.bringForward(place),
+    keysToTheStead: () => void giveKeysToTheStead(),
     closePane: (paneId) => act(closePane(paneId)),
     openFromSetting: (settingId, what) => {
       const from = yard.settings().find((setting) => setting.id === settingId);
@@ -607,6 +633,19 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     },
   };
 
+  onCleanup(
+    followIntroductions({
+      workspace: props.workspace,
+      storage,
+      feed: props.feed,
+      models: () => modelsReadingOf(props).read(),
+      cloud: () => cloudStandingOf(props.store.state.summaries),
+      inject: (session, text, creature) =>
+        props.client.inject(session, { text, client: introducingClient, frame: { creature } }),
+      open: (session) => shell.sessions.openSession(session),
+    }),
+  );
+
   const summon = async (definition: PaneDefinition<PaneSpec>, variant?: string): Promise<void> => {
     if (definition.summon === undefined) return;
     const spec = await definition.summon.spec(shell, variant);
@@ -629,8 +668,31 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         refusalNotices.shownInstead(paneTitle(spec), paneTitle(left), keys.describe("tree.summon")),
       );
   };
+  let stopWatchingTheSetup: (() => void) | undefined;
+  onCleanup(() => stopWatchingTheSetup?.());
+  const leaveOnceSettled = (pane: PaneId): void => {
+    stopWatchingTheSetup?.();
+    stopWatchingTheSetup = createRoot((stop) => {
+      createEffect(() => {
+        tiler.version();
+        if (tiler.spec(pane)?.kind !== "posture") return stop();
+        if (trustSetup.reading().phase !== "read" || !trustSetup.allDecided()) return;
+        say(settledNotice(trustSetup));
+        act(closePane(pane));
+        stop();
+      });
+      return stop;
+    });
+  };
+  const setUpTheTrustGranted = async (): Promise<void> => {
+    await trustSetup.begin();
+    if (disposed || (trustSetup.reading().phase === "read" && trustSetup.allDecided())) return;
+    await summon(definitionOf("posture"));
+    const pane = tiler.findPane((spec) => spec.kind === "posture");
+    if (pane !== undefined) leaveOnceSettled(pane);
+  };
   followTrustArrival(trust.state, {
-    granted: () => void summon(definitionOf("posture")),
+    granted: () => void setUpTheTrustGranted(),
     found: () =>
       void trustSetup.launchNotice().then((line) => {
         if (line !== undefined) say(line);
@@ -681,10 +743,11 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     marks.clear();
     say(count === 0 ? "no panes are marked" : `unmarked ${paneCount(count)}`);
   };
-  const deliverToPane = (paneId: PaneId, action: string, argument?: string): void => {
+  const deliverToPane = (paneId: PaneId, action: string, argument?: string): boolean => {
     const handler = localHandlers.get(paneId);
-    if (handler !== undefined) handler(action, argument);
-    else awaitingHandlers.set(paneId, () => localHandlers.get(paneId)?.(action, argument));
+    if (handler !== undefined) return handler(action, argument) !== noUseForIt;
+    awaitingHandlers.set(paneId, () => localHandlers.get(paneId)?.(action, argument));
+    return true;
   };
   const summonThen = (kind: PaneKind, action?: string, argument?: string): void => {
     void summon(definitionOf(kind)).then(() => {
@@ -998,6 +1061,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           chores: () => heldChoresAmong(waiting()),
           decided: () => decidedAmong(waiting()),
           needsYou: waiting,
+          quiet: () => (props.notifications?.quiet() ?? null) !== null,
           creatures: () => resident.client.creatures(),
           creature: (slug) => resident.client.creature(slug),
           openChores: () => resident.openPane({ kind: "chores" }),
@@ -1076,6 +1140,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (outsidePanes.heardWhileLettered(event)) return;
     if (overlay() !== undefined || event.defaultPrevented) return;
+    if (steadIsTheFront && typedInTheConsole(event)) keepTheKeysInTheConsole();
     const eventTarget = keyTargetOf(event);
     if (
       (event.key === "Enter" || event.key === " ") &&
@@ -1098,10 +1163,43 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     const result = keymap.press(chords, performance.now(), focus.scope, focus.typing);
     showLeader(result.type === "leader-pending");
     if (result.type === "pass" || leftToThePlatform(result, event.target)) return;
+    const itsPanesEscape =
+      result.type === "action" &&
+      steadIsTheFront &&
+      panel === undefined &&
+      presented === undefined &&
+      isBareEscape(event) &&
+      localToTheFocusedPane(result.action);
+    if (itsPanesEscape && !takenByTheFocusedPane(result.action)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (itsPanesEscape) return;
     if (result.type === "action") invokePressed(result.action, eventTarget);
     else if (result.type === "cancelled") sayLeaderMissed(chords[0]);
+  };
+  const localToTheFocusedPane = (action: string): boolean => {
+    const spec = tiler.focusedSpec();
+    return spec !== undefined && definitionOf(spec.kind).localActions?.[action] !== undefined;
+  };
+  const takenByTheFocusedPane = (action: string): boolean => {
+    const pane = tiler.focused();
+    return pane !== undefined && deliverToPane(pane, action);
+  };
+  const typedInTheConsole = (event: KeyboardEvent): boolean =>
+    isElement(event.target) && documentOf(event.target) === document;
+  const escapeLeavesForTheStead = (event: KeyboardEvent): void => {
+    if (!isBareEscape(event) || event.defaultPrevented || overlay() !== undefined) return;
+    if (isTextField(keyTargetOf(event))) return;
+    if (giveKeysToTheStead()) event.preventDefault();
+  };
+  const keepTheKeysInTheConsole = (): void => {
+    if (overlay() !== undefined || leftOutside !== undefined || yard.control.railActive()) return;
+    const focused = tiler.focused();
+    if (focused === undefined || !tiler.isOutside(focused)) return;
+    const inside = (pane: PaneId): boolean =>
+      tiler.spec(pane) !== undefined && !tiler.isOutside(pane);
+    const held = tiler.layout.recentlyFocused().find(inside) ?? tiler.panes().find(inside);
+    if (held !== undefined) act(tiler.focus(held));
   };
   const invokePressed = (action: string, pressed: EventTarget | null): void => {
     pressedIn = isElement(pressed) ? pressed : document;
@@ -1162,6 +1260,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     onCleanup(listenInEveryWindow("blur", () => setOrdinalsShown(false), true));
     onCleanup(listenInEveryDocument("focusout", catchFallingFocus, true));
     onCleanup(sendStrayKeysHome({ takeHome: takeStrayKeyHome }));
+    onCleanup(listenInEveryWindow("keydown", escapeLeavesForTheStead));
+    window.addEventListener("focus", keepTheKeysInTheConsole);
+    onCleanup(() => window.removeEventListener("focus", keepTheKeysInTheConsole));
     if (workspaceRoot !== undefined) onCleanup(holdKeysWherePressed(workspaceRoot));
     onCleanup(keyboard.routeToPanes(focusPaneHolding));
     if (stage === undefined) return;
@@ -1618,6 +1719,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         notice={props.openFailure}
         onConnect={() => shell.openPane(connectingPane)}
       />
+      <Show when={props.appFault}>{(fault) => <AppFaultCard fault={fault()} />}</Show>
       <NeedsYouStrip
         line={stripLine({
           shown: strip.shown(),
@@ -1692,6 +1794,11 @@ function followKeyboardInPanes(
     panes.addEventListener("focusin", follow as EventListener);
     return () => panes.removeEventListener("focusin", follow as EventListener);
   });
+}
+
+function isBareEscape(event: KeyboardEvent): boolean {
+  const held = event.ctrlKey || event.altKey || event.metaKey || event.shiftKey;
+  return event.key === "Escape" && !held && !event.isComposing;
 }
 
 function workspaceOwnsKey(workspace: HTMLElement | undefined, target: Element): boolean {

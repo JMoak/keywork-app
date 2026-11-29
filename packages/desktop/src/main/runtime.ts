@@ -15,7 +15,7 @@ import { type ConsoleClient, keyworkClient } from "@keywork-app/client";
 import type { SessionRow } from "@keywork-app/protocol";
 import { keyworkNight } from "@keywork-app/ui/theme";
 import { app, BrowserWindow, dialog, protocol } from "electron";
-import { moverPathFor } from "../shared/sidecar.ts";
+import { inputHelperPathFor, moverPathFor } from "../shared/sidecar.ts";
 import { startElectronCompanion, startForegroundFeed } from "./companion/index.ts";
 import {
   launchFrom,
@@ -26,6 +26,7 @@ import {
   requestFromLaunch,
   requestFromUrl,
 } from "./deep-link.ts";
+import { answerForFaults, catchFaultsInThisProcess } from "./faults-electron.ts";
 import { aboutInfo, createWorkspaces, pickFolder, registerHostHandlers } from "./host.ts";
 import { type Chords, type MenuAction, menuModel } from "./menu.ts";
 import { installApplicationMenu, trayMark } from "./native.ts";
@@ -56,6 +57,7 @@ import type { WorkspaceHost } from "./workspace.ts";
 export function startDesktop(profile: ProductProfile): void {
   app.setName(profile.name);
   app.setPath("userData", userDataDirFor(userDataSourcesOf(app, process.env), profile));
+  const faults = catchFaultsInThisProcess();
   const protocolScheme = profile.protocolScheme;
 
   const nativeChords: Chords = {
@@ -133,7 +135,12 @@ export function startDesktop(profile: ProductProfile): void {
           refreshTray();
           surroundings.changed();
         },
-        inputHelper: process.env.KEYWORK_INPUT_HELPER,
+        inputHelper: inputHelperPathFor({
+          platform: process.platform,
+          resourcesPath: process.resourcesPath,
+          said: process.env.KEYWORK_INPUT_HELPER,
+          exists: existsSync,
+        }),
         audit: async (record) => {
           await askAnyServer(workspaces, (client) => client.recordScreenAudit(record));
         },
@@ -182,6 +189,7 @@ export function startDesktop(profile: ProductProfile): void {
       };
 
       const host = registerHostHandlers(workspaces, desktop, () => void refreshMenu(), profile);
+      answerForFaults(faults);
       desktop.onOpenWorkspacesChanged(refreshTray);
       screen.host.sharer.onEnded(() => {
         refreshTray();

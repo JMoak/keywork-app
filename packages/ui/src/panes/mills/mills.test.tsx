@@ -218,7 +218,7 @@ describe("the mills pane", () => {
       );
     expect(policy()).toEqual([
       "strong|inherit|from the workspace, then you, then the bot's model",
-      "loop|ollama/qwen3.8-27b|on moak-main · lacks decode measured on this node",
+      "loop|ollama/qwen3.8-27b|on moak-main",
       "decide|openrouter/jev-1.14|on the market road",
       "vision|inherit|from the workspace, then you, then the bot's model",
     ]);

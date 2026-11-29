@@ -2,6 +2,14 @@
   display: contents;
 }
 
+.kw-conversation-note {
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  font-family: var(--kw-font-mono);
+  color: var(--kw-text-dim);
+  overflow-wrap: anywhere;
+}
+
 .kw-controls:empty {
   display: none;
 }
@@ -142,6 +150,23 @@
 
 .kw-controls-pick:focus {
   outline: none;
+}
+
+.kw-controls-reason {
+  padding: 0 0.75rem 0.25rem;
+  color: var(--kw-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kw-controls-typed {
+  padding: 0 0.75rem 0.15rem 1.25rem;
+  color: var(--kw-accent);
+}
+
+.kw-controls-typed::before {
+  content: "› ";
+  color: var(--kw-text-dim);
 }
 
 .kw-controls-options {

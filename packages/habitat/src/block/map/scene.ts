@@ -46,6 +46,7 @@ export interface MapChange {
 
 export const fadedFog = 0.55;
 export const laneOverlap = 4;
+export const laneTurnFill = 6;
 export const skyAround = 1;
 export const hallAt: Point = { x: 2, z: -6 };
 export const signpostAt: Point = { x: 0, z: 4 };
@@ -121,7 +122,12 @@ class MapBuilder {
     if (land.kind === "hall") {
       this.put(draft, "hall", this.kit.map.hall({ lit: land.answers, night: this.night }), hallAt);
     } else {
-      this.put(draft, "signpost", this.kit.map.signpost({ name: land.name ?? "" }), signpostAt);
+      this.put(
+        draft,
+        "signpost",
+        this.kit.map.signpost({ name: land.name ?? "", night: this.night }),
+        signpostAt,
+      );
     }
     const lane = laneKindOf(land.lane);
     const laneAt = place.lane[Math.floor((place.lane.length - 1) / 2)];
@@ -135,10 +141,30 @@ class MapBuilder {
   }
 
   private lane(land: Land, place: LandPlace, kind: LaneKind): void {
-    const built = this.kit.map.lane({ kind, axis: place.axis, length: cellPitch + laneOverlap });
-    for (const address of place.lane) {
-      this.put(this.draft(address, land.id, false, 0), kind, built, { x: 0, z: 0 });
+    const path = [place.cell, ...place.lane, place.door];
+    for (let at = 1; at < path.length - 1; at += 1) {
+      const [before, here, after] = [path[at - 1], path[at], path[at + 1]];
+      if (before === undefined || here === undefined || after === undefined) return;
+      const arriving = stepBetween(before, here);
+      if (this.drafts.has(cellKey(here))) {
+        const joined = this.drafts.get(cellKey(before));
+        if (joined?.owner === land.id) this.run(joined, kind, arriving, joiningRun);
+        return;
+      }
+      const draft = this.draft(here, land.id, false, 0);
+      const leaving = stepBetween(here, after);
+      if (sameStep(arriving, leaving)) this.run(draft, kind, arriving, straightRun);
+      else {
+        this.run(draft, kind, arriving, turnInRun);
+        this.run(draft, kind, leaving, turnOutRun);
+      }
     }
+  }
+
+  private run(draft: Draft, kind: LaneKind, step: Point, [from, to]: LaneRun): void {
+    const built = this.kit.map.lane({ kind, axis: step.x === 0 ? "z" : "x", length: to - from });
+    const middle = (from + to) / 2;
+    this.put(draft, kind, built, { x: step.x * middle, z: step.z * middle });
   }
 
   private draft(address: CellAddress, owner: string, land: boolean, fog: number): Draft {
@@ -229,6 +255,22 @@ class MapBuilder {
       });
     return { cx, cz, land, fog, ground, items };
   }
+}
+
+type LaneRun = readonly [from: number, to: number];
+
+const laneReach = halfCell + laneOverlap / 2;
+const straightRun: LaneRun = [-laneReach, laneReach];
+const turnInRun: LaneRun = [-laneReach, laneTurnFill];
+const turnOutRun: LaneRun = [-laneTurnFill, laneReach];
+const joiningRun: LaneRun = [halfCell, cellPitch + laneTurnFill];
+
+function stepBetween(from: CellAddress, to: CellAddress): Point {
+  return { x: Math.sign(to.cx - from.cx), z: Math.sign(to.cz - from.cz) };
+}
+
+function sameStep(one: Point, other: Point): boolean {
+  return one.x === other.x && one.z === other.z;
 }
 
 function standingOf(land: Land): string {

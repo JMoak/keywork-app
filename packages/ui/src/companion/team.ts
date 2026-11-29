@@ -8,7 +8,7 @@ import {
 } from "@keywork-app/habitat/block";
 import { resolveSkinId } from "../panes/stead/habitat-render.ts";
 import { creatureSnapshot } from "./feed.ts";
-import type { SemanticState, TeamDoing, TeamMember, TeamSnapshot } from "./port.ts";
+import type { CompanionSnapshot, TeamDoing, TeamMember, TeamSnapshot } from "./port.ts";
 
 export const narrowestPitch = 30;
 export const elbowRoom = 2;
@@ -17,6 +17,7 @@ export const tellings: Readonly<Record<TeamDoing, string>> = {
   porch: "needs you",
   blocked: "blocked",
   walk: "back with work",
+  wait: "replied",
   work: "working",
   sit: "paused",
   nap: "asleep",
@@ -47,7 +48,7 @@ function memberAt(plot: Plot, world: HabitatState, now: number): TeamMember[] {
     { slug: creature.slug, name: creature.name, hueStop: undefined },
     now,
   );
-  const doing = doingFor(seen.state, world, creature.slug, now);
+  const doing = doingFor(seen, world, creature.slug, now);
   const waitsHere = doing === "porch" ? seen.threadId : undefined;
   return [
     {
@@ -64,14 +65,19 @@ function memberAt(plot: Plot, world: HabitatState, now: number): TeamMember[] {
   ];
 }
 
-function doingFor(state: SemanticState, world: HabitatState, slug: string, now: number): TeamDoing {
-  switch (state) {
+function doingFor(
+  seen: Pick<CompanionSnapshot, "state" | "crate">,
+  world: HabitatState,
+  slug: string,
+  now: number,
+): TeamDoing {
+  switch (seen.state) {
     case "porch":
       return "porch";
     case "blocked":
       return "blocked";
     case "back":
-      return "walk";
+      return seen.crate === true ? "walk" : "wait";
     case "working":
       return "work";
     case "paused":

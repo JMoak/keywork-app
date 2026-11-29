@@ -37,6 +37,7 @@ export interface ModelRow {
   readonly license: string | null;
   readonly licenseAcknowledgement: LicenseAcknowledgement;
   readonly cost?: ModelCost | null | undefined;
+  readonly decodeTokensPerSecond?: number | null | undefined;
   readonly released?: string | null | undefined;
   readonly acknowledgedAt?: string | null | undefined;
 }
@@ -45,7 +46,8 @@ export interface ServerRow {
   readonly kind: string;
   readonly root: string;
   readonly port: number;
-  readonly source: "advertised" | "probed";
+  readonly source: "advertised" | "probed" | "connection" | "registry";
+  readonly connection?: string | null | undefined;
   readonly auth: "none" | "key";
   readonly fingerprint: string | null;
   readonly version: string | null;

@@ -3,11 +3,13 @@ import {
   keyworkClientOver,
   retryWaker,
   type ServerFeed,
+  ServerRefusal,
   serverFeed,
 } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import type { SteadPlace, WorkspaceView as WorkspaceReading } from "@keywork-app/protocol";
 import { type Accessor, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { AppFaultCard, createAppFault } from "./chrome/app-fault.tsx";
 import { ProductProvider, useProductProfile } from "./chrome/product.ts";
 import { sessionName } from "./chrome/session-name.ts";
 import { reportNeedsYou } from "./host/needs-you-report.ts";
@@ -29,6 +31,11 @@ import {
   type NeedsYouQueue,
   sessionVerdicts,
 } from "./shell/needs-you-queue.ts";
+import {
+  createKeeperNotifications,
+  createNotificationSource,
+  type KeeperNotifications,
+} from "./shell/notifications.ts";
 import {
   type OpenFailureNotice,
   type OpenFailureView,
@@ -80,7 +87,8 @@ function ConnectedApp(props: AppProps) {
   const startsAtHome = profile.startup === "creature" && props.host.openHome !== undefined;
   wearRememberedTheme({ storage: localStorageOrNone() });
   const needsYou = createNeedsYouQueue();
-  onCleanup(reportNeedsYou(needsYou, props.host));
+  const notifications = createKeeperNotifications();
+  const appFault = createAppFault(props.host);
   const [project, setProject] = createSignal<Connection>();
   const [home, setHome] = createSignal<Connection>();
   const [homePane, setHomePane] = createSignal<PaneSpec>();
@@ -103,6 +111,8 @@ function ConnectedApp(props: AppProps) {
     const resident = home();
     return resident?.opened().workspace === path ? resident : undefined;
   };
+
+  onCleanup(reportNeedsYou(needsYou, notifications, props.host));
 
   const host: HostPort = {
     ...props.host,
@@ -129,7 +139,14 @@ function ConnectedApp(props: AppProps) {
           setFailure(openFailureView(path, result.failure, profile));
           return;
         }
-        const connection = await attach(result.opened, false, host, connect, needsYou);
+        const connection = await attach(
+          result.opened,
+          false,
+          host,
+          connect,
+          needsYou,
+          notifications,
+        );
         if (disposed || request !== newestOpen) {
           connection.close();
           return;
@@ -159,7 +176,7 @@ function ConnectedApp(props: AppProps) {
         failure = describeFailure(result.failure);
         return;
       }
-      const connection = await attach(result.opened, true, host, connect, needsYou);
+      const connection = await attach(result.opened, true, host, connect, needsYou, notifications);
       if (disposed) connection.close();
       else setHome(connection);
     } catch (cause) {
@@ -278,11 +295,13 @@ function ConnectedApp(props: AppProps) {
             client={connection.client}
             feed={connection.feed}
             needsYou={needsYou}
+            notifications={notifications}
             home={connection === home()}
             steadHome={steadHome}
             prepareSteadHome={props.host.openHome === undefined ? undefined : ensureHome}
             steadHomeFailure={homeFailure()}
             openFailure={failureNotice()}
+            appFault={appFault}
           />
         )}
       </Match>
@@ -307,6 +326,7 @@ function ConnectedApp(props: AppProps) {
             </Show>
           </div>
         </main>
+        <AppFaultCard fault={appFault} pinned />
       </Match>
       <Match when={true}>
         <OpenScreen
@@ -316,6 +336,7 @@ function ConnectedApp(props: AppProps) {
           onOpen={open}
           onEnableRuntime={enableRuntime}
         />
+        <AppFaultCard fault={appFault} pinned />
       </Match>
     </Switch>
   );
@@ -327,6 +348,7 @@ async function attach(
   host: HostPort,
   connect: NonNullable<AppProps["connect"]>,
   needsYou: NeedsYouQueue,
+  notifications: KeeperNotifications,
 ): Promise<Connection> {
   const path = firstOpen.workspace;
   const client = connect(host, path);
@@ -338,11 +360,11 @@ async function attach(
   const [identity, setIdentity] = createSignal<WorkspaceReading>();
   const readIdentity = async (): Promise<void> => {
     if (host.openHome === undefined) return;
-    const workspace = await client.workspace().catch(() => undefined);
+    const workspace = await onceItAnswers(() => client.workspace()).catch(() => undefined);
     if (workspace !== undefined) setIdentity(workspace);
   };
   try {
-    await Promise.all([readIdentity(), store.refresh()]);
+    await Promise.all([readIdentity(), onceItAnswers(() => store.refresh())]);
     if (isHome && identity()?.identity === undefined)
       throw new Error("Could not read your creature home identity.");
   } catch (cause) {
@@ -374,6 +396,9 @@ async function attach(
         sessionName(store.summary(sessionId), store.projection(sessionId)),
     }),
   );
+  const stopNotifications = notifications.attach(
+    createNotificationSource({ workspace: path, client, feed }),
+  );
   void store.surfaces.load();
   return {
     client,
@@ -394,12 +419,33 @@ async function attach(
     },
     close: () => {
       stopWaiting();
+      stopNotifications();
       trust?.dispose();
       store.dispose();
       feed.close();
     },
   };
 }
+
+const justStartedWaitsMs: readonly number[] = [200, 600, 1500];
+
+async function onceItAnswers<Answer>(ask: () => Promise<Answer>): Promise<Answer> {
+  for (const waitMs of justStartedWaitsMs) {
+    try {
+      return await ask();
+    } catch (cause) {
+      if (!relayHeardNothing(cause)) throw cause;
+      await new Promise((resume) => setTimeout(resume, waitMs));
+    }
+  }
+  return ask();
+}
+
+function relayHeardNothing(cause: unknown): boolean {
+  return cause instanceof ServerRefusal && cause.status === relayRefusedStatus;
+}
+
+const relayRefusedStatus = 503;
 
 function activeProject(
   connection: Connection | undefined,

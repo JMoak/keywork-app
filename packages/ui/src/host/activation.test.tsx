@@ -4,6 +4,7 @@ import type { BusEnvelope, SessionSummary } from "@keywork-app/protocol";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
+import { noServerAnswers } from "../shell/client-testing.ts";
 import { inertMemoryClient } from "../shell/memory-store-testing.ts";
 import { emptySurfacesClient } from "../shell/surfaces-store-testing.ts";
 import { inertWorkspaceClient } from "../shell/trust-testing.ts";
@@ -75,7 +76,10 @@ interface Harness {
 async function openApp(profile: ProductProfile): Promise<Harness> {
   const listeners = new Set<(trigger: NeedsYouTrigger) => void>();
   const host: HostPort = {
-    ...browserHost({ server: { url: "http://127.0.0.1:4770", token: "t" } }),
+    ...browserHost({
+      server: { url: "http://127.0.0.1:4770", token: "t" },
+      fetch: noServerAnswers,
+    }),
     onNotificationActivated: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

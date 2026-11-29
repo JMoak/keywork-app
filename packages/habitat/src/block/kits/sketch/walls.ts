@@ -98,7 +98,7 @@ function paintWall(brush: Brush, wall: Wall, w: number, h: number): void {
   if (wall.tower > 0) tower(brush, wall, w, band);
   for (let storey = 1; storey < wall.storeys; storey += 1) {
     const y = h - (storey + 1) * wall.storeyHeight + 5;
-    if (wall.piers) lightColumns(brush, wall, y - 1, w);
+    if (wall.piers) lightColumns(brush, wall, y - 1, w, storey);
     else if (wall.ribbon) ribbon(brush, wall, 4, y + 1, w - 8);
     else {
       window(brush, wall, 5, y);
@@ -335,14 +335,16 @@ function pilasters(brush: Brush, wall: Wall, w: number, h: number): void {
   r(w - 4, h - 3, 4, 1, "trim");
 }
 
-function lightColumns(brush: Brush, wall: Wall, y: number, w: number): void {
+// A workshop at work lights every other column, offset storey by storey: every window lit read as
+// a wall of light.
+function lightColumns(brush: Brush, wall: Wall, y: number, w: number, storey: number): void {
   const r = brush.rect;
   const columns = columnsOf(w);
-  const glass = wall.lit ? wall.lightColour : "glass";
   for (let column = 0; column < columns.count; column += 1) {
     const x = columns.offset + column * pierColumn;
-    r(x, y, 2, 10, glass);
-    if (wall.lit) r(x, y, 2, 1, wall.lightHigh);
+    const on = wall.lit && (columns.count < 2 || (column + storey) % 2 === 0);
+    r(x, y, 2, 10, on ? wall.lightColour : "glass");
+    if (on) r(x, y, 2, 1, wall.lightHigh);
     else r(x, y, 1, 1, "glint");
     r(x, y + 5, 2, 1, wall.base);
   }

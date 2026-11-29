@@ -1,0 +1,317 @@
+.kw-stead-porch-card {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  row-gap: 0.3rem;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  color: var(--kw-text-mid);
+  background: var(--kw-panel);
+  border: 1px solid var(--kw-border-focus);
+  border-radius: 0.3rem;
+  transform-origin: var(--kw-rise-from, 50% 100%);
+  animation: kw-stead-porch-rise var(--kw-tempo-settle, 0s) both;
+  cursor: default;
+  user-select: none;
+}
+
+.kw-stead-porch-card:focus {
+  outline: none;
+}
+
+@keyframes kw-stead-porch-rise {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+}
+
+.kw-stead-porch-mark {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.kw-stead-porch-mark:focus-visible {
+  outline: 2px solid var(--kw-border-focus);
+  outline-offset: -2px;
+}
+
+.kw-stead-quiet {
+  width: 320px;
+  max-width: calc(100% - 12px);
+}
+
+.kw-stead-away {
+  width: 360px;
+  max-width: calc(100% - 12px);
+}
+
+.kw-stead-store {
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-width: calc(100% - 12px);
+}
+
+.kw-stead-store > * {
+  flex: none;
+}
+
+.kw-stead-away-waited.kw-stead-store-shelf {
+  flex: 0 1 auto;
+  grid-template-columns: max-content minmax(0, 1fr);
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--kw-border) transparent;
+}
+
+.kw-stead-store-files {
+  color: var(--kw-text-mid);
+  overflow-wrap: anywhere;
+}
+
+.kw-stead-store-work {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.kw-stead-store-facts {
+  color: var(--kw-text-dim);
+}
+
+.kw-stead-quiet-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1ch;
+  white-space: nowrap;
+}
+
+.kw-stead-quiet-row > span:first-child {
+  color: var(--kw-text);
+}
+
+.kw-stead-quiet-span {
+  justify-content: flex-end;
+  gap: 2ch;
+}
+
+.kw-stead-quiet-notes {
+  flex-wrap: wrap;
+  row-gap: 0.2rem;
+}
+
+.kw-stead-quiet-times {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 1ch;
+  margin-left: auto;
+}
+
+.kw-stead-quiet-acts {
+  justify-content: flex-start;
+  gap: 2ch;
+}
+
+.kw-stead-quiet-done {
+  margin-left: auto;
+}
+
+.kw-stead-quiet-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4ch;
+}
+
+.kw-stead-quiet-time kbd {
+  font: inherit;
+  color: var(--kw-text-dim);
+}
+
+.kw-stead-quiet-time input {
+  box-sizing: content-box;
+  width: 5ch;
+  padding: 0 0.3ch;
+  font: inherit;
+  color: var(--kw-text);
+  background: var(--kw-background);
+  border: 1px solid var(--kw-border);
+  border-radius: 0.2rem;
+  color-scheme: inherit;
+}
+
+.kw-stead-quiet-steps {
+  display: inline-flex;
+  flex-direction: column;
+  align-self: center;
+  visibility: hidden;
+  line-height: 0.6;
+}
+
+.kw-stead-quiet-time:hover .kw-stead-quiet-steps,
+.kw-stead-quiet-time:focus-within .kw-stead-quiet-steps {
+  visibility: visible;
+}
+
+.kw-stead-quiet-steps button {
+  margin: 0;
+  padding: 0 0.2ch;
+  font: inherit;
+  line-height: inherit;
+  color: var(--kw-text-dim);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.kw-stead-quiet-steps button:hover {
+  color: var(--kw-text);
+}
+
+.kw-stead-quiet-time input:focus-visible {
+  outline: 1px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+
+.kw-stead-quiet-said {
+  margin: 0;
+  color: var(--kw-text);
+  white-space: normal;
+}
+
+.kw-stead-away-heading {
+  color: var(--kw-text);
+  font-weight: inherit;
+}
+
+.kw-stead-away-waited {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  column-gap: 1.5ch;
+  row-gap: 0.15rem;
+  max-height: 12lh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.kw-stead-away-waited li {
+  display: contents;
+}
+
+.kw-stead-away-who,
+.kw-stead-away-waited time,
+.kw-stead-away-folded {
+  color: var(--kw-text-dim);
+}
+
+.kw-stead-away-what {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  color: var(--kw-text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+}
+
+button.kw-stead-away-what {
+  cursor: pointer;
+}
+
+button.kw-stead-away-what:hover {
+  text-decoration: underline;
+}
+
+button.kw-stead-away-what:focus-visible {
+  outline: 1px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+
+.kw-stead-away-folded,
+.kw-stead-away-acts {
+  margin: 0;
+}
+
+.kw-stead-away-acts {
+  display: flex;
+  gap: 2ch;
+}
+
+@media (forced-colors: active) {
+  .kw-stead-porch-card {
+    forced-color-adjust: none;
+    color: CanvasText;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+}
+
+.kw-stead-upkeep-sentence,
+.kw-stead-upkeep-refused {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kw-stead-upkeep-refused {
+  color: var(--kw-error);
+}
+
+.kw-stead-upkeep-detail {
+  color: var(--kw-text-dim);
+  font-size: 0.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kw-stead-upkeep-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 0.5ch;
+  font: inherit;
+  color: var(--kw-text);
+  background: var(--kw-background);
+  border: 1px solid var(--kw-border);
+}
+
+.kw-stead-upkeep-field:focus-visible {
+  outline: none;
+  border-color: var(--kw-border-focus);
+}
+
+.kw-stead-upkeep-models {
+  display: grid;
+}
+
+.kw-stead-upkeep-model {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kw-stead-upkeep-model[aria-pressed="true"] {
+  color: var(--kw-text);
+  background: var(--kw-panel-lift);
+  box-shadow: inset 2px 0 0 var(--kw-accent);
+}
+
+.kw-stead-upkeep[data-sending] .kw-stead-answers {
+  opacity: 0.6;
+}

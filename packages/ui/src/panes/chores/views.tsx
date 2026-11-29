@@ -1,6 +1,9 @@
 import { For, type JSX, Match, Show, Switch } from "solid-js";
+import { KeyAct } from "../../chrome/key-act.tsx";
+import type { KeeperNotifications } from "../../shell/notifications.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { ConfirmLine, keepInView } from "../overview/rows.tsx";
+import { QuietCard } from "../stead/block/quiet-card.tsx";
 import {
   acceptHeading,
   acceptQuestion,
@@ -24,7 +27,6 @@ import {
   runsHeading,
   settingsLine,
   settingsPointer,
-  settingsUnservedLine,
   toolsWords,
   triggerWords,
   wakeWords,
@@ -41,7 +43,6 @@ import {
   type GrantsView,
   heldOnGrants,
   isOn,
-  type NotificationSettings,
   type RunRow,
 } from "./wire.ts";
 
@@ -199,17 +200,43 @@ export function AcceptCard(props: AcceptCardProps) {
 }
 
 export interface SettingsFooterProps {
-  readonly settings: NotificationSettings | undefined;
+  readonly notifications: KeeperNotifications | undefined;
+  readonly chord: string;
+  readonly setting: boolean;
+  onSetting(open: boolean): void;
 }
 
 export function SettingsFooter(props: SettingsFooterProps) {
   return (
     <footer class="kw-chores-settings">
-      <p>{props.settings === undefined ? settingsUnservedLine : settingsLine(props.settings)}</p>
+      <Show when={props.notifications?.settings()}>
+        {(settings) => (
+          <div class="kw-chores-quiet" data-native-activation>
+            <KeyAct
+              label={settingsLine(settings())}
+              chord={props.chord}
+              pressed={props.setting}
+              onPress={() => props.onSetting(!props.setting)}
+            />
+            <Show when={props.setting}>
+              <QuietCard
+                settings={settings()}
+                seat={inTheFooter}
+                change={(change) =>
+                  props.notifications?.change(change) ?? Promise.resolve(undefined)
+                }
+                close={() => props.onSetting(false)}
+              />
+            </Show>
+          </div>
+        )}
+      </Show>
       <p>{settingsPointer}</p>
     </footer>
   );
 }
+
+const inTheFooter = { position: "static", "--kw-rise-from": "0% 0%" };
 
 interface RowShellProps {
   readonly cursor: boolean;

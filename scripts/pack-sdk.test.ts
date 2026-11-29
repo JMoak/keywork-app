@@ -42,6 +42,7 @@ describe("the SDK release asset", () => {
     contract: "1.27",
     electron: "45.2.3",
     mover: "0.1.0",
+    helper: "0.1.0",
   };
 
   it("is named by its checksum beside a sha256sum-compatible checksum file", () => {

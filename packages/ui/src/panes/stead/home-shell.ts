@@ -34,6 +34,7 @@ export function homeShell(
     ...(surface.companion !== undefined && { companion: surface.companion }),
     ...(surface.creatureNames !== undefined && { creatureNames: surface.creatureNames }),
     ...(surface.needsYou !== undefined && { needsYou: surface.needsYou }),
+    ...(surface.notifications !== undefined && { notifications: surface.notifications }),
     ...(surface.drafts !== undefined && { drafts: surface.drafts }),
     ...(surface.steadPlaces !== undefined && { steadPlaces: surface.steadPlaces }),
     currentSession: () => undefined,

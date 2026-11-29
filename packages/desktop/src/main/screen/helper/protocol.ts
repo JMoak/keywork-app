@@ -10,16 +10,24 @@ export const helperRefusals = [
   "expired",
   "version",
   "malformed",
+  "display",
+  "access",
+  "rate",
+  "blocked",
 ] as const;
 
 export type HelperRefusal = (typeof helperRefusals)[number];
 
-export interface HelperDisplay {
+export interface HelperRect {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+}
+
+export interface HelperDisplay extends HelperRect {
   readonly scaleFactor: number;
+  readonly physical?: HelperRect | undefined;
 }
 
 export interface HelperGrant {
@@ -154,11 +162,18 @@ function isPointer(message: Fields): boolean {
 }
 
 function isDisplay(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
+  if (!isRect(value)) return false;
   const display = value as Fields;
-  return ["x", "y", "width", "height", "scaleFactor"].every((field) =>
-    isFiniteNumber(display[field]),
+  return (
+    isFiniteNumber(display.scaleFactor) &&
+    (display.physical === undefined || isRect(display.physical))
   );
+}
+
+function isRect(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const rect = value as Fields;
+  return ["x", "y", "width", "height"].every((field) => isFiniteNumber(rect[field]));
 }
 
 function isText(value: unknown): value is string {

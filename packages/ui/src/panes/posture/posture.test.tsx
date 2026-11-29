@@ -102,7 +102,7 @@ describe("the trust setup pane", () => {
     const { container } = mount(postureShell());
     await settle();
     expect(container.querySelector(".kw-ov-head-lead")?.textContent).toBe(
-      "the whole posture · keywork 0.2.0",
+      "the whole posture · engine 0.2.0",
     );
     expect(container.querySelector(".kw-ov-head-detail")?.textContent).toBe(
       "y accepts · n declines · a accepts the rest",

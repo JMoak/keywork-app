@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import { matchesTyped, typedAfter } from "../../shell/models.ts";
 import { keepInView } from "../overview/rows.tsx";
 import "./conversation.css";
 
@@ -20,6 +21,9 @@ export type ControlAsk =
       readonly label: string;
       readonly hint: string;
       readonly options: readonly PickOption[];
+      readonly reason?: string | undefined;
+      readonly first?: true | undefined;
+      readonly narrows?: true | undefined;
     };
 
 export interface ConfirmItem {
@@ -205,24 +209,41 @@ function PickAsk(props: {
   onAnswer: (key: string) => void;
   onDismiss: () => void;
 }) {
-  const [at, setAt] = createSignal(props.ask.options.length - 1);
+  const [typed, setTyped] = createSignal("");
+  const options = createMemo(() => optionsMatching(props.ask.options, typed()));
+  const [at, setAt] = createSignal(props.ask.first ? 0 : props.ask.options.length - 1);
   let picker: HTMLDivElement | undefined;
   onMount(() => picker?.focus());
 
   const step = (by: number): void => {
-    setAt((index) => Math.min(props.ask.options.length - 1, Math.max(0, index + by)));
+    setAt((index) => Math.min(options().length - 1, Math.max(0, index + by)));
   };
   const choose = (index: number): void => {
-    const option = props.ask.options[index];
+    const option = options()[index];
     if (option !== undefined) props.onAnswer(option.key);
+  };
+  const narrow = (text: string): void => {
+    setTyped(text);
+    setAt(0);
+  };
+  const narrowedBy = (key: string): boolean => {
+    const text = props.ask.narrows ? typedAfter(typed(), key) : undefined;
+    if (text === undefined) return false;
+    narrow(text);
+    return true;
+  };
+  const answeredBy = (key: string): boolean => {
+    if (key === "ArrowUp" || key === "k") step(-1);
+    else if (key === "ArrowDown" || key === "j") step(1);
+    else if (key === "Enter") choose(at());
+    else if (key === "Escape" && typed() !== "") narrow("");
+    else if (key === "Escape") props.onDismiss();
+    else return false;
+    return true;
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key === "ArrowUp" || event.key === "k") step(-1);
-    else if (event.key === "ArrowDown" || event.key === "j") step(1);
-    else if (event.key === "Enter") choose(at());
-    else if (event.key === "Escape") props.onDismiss();
-    else return;
+    if (!narrowedBy(event.key) && !answeredBy(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -236,8 +257,16 @@ function PickAsk(props: {
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
+      <Show when={props.ask.reason}>
+        {(reason) => <span class="kw-controls-reason">{reason()}</span>}
+      </Show>
+      <Show when={typed() !== ""}>
+        <span class="kw-controls-typed" role="status">
+          {options().length === 0 ? nothingMatches(typed()) : typed()}
+        </span>
+      </Show>
       <ol class="kw-controls-options">
-        <For each={props.ask.options}>
+        <For each={options()}>
           {(option, index) => (
             <li ref={(row) => keepInView(row, () => index() === at())}>
               <button
@@ -260,6 +289,14 @@ function PickAsk(props: {
       <span class="kw-controls-hint">{props.ask.hint}</span>
     </div>
   );
+}
+
+export function nothingMatches(typed: string): string {
+  return `nothing matches ${typed}`;
+}
+
+function optionsMatching(options: readonly PickOption[], typed: string): readonly PickOption[] {
+  return options.filter((option) => matchesTyped(option.text, typed));
 }
 
 function choicesMatching(choices: readonly string[], needle: string): readonly string[] {

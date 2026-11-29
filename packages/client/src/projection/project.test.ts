@@ -412,8 +412,16 @@ describe("a creature's report lines", () => {
       });
     const lines = (state: ReturnType<typeof project>) =>
       state.entries.flatMap((entry) => (entry.kind === "notice" ? [entry.text] : []));
-    expect(lines(projectAll(emptyProjection, [report("s1")]))).toEqual([crateDeliveredLine]);
-    expect(lines(projectAll(emptyProjection, [report("s1", true)]))).toEqual([crateDeliveredLine]);
+    const finished = (delivery: string | null) =>
+      at("turn.completed", {
+        message: { role: "assistant", parts: [{ type: "text", text: "I wrote the list." }] },
+        usage: { inputTokens: 1, outputTokens: 1 },
+        delivery,
+      });
+    const after = (delivery: string | null) => projectAll(emptyProjection, [finished(delivery)]);
+    expect(lines(project(after("d1"), report("s1")))).toEqual([crateDeliveredLine]);
+    expect(lines(project(after(null), report("s1")))).toEqual([]);
+    expect(lines(projectAll(emptyProjection, [report("s1", true)]))).toEqual([]);
     expect(lines(projectAll(emptyProjection, [report("thread-2")]))).toEqual([
       "I wrote the five largest files to notes/largest.md.",
     ]);

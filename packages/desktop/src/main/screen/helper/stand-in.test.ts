@@ -98,7 +98,9 @@ describe("the input helper stand-in, as a process", () => {
     port.input({ kind: "key", grantId: "g1", seq: 1, code: "KeyA", down: true });
     await until(() => replies.some((reply) => reply.kind === "refused"));
     expect(replies).toContainEqual({ v, kind: "refused", seq: 1, reason: "no-grant" });
-    expect(await port.grant({ grantId: "g1", expiresAt: Date.now() + 60_000, display })).toBe(true);
+    expect(await port.grant({ grantId: "g1", expiresAt: Date.now() + 60_000, display })).toEqual({
+      granted: true,
+    });
     port.input({ kind: "key", grantId: "g1", seq: 2, code: "ShiftLeft", down: true });
     port.input({ kind: "ptr", grantId: "g1", seq: 1, action: "move", x: 0.5, y: 0.5 });
     port.input({
