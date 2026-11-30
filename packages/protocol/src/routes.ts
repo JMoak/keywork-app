@@ -27,7 +27,7 @@ import { placementsReportBody, showAnswerBody, showOpeningBody, showRoutes } fro
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.16.0";
+export const protocolVersion = "0.16.1";
 
 export const contractVersion = "1.42";
 
