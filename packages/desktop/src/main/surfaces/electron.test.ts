@@ -61,12 +61,16 @@ interface StandIn extends EventEmitter {
   sent: Array<[string, unknown]>;
   native: BrowserWindow;
   contents: WebContents;
+  ignoresMouse: boolean;
   events(): SurfaceEvent[];
   moveTo(x: number, y: number): void;
 }
 
 function standIn(id: number, contentBounds = { x: 107, y: 131, width: 886, height: 562 }): StandIn {
   let bounds = { x: 100, y: 100, width: 900, height: 600 };
+  let visible = true;
+  let opacity = 1;
+  let focusable = true;
   const window = new EventEmitter() as StandIn;
   const contents = Object.assign(new EventEmitter(), {
     id: id * 10,
@@ -79,6 +83,7 @@ function standIn(id: number, contentBounds = { x: 107, y: 131, width: 886, heigh
     id,
     calls: [],
     sent: [],
+    ignoresMouse: false,
     webContents: contents,
     getBounds: () => bounds,
     getContentBounds: () => contentBounds,
@@ -92,11 +97,34 @@ function standIn(id: number, contentBounds = { x: 107, y: 131, width: 886, heigh
     setPosition: (x: number, y: number) => window.moveTo(x, y),
     setBackgroundColor: () => undefined,
     setTitle: () => undefined,
-    show: () => void window.calls.push("show"),
-    showInactive: () => void window.calls.push("showInactive"),
-    hide: () => void window.calls.push("hide"),
+    show: () => {
+      window.calls.push("show");
+      visible = true;
+      window.emit("show");
+    },
+    showInactive: () => {
+      window.calls.push("showInactive");
+      visible = true;
+      window.emit("show");
+    },
+    hide: () => {
+      window.calls.push("hide");
+      visible = false;
+    },
+    getOpacity: () => opacity,
+    setOpacity: (next: number) => {
+      opacity = next;
+    },
+    isFocusable: () => focusable,
+    setFocusable: (next: boolean) => {
+      focusable = next;
+    },
+    setSkipTaskbar: () => undefined,
+    setIgnoreMouseEvents: (ignore: boolean) => {
+      window.ignoresMouse = ignore;
+    },
     focus: () => void window.calls.push("focus"),
-    isVisible: () => true,
+    isVisible: () => visible,
     isMaximized: () => false,
     isMinimized: () => false,
     isDestroyed: () => false,
@@ -241,6 +269,41 @@ describe("a pane window's own events", () => {
 });
 
 describe("the port's handlers", () => {
+  it("keeps unused Windows panes inert if shown unexpectedly, including after returning to the pool", async () => {
+    const console = standIn(1);
+    const child = standIn(2);
+    const surfaces = startElectronSurfaces(seams);
+    expect(surfaces.door.windowOptions(console.contents)).toMatchObject({
+      opacity: 0,
+      focusable: false,
+    });
+    surfaces.door.adopt(console.contents, child.native, "kw-surface:1");
+    const parked = () => {
+      expect(child.native.getOpacity()).toBe(0);
+      expect(child.native.isFocusable()).toBe(false);
+      expect(child.ignoresMouse).toBe(true);
+      child.native.show();
+      expect(child.native.isVisible()).toBe(false);
+    };
+    parked();
+    await asked(surfaceChannels.show, fromThePageOf(console), {
+      id: "kw-surface:1",
+      bounds: { x: 50, y: 50, width: 800, height: 600 },
+      backdrop: "paper",
+      title: "stead",
+      origin: "keeper",
+      focus: true,
+      follows: false,
+    });
+    expect(child.native.isVisible()).toBe(true);
+    expect(child.native.getOpacity()).toBe(1);
+    expect(child.native.isFocusable()).toBe(true);
+    expect(child.ignoresMouse).toBe(false);
+    await asked(surfaceChannels.hide, fromThePageOf(console), "kw-surface:1");
+    parked();
+    surfaces.dispose();
+  });
+
   it("answer the app's own page with the desk around its console", async () => {
     const console = standIn(1);
     startElectronSurfaces(seams);

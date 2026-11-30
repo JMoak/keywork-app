@@ -76,6 +76,30 @@ describe("the everyday front door", () => {
     door.dispose();
   });
 
+  it("repeated presses while the stead is opening share one pane that can still be put away", async () => {
+    const door = frontDoor();
+    const page = render(() => <CompanionPage port={door.loop.port} host={quietPageHost()} />);
+    await settled();
+    const control = page.getByRole("button", { name: /^stead/ });
+
+    fireEvent.click(control);
+    fireEvent.click(control);
+    await settled();
+
+    expect(door.desk.stood).toHaveLength(1);
+    expect(control.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(control);
+    await settled();
+    expect(door.desk.seams.tiler.outside()).toHaveLength(0);
+    expect(control.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(control);
+    await settled();
+    expect(door.desk.stood).toHaveLength(2);
+    expect(control.getAttribute("aria-pressed")).toBe("true");
+    door.dispose();
+  });
+
   it("stands the team in the order the town raised it and shows what each is up to, the one that needs him marked first", async () => {
     const door = frontDoor({
       rows: [

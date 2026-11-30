@@ -108,11 +108,14 @@ function surfaceDoor(seams: ElectronSurfaceSeams, service: SurfaceService): Surf
     windowOptions: (opener) => {
       const parent = BrowserWindow.fromWebContents(opener);
       if (parent === null || !placesWindows(seams)) return undefined;
-      return surfaceWindowOptions({
-        parent,
-        backdrop: service.backdrop() ?? seams.backdrop,
-        title: app.getName(),
-      });
+      return {
+        ...surfaceWindowOptions({
+          parent,
+          backdrop: service.backdrop() ?? seams.backdrop,
+          title: app.getName(),
+        }),
+        ...(seams.platform === "win32" ? { opacity: 0, focusable: false } : {}),
+      };
     },
     adopt: (opener, child, frameName) => {
       const parent = BrowserWindow.fromWebContents(opener);
@@ -177,9 +180,7 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
     setBackgroundColor: (color) => window.setBackgroundColor(color),
     setTitle: (title) => window.setTitle(title),
     setZoomFactor: (factor) => contents.setZoomFactor(factor),
-    show: () => window.show(),
-    showInactive: () => window.showInactive(),
-    hide: () => window.hide(),
+    ...surfaceVisibility(window, platform),
     focus: () => window.focus(),
     isVisible: () => window.isVisible(),
     isMaximized: () => window.isMaximized(),
@@ -192,6 +193,44 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
     },
     onCloseRequested: (listener) => void window.on("close", listener),
   };
+}
+
+function surfaceVisibility(
+  window: BrowserWindow,
+  platform: NodeJS.Platform,
+): Pick<SurfaceWindowLike, "show" | "showInactive" | "hide"> {
+  if (platform !== "win32") {
+    return {
+      show: () => window.show(),
+      showInactive: () => window.showInactive(),
+      hide: () => window.hide(),
+    };
+  }
+  let showing = false;
+  const park = (): void => {
+    window.setOpacity(0);
+    window.setIgnoreMouseEvents(true);
+    window.setFocusable(false);
+  };
+  const hide = (): void => {
+    showing = false;
+    park();
+    window.hide();
+  };
+  const show = (active: boolean): void => {
+    showing = true;
+    window.setFocusable(true);
+    window.setSkipTaskbar(true);
+    window.setIgnoreMouseEvents(false);
+    if (active) window.show();
+    else window.showInactive();
+    window.setOpacity(1);
+  };
+  park();
+  window.on("show", () => {
+    if (!showing) hide();
+  });
+  return { show: () => show(true), showInactive: () => show(false), hide };
 }
 
 // The helper names a window by its handle in hexadecimal; Electron hands the handle over as the

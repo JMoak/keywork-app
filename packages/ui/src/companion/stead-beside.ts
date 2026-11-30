@@ -49,6 +49,7 @@ export function createSteadBeside(seams: SteadBesideSeams): SteadBeside {
   const { tiler, outside } = seams;
   const [revealed, setRevealed] = createSignal<Revealed>();
   const askedAway = new Set<() => void>();
+  let opening: Promise<void> | undefined;
 
   const standingOutside = (): PaneId | undefined =>
     tiler.outside().find((entry) => entry.spec.kind === steadName)?.id;
@@ -74,7 +75,7 @@ export function createSteadBeside(seams: SteadBesideSeams): SteadBeside {
     return desk === undefined ? undefined : seatBeside(desk, beside);
   };
 
-  const reveal = async (creature: string | undefined, beside: ScreenRect): Promise<void> => {
+  const open = async (creature: string | undefined, beside: ScreenRect): Promise<void> => {
     const already = standingOutside();
     if (already !== undefined) {
       setRevealed({ pane: already, opened: false });
@@ -97,6 +98,13 @@ export function createSteadBeside(seams: SteadBesideSeams): SteadBeside {
     if (pane === undefined) return;
     setRevealed({ pane, opened: true });
     pointAt(pane, creature);
+  };
+
+  const reveal = (creature: string | undefined, beside: ScreenRect): Promise<void> => {
+    opening ??= open(creature, beside).finally(() => {
+      opening = undefined;
+    });
+    return opening;
   };
 
   const putAway = async (takeKeyboardBack: () => Promise<void>): Promise<boolean> => {
