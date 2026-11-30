@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { hostLimitation, installStep, noWorkshopsServed } from "./copy.ts";
+import { refusalFactsSchema, refusalWords } from "../panes/workshop/sealing.ts";
+import { hostLimitation, noWorkshopsServed } from "./copy.ts";
 
 export const substrates = ["sbx", "host"] as const;
 
@@ -14,12 +15,12 @@ export interface WorkshopSupport {
   readonly served: boolean;
   readonly substrates: readonly Substrate[];
   readonly detail: string | undefined;
+  readonly notSealedBecause?: string | undefined;
 }
 
 export interface WorkshopChoice {
   readonly substrate: Substrate;
   readonly limitation: string | undefined;
-  readonly installStep: string | undefined;
 }
 
 export function workshopSupportOf(reading: ServerReading): WorkshopSupport {
@@ -46,11 +47,19 @@ export function substrateReportServed(reading: ServerReading): boolean {
 
 function supportFromReport(rows: readonly SubstrateRow[]): WorkshopSupport {
   const supported = new Set<string>(rows.filter((row) => row.supported).map((row) => row.kind));
+  const sealed = rows.find((row) => row.kind === "sbx");
   return {
     served: true,
     substrates: substrates.filter((kind) => supported.has(kind)),
     detail: undefined,
+    notSealedBecause: sealed === undefined ? undefined : notSealedBecause(sealed),
   };
+}
+
+function notSealedBecause(row: SubstrateRow): string | undefined {
+  const facts = refusalFactsSchema.safeParse(row);
+  if (row.supported || !facts.success || facts.data.code === "sbx-missing") return undefined;
+  return refusalWords({ ...facts.data, error: typeof row.reason === "string" ? row.reason : "" });
 }
 
 const substrateRowSchema = z.object({ kind: z.string(), supported: z.boolean() }).loose();
@@ -62,13 +71,10 @@ const reportSchema = z.object({
 });
 
 export function workshopChoiceOf(support: WorkshopSupport): WorkshopChoice {
-  if (support.substrates.includes("sbx")) {
-    return { substrate: "sbx", limitation: undefined, installStep: undefined };
-  }
+  if (support.substrates.includes("sbx")) return { substrate: "sbx", limitation: undefined };
   return {
     substrate: "host",
     limitation: support.served ? hostLimitation : noWorkshopsServed(support.detail),
-    installStep,
   };
 }
 

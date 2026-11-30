@@ -1,5 +1,9 @@
 import { CreatureProjectRefusal, type ServerFeed } from "@keywork-app/client";
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { holdSessionWait } from "../../shell/session-waits.ts";
+import { folderName } from "../workshop/copy.ts";
+import { followRaiseLine } from "../workshop/raise-follow.ts";
+import { type ShareCode, shareWords } from "../workshop/sealing.ts";
 import type {
   CreatureDiscussionDraft,
   CreatureProjectActivity,
@@ -39,6 +43,14 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
   const [notice, setNotice] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const [retry, setRetry] = createSignal<ProjectRequest>();
+  const sharing = followRaiseLine(props.feed, () => props.creature.slug);
+  const [started, setStarted] = createSignal<string>();
+  createEffect(() => {
+    const session = started();
+    const line = sharing();
+    if (session === undefined) return;
+    holdSessionWait(session, line?.tone === "live" ? line.text : undefined);
+  });
   const active = () => scope.activeProject();
   const binding = () => projects()?.find((project) => project.project === active()?.workspace);
   const source = () => {
@@ -91,6 +103,7 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
       await operation();
     } catch (cause) {
       setNotice(projectFailure(cause, failure));
+      if (neverShared(cause)) setRetry(undefined);
     } finally {
       setBusy(false);
     }
@@ -107,6 +120,7 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
           : await scope.projects.discuss(slug, workspace, request.draft);
       setRetry(undefined);
       setText("");
+      if (request.kind === "thread") setStarted(session.session);
       scope.openSession(session);
       void refetch();
     }, "Could not send the message. Retry to use the same request.");
@@ -140,6 +154,13 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
 
   return (
     <section class="kw-stead-projects" aria-label="creature and project" data-native-activation>
+      <Show when={sharing()}>
+        {(line) => (
+          <p role="status" data-tone={line().tone}>
+            {line().text}
+          </p>
+        )}
+      </Show>
       <div class="kw-stead-project-actions">
         <button type="button" disabled={busy()} onClick={() => void openHome()}>
           Open {props.creature.name}’s conversation
@@ -175,7 +196,7 @@ export function CreatureProjectControls(props: CreatureProjectControlsProps) {
             }
           >
             <div class="kw-stead-project-actions">
-              <strong>{project().label}</strong>
+              <strong title={project().label}>{folderName(project().label)}</strong>
               <Show
                 when={binding()}
                 fallback={
@@ -278,8 +299,23 @@ type ProjectRequest =
       readonly draft: CreatureDiscussionDraft;
     };
 
+// A folder that may never be shared into a sealed workshop: the same words the workshop pane uses,
+// and nothing to retry, since asking again cannot change it.
+function neverShared(cause: unknown): boolean {
+  return cause instanceof CreatureProjectRefusal && shareCodeOf(cause.code) !== undefined;
+}
+
+function shareCodeOf(code: string | undefined): ShareCode | undefined {
+  return code === "share-root" || code === "share-home" || code === "share-state"
+    ? code
+    : undefined;
+}
+
 function projectFailure(cause: unknown, fallback: string): string {
   if (!(cause instanceof CreatureProjectRefusal)) return fallback;
+  const share = shareCodeOf(cause.code);
+  if (share !== undefined)
+    return `Its sealed workshop cannot work in this folder: ${shareWords[share]}.`;
   switch (cause.code) {
     case "untrusted-project":
       return "This project must be open and trusted before your creature can work there.";

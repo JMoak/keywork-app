@@ -38,17 +38,23 @@ export interface CreaturePromise {
   repairs: readonly RepairEpisode[];
 }
 
-export type PromiseChoiceId = "retry" | "model" | "off";
+export type PromiseChoiceId = "retry" | "model" | "off" | "remake" | "allow" | "refuse";
 
 export type PromiseChoice =
   | { id: "retry"; label: string }
   | { id: "model"; label: string; models: readonly ModelCandidate[] }
-  | { id: "off"; label: string };
+  | { id: "off"; label: string }
+  | { id: "remake"; label: string }
+  | { id: "allow"; label: string }
+  | { id: "refuse"; label: string };
 
 export interface PromiseQuestionAbout {
   chores: readonly string[];
   conversation: boolean;
   model: ModelCandidate | null;
+  workshop?: string | null | undefined;
+  host?: string | null | undefined;
+  sends?: boolean | null | undefined;
 }
 
 export interface PromiseQuestion {

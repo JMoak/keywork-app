@@ -6,7 +6,7 @@ import {
   bubbleLine,
   type Telling,
   timeWord,
-  trimmedFromTheLeft,
+  trimmedAtTheEnd,
   whatAreYouDoing,
 } from "./copy.ts";
 
@@ -15,16 +15,16 @@ const noon = Date.UTC(2026, 10, 5, 12, 0, 0);
 const at = (minutesBefore: number): string => new Date(noon - minutesBefore * 60_000).toISOString();
 
 describe("the stead's words", () => {
-  it("speaks the fixed bubble vocabulary and trims a long command from the left", () => {
+  it("speaks the fixed bubble vocabulary and cuts a long command at its end", () => {
     expect(askLine("edit", "src/a.ts")).toBe("asks to edit src/a.ts");
-    expect(askLine("write", "")).toBe("asks to edit a file");
+    expect(askLine("write", "")).toBe("asks to write a file");
     expect(askLine("bash", "bun test")).toBe("asks to run bun test");
     expect(askLine("github__create_issue", "x")).toBe("question");
     const long = `bun x vitest run ${"packages/".repeat(6)}a.test.ts`;
-    const trimmed = trimmedFromTheLeft(long);
+    const trimmed = trimmedAtTheEnd(long);
     expect(trimmed.length).toBe(40);
-    expect(trimmed.startsWith("…")).toBe(true);
-    expect(trimmed.endsWith("a.test.ts")).toBe(true);
+    expect(trimmed.startsWith("bun x vitest run packages/")).toBe(true);
+    expect(trimmed.endsWith("…")).toBe(true);
     expect(bubbleLine(thread({ failure: { at: at(1), eventId: 1, message: "boom" } }))).toBe(
       "blocked",
     );

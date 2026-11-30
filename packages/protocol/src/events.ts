@@ -33,7 +33,7 @@ import type { RoutineChecked, RoutineFinished, RoutineFired, RoutineNeeds } from
 import type { SceneChange } from "./scenes.ts";
 import type { CompactionEntry } from "./sessions.ts";
 import type { ShowArranged, ShowChanged, ShowProposed, ShowSettled } from "./show.ts";
-import type { WorkshopChange } from "./workshops.ts";
+import type { WorkshopChange, WorkshopRaise } from "./workshops.ts";
 import type { SurfaceKind } from "./workspace.ts";
 
 export const engineEventTypes = [
@@ -89,6 +89,7 @@ export const serverEventTypes = [
   "routine.needs",
   "routine.checked",
   "workshop.changed",
+  "workshop.raising",
   "models.changed",
   "mesh.listener",
   "mesh.pairing",
@@ -157,6 +158,7 @@ export interface ServerPayloads {
   "routine.needs": RoutineNeeds;
   "routine.checked": RoutineChecked;
   "workshop.changed": WorkshopChange;
+  "workshop.raising": WorkshopRaise;
   "models.changed": ModelsChanged;
   "mesh.listener": MeshListenerChange;
   "mesh.pairing": MeshPairingChange;

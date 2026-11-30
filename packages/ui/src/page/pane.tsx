@@ -49,7 +49,7 @@ import { type DisplayRun, displayRunLine, displayRuns } from "./display-run.ts";
 import { followTail, type TailFollow } from "./follow.ts";
 import { LedgerLine, type LedgerVerbs, ledgerFacts, markText } from "./ledger.tsx";
 import { Markdown } from "./markdown.tsx";
-import { answerLine, originLabel } from "./origin.ts";
+import { answerLine, originLabel, reachLine } from "./origin.ts";
 import "./page.css";
 
 export type AskAnswerHandler = (
@@ -80,6 +80,7 @@ export interface ConversationPaneProps {
   tailRef?: ((tail: TailFollow) => void) | undefined;
   onResend?: ((prompt: string) => void) | undefined;
   untrusted?: boolean | undefined;
+  waiting?: string | undefined;
 }
 
 export type Voice = "user" | "agent" | "machine" | "summary" | "blank";
@@ -131,6 +132,10 @@ export function ConversationPane(props: ConversationPaneProps) {
   const closingAt = createMemo(
     () => new Map((props.ledger?.turns ?? []).map((turn) => [turn.end, turn])),
   );
+  const closing = (index: number): TurnLedger | undefined =>
+    props.waiting !== undefined && index === props.projection.entries.length - 1
+      ? undefined
+      : closingAt().get(index);
   let scroller: HTMLElement | undefined;
   let transcript: HTMLOListElement | undefined;
   let tail: TailFollow | undefined;
@@ -192,7 +197,7 @@ export function ConversationPane(props: ConversationPaneProps) {
                   callAnswered={callAnsweredBy(props.projection.entries, entry())}
                 />
               </Show>
-              <Show when={closingAt().get(index)}>
+              <Show when={closing(index)}>
                 {(turn) => (
                   <TurnClose
                     turn={turn()}
@@ -206,10 +211,14 @@ export function ConversationPane(props: ConversationPaneProps) {
             </>
           )}
         </Index>
-        <Show when={awaitingTheModel(props.projection)}>
-          <Row voice="agent" streaming>
-            <p class="kw-working">{workingLine}</p>
-          </Row>
+        <Show
+          when={props.waiting ?? (awaitingTheModel(props.projection) ? workingLine : undefined)}
+        >
+          {(line) => (
+            <Row voice="agent" streaming>
+              <p class="kw-working">{line()}</p>
+            </Row>
+          )}
         </Show>
       </ol>
       <Show when={behind()}>
@@ -516,14 +525,24 @@ interface PromptRowProps {
 
 function PromptRow(props: PromptRowProps) {
   const answer = () => (props.user.origin?.kind === "answer" ? props.user.origin : undefined);
+  const reach = () => (props.user.origin?.kind === "reach" ? props.user.origin : undefined);
   return (
-    <Show when={answer()} fallback={<PromptWords {...props} />}>
-      {(given) => (
-        <Row voice="user" replay={props.user.replay}>
-          <p class="kw-user kw-user-answer">{answerLine(given(), props.callAnswered)}</p>
-        </Row>
-      )}
-    </Show>
+    <Switch fallback={<PromptWords {...props} />}>
+      <Match when={answer()}>
+        {(given) => (
+          <Row voice="user" replay={props.user.replay}>
+            <p class="kw-user kw-user-answer">{answerLine(given(), props.callAnswered)}</p>
+          </Row>
+        )}
+      </Match>
+      <Match when={reach()}>
+        {(reached) => (
+          <Row voice="user" replay={props.user.replay}>
+            <p class="kw-user kw-user-answer">{reachLine(reached())}</p>
+          </Row>
+        )}
+      </Match>
+    </Switch>
   );
 }
 

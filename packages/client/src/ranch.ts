@@ -9,6 +9,7 @@ import {
   type CreatureLedgerView,
   type CreatureMessageDraft,
   type CreatureMessageSent,
+  type CreatureMove,
   type CreaturePatch,
   type CreaturePause,
   type CreatureRemovalChoice,
@@ -55,6 +56,7 @@ import {
   servedRefusalKindOf,
   type Temperament,
   type WorkshopDetail,
+  type WorkshopFiles,
   type WorkshopHealthReport,
   type WorkshopRemoval,
   type WorkshopSpec,
@@ -120,6 +122,13 @@ export interface RanchClient {
   workshopHealth(id: string): Promise<WorkshopHealthReport | ServedRefusal>;
   removeWorkshop(id: string, keepDisk?: boolean): Promise<WorkshopRemoval | ServedRefusal>;
   workshopDisplay(id: string): Promise<ReadableStream<Uint8Array> | ServedRefusal>;
+  workshopFiles(id: string, path?: string): Promise<WorkshopFiles | ServedRefusal>;
+  forgetWorkshopReach(
+    id: string,
+    host: string,
+    only?: "send",
+  ): Promise<WorkshopDetail | ServedRefusal>;
+  moveCreatureWorkshop(slug: string, move: CreatureMove): Promise<CreatureSummary | ServedRefusal>;
   meshPeers(): Promise<MeshCensus | ServedRefusal>;
   meshPairings(): Promise<MeshPairingsList | ServedRefusal>;
   meshPairs(): Promise<MeshPairs | ServedRefusal>;
@@ -214,6 +223,9 @@ export const ranchOperations = {
   workshopHealth: "workshopHealth",
   removeWorkshop: "removeWorkshop",
   workshopDisplay: "streamWorkshopDisplay",
+  workshopFiles: "readWorkshopFiles",
+  forgetWorkshopReach: "forgetWorkshopReach",
+  moveCreatureWorkshop: "moveCreatureWorkshop",
   meshPeers: "listMeshPeers",
   meshPairings: "listMeshPairings",
   meshPairs: "listMeshPairs",
@@ -415,6 +427,20 @@ export function ranchRoutes(request: RanchRequest): RanchClient {
     resumeCreature: async (slug) => answered(await request("POST", creature(slug, "/resume"))),
     workshopSubstrates: async () => answered(await request("GET", "/workshops/substrates")),
     workshop: async (id) => answered(await request("GET", workshop(id))),
+    workshopFiles: async (id, path = ".") =>
+      answered(await request("GET", workshop(id, `/files?path=${encodeURIComponent(path)}`))),
+    forgetWorkshopReach: async (id, host, only) =>
+      answered(
+        await request(
+          "DELETE",
+          workshop(
+            id,
+            `/reach/${encodeURIComponent(host)}${only === undefined ? "" : `?only=${only}`}`,
+          ),
+        ),
+      ),
+    moveCreatureWorkshop: async (slug, move) =>
+      answered(await request("PUT", creature(slug, "/workshop"), move)),
     execInWorkshop: async (id, input) =>
       answered(await request("POST", workshop(id, "/exec"), input)),
     meshPeers: async () => answered(await request("GET", "/mesh/peers")),

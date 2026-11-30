@@ -1,7 +1,9 @@
+import { CreatureProjectRefusal } from "@keywork-app/client";
 import type { BusEnvelope } from "@keywork-app/protocol";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionWait } from "../../shell/session-waits.ts";
 import type {
   CreatureProjectBinding,
   CreatureProjectsPort,
@@ -20,7 +22,7 @@ const linked = { project: ide.workspace, threads: [], discussions: [] };
 
 function harness(options: { active?: SteadProjectContext; linked?: boolean } = {}) {
   let bindings: readonly CreatureProjectBinding[] = options.linked ? [linked] : [];
-  let listener: ((batch: readonly BusEnvelope[]) => void) | undefined;
+  const listeners = new Set<(batch: readonly BusEnvelope[]) => void>();
   const [activeProject, setActiveProject] = createSignal(options.active);
   const list = vi.fn<CreatureProjectsPort["list"]>(async () => bindings);
   const bind = vi.fn<CreatureProjectsPort["bind"]>(async () => {
@@ -32,6 +34,9 @@ function harness(options: { active?: SteadProjectContext; linked?: boolean } = {
   const start = vi.fn<CreatureProjectsPort["start"]>(async () => task);
   const discuss = vi.fn<CreatureProjectsPort["discuss"]>(async () => home);
   const opened: SteadSessionReference[] = [];
+  const emit = (batch: readonly BusEnvelope[]): void => {
+    for (const receive of [...listeners]) receive(batch);
+  };
   const scope = {
     workspace: home.workspace,
     activeProject,
@@ -47,10 +52,8 @@ function harness(options: { active?: SteadProjectContext; linked?: boolean } = {
       conversation={async () => home.session}
       feed={{
         subscribe: (receive) => {
-          listener = receive;
-          return () => {
-            listener = undefined;
-          };
+          listeners.add(receive);
+          return () => listeners.delete(receive);
         },
       }}
     />
@@ -65,10 +68,11 @@ function harness(options: { active?: SteadProjectContext; linked?: boolean } = {
     setActiveProject,
     note: (next: CreatureProjectBinding) => {
       bindings = [next];
-      listener?.([
+      emit([
         { type: "creature.changed", payload: { slug: "wren", change: "threads" } } as BusEnvelope,
       ]);
     },
+    emit,
   };
 }
 
@@ -117,6 +121,98 @@ describe("the creature’s home and project controls", () => {
         source: ide,
       },
     ]);
+  });
+
+  it("says why a sealed workshop may never work in a folder, and names the folder while it is shared in", async () => {
+    const h = harness({ active: project, linked: true });
+    h.start.mockRejectedValueOnce(
+      new CreatureProjectRefusal(
+        409,
+        "C:\\Users\\keeper is the keeper's home folder",
+        "share-home",
+      ),
+    );
+    await screen.findByLabelText("Instructions or excerpt");
+    fill("Tidy the notes");
+    fireEvent.submit(button("Start project task").closest("form") as HTMLFormElement);
+    expect(
+      await screen.findByText(
+        "Its sealed workshop cannot work in this folder: your home folder is never shared with a workshop.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry message" })).toBeNull();
+    const workshop = { id: "wren-5ea1ed", creature: "wren", substrate: "sbx", state: "running" };
+    h.emit([
+      {
+        type: "workshop.raising",
+        payload: {
+          creature: "wren",
+          substrate: "sbx",
+          at: "2026-11-29T22:10:03.664Z",
+          stage: "sharing",
+          folder: "C:\\work\\garden",
+        },
+      } as unknown as BusEnvelope,
+    ]);
+    expect(
+      await screen.findByText("making its workshop again with garden shared in, its disk kept"),
+    ).toBeTruthy();
+    h.emit([
+      {
+        type: "workshop.changed",
+        payload: {
+          change: "shared",
+          workshop: {
+            ...workshop,
+            workdir: "/home/agent/workspace",
+            brokers: [],
+            limitations: [],
+            display: true,
+            createdAt: "2026-11-29T22:10:15.117Z",
+          },
+        },
+      } as unknown as BusEnvelope,
+    ]);
+    await waitFor(() => expect(screen.queryByText(/making its workshop again/)).toBeNull());
+  });
+
+  it("tells the new thread's own pane why its first turn waits while its folder is shared in", async () => {
+    const h = harness({ active: project, linked: true });
+    await screen.findByLabelText("Instructions or excerpt");
+    const sharing = { creature: "wren", substrate: "sbx", at: "2026-11-29T22:10:03.664Z" };
+    h.emit([
+      {
+        type: "workshop.raising",
+        payload: { ...sharing, stage: "sharing", folder: "C:\\work\\garden" },
+      } as unknown as BusEnvelope,
+    ]);
+    fill("Tidy the notes");
+    fireEvent.submit(button("Start project task").closest("form") as HTMLFormElement);
+    const waiting = "making its workshop again with garden shared in, its disk kept";
+    await waitFor(() => expect(sessionWait(task.session)).toBe(waiting));
+    expect(
+      screen.getAllByText(waiting)[0]?.closest("section")?.firstElementChild?.textContent,
+    ).toBe(waiting);
+    h.emit([
+      {
+        type: "workshop.changed",
+        payload: {
+          change: "shared",
+          workshop: {
+            id: "wren-5ea1ed",
+            creature: "wren",
+            substrate: "sbx",
+            state: "running",
+            workdir: "/home/agent/workspace",
+            brokers: [],
+            limitations: [],
+            display: true,
+            createdAt: "2026-11-29T22:10:15.117Z",
+          },
+        },
+      } as unknown as BusEnvelope,
+    ]);
+    await waitFor(() => expect(sessionWait(task.session)).toBeUndefined());
   });
 
   it("discusses only the supplied excerpt from the selected project session", async () => {

@@ -61,7 +61,10 @@ export function LedgerLine(props: LedgerLineProps) {
           <For each={files()}>
             {(file) => (
               <li class="kw-ledger-file">
-                {file.path} <span class="kw-ledger-counts">{countsOf(file)}</span>
+                {file.path}{" "}
+                <Show when={!(props.turn.uncounted ?? []).includes(file.path)}>
+                  <span class="kw-ledger-counts">{countsOf(file)}</span>
+                </Show>
               </li>
             )}
           </For>
@@ -76,7 +79,7 @@ export function ledgerFacts(turn: TurnLedger): string[] {
   return [
     turn.place === undefined ? undefined : `turn ${turn.place.turn}`,
     files.length === 0 ? undefined : counted(files.length, "file"),
-    files.length === 0 ? undefined : countsOf(totalOf(files)),
+    files.length === 0 || (turn.uncounted ?? []).length > 0 ? undefined : countsOf(totalOf(files)),
     turn.toolMs === undefined ? undefined : `${elapsedText(turn.toolMs)} in tools`,
     turn.costUsd === undefined ? undefined : formatCost(turn.costUsd),
   ].filter((fact) => fact !== undefined);

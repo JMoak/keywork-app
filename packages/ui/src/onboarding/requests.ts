@@ -36,6 +36,7 @@ export interface OnboardingClient {
   patchCreature?(slug: string, patch: CoatPatch): Promise<ServerReading>;
   createWorkshop(request: WorkshopRequest): Promise<ServerReading>;
   readCreature(slug: string): Promise<ServerReading>;
+  readWorkshop?(id: string): Promise<ServerReading>;
 }
 
 export interface CreatureOnTheStead {
@@ -51,6 +52,7 @@ export const onboardingPaths = {
   models: "/models",
   creatures: "/creatures",
   creature: (slug: string): string => `/creatures/${encodeURIComponent(slug)}`,
+  workshop: (id: string): string => `/workshops/${encodeURIComponent(id)}`,
 } as const;
 
 export function onboardingClientFor(host: HostPort, workspace: string): OnboardingClient {
@@ -75,6 +77,7 @@ export function onboardingClientOver(transport: Fetch): OnboardingClient {
     patchCreature: (slug, patch) => send("PATCH", onboardingPaths.creature(slug), patch),
     createWorkshop: (request) => post(onboardingPaths.workshops, request),
     readCreature: (slug) => get(onboardingPaths.creature(slug)),
+    readWorkshop: (id) => get(onboardingPaths.workshop(id)),
   };
 }
 
@@ -128,6 +131,33 @@ export function conversationOf(reading: ServerReading): string | undefined {
   if (reading.status !== 200) return undefined;
   const parsed = z.object({ conversation: z.string() }).loose().safeParse(reading.body);
   return parsed.success ? parsed.data.conversation : undefined;
+}
+
+export function workshopIdOf(reading: ServerReading): string | undefined {
+  if (reading.status !== 200) return undefined;
+  const parsed = z.object({ workshop: z.string() }).loose().safeParse(reading.body);
+  return parsed.success ? parsed.data.workshop : undefined;
+}
+
+export interface WorkspaceReach {
+  readonly access: string;
+  readonly path: string | null;
+  readonly unshared?: { readonly code: string; readonly words: string } | null | undefined;
+}
+
+export function workspaceReachOf(reading: ServerReading | undefined): WorkspaceReach | undefined {
+  if (reading?.status !== 200) return undefined;
+  const parsed = z
+    .object({
+      workspace: z.object({
+        access: z.string(),
+        path: z.string().nullable(),
+        unshared: z.object({ code: z.string(), words: z.string() }).nullable().optional(),
+      }),
+    })
+    .loose()
+    .safeParse(reading.body);
+  return parsed.success ? parsed.data.workspace : undefined;
 }
 
 export function refusalOf(reading: ServerReading): string {

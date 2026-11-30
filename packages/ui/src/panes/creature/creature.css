@@ -489,24 +489,20 @@
   top: 0;
   z-index: 1;
   flex: none;
-  align-self: flex-end;
-  height: 0;
+  align-self: stretch;
   color: var(--kw-text-dim);
   white-space: nowrap;
+  background: var(--kw-background);
 }
 .kw-creature-faces-turn {
   display: flex;
+  justify-content: flex-end;
   gap: 1.25ch;
   padding: 0.3rem 0.75rem 0.2rem 1.5ch;
-  background: var(--kw-background);
 }
 .kw-creature-faces .kw-key-act[aria-pressed="true"] {
   color: var(--kw-text);
   cursor: default;
-}
-.kw-ledger-head,
-.kw-creature-head {
-  padding-top: 1.6rem;
 }
 
 .kw-ledger-quiet {
@@ -545,6 +541,14 @@
   .kw-ledger-hint,
   .kw-ledger-form {
     display: none;
+  }
+}
+
+/* A narrow column puts the name and its keys under the portrait, not squeezed beside it. */
+@container frame (max-width: 479.98px) {
+  .kw-creature-head {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.5rem;
   }
 }
 

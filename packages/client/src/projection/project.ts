@@ -141,6 +141,7 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "routine.needs":
     case "routine.checked":
     case "workshop.changed":
+    case "workshop.raising":
     case "models.changed":
     case "mesh.listener":
     case "mesh.pairing":
@@ -179,12 +180,12 @@ function startTurn(
 ): SessionProjection {
   const origin = payload.origin !== undefined && { origin: payload.origin };
   const settled = settleFlush(settleStream(state));
-  const framed = payload.origin?.kind === "creature";
+  const creaturesOwn = payload.origin?.kind === "creature";
   const retold = replayedEntriesRetold(settled, payload, replay);
   const told = retold === 0 ? settled.entries : settled.entries.slice(0, -retold);
   return {
     ...settled,
-    entries: framed ? told : [...told, promptEntry(state, payload, replay)],
+    entries: creaturesOwn ? told : [...told, promptEntry(state, payload, replay)],
     turn: replay ? state.turn : { startedAt: ts, userText: payload.userText, ...origin },
     usage: replay ? state.usage : withoutCacheMiss(state.usage),
   };
@@ -281,7 +282,7 @@ function resendablePrompt(
 }
 
 function writtenByTheEngine(origin: PromptOrigin | undefined): boolean {
-  return origin?.kind === "creature" || origin?.kind === "answer";
+  return origin?.kind === "creature" || origin?.kind === "answer" || origin?.kind === "reach";
 }
 
 function isUserEntry(entry: TranscriptEntry): entry is UserEntry {

@@ -48,11 +48,11 @@ describe("the profile's words", () => {
   });
 
   it("folds workshop, chores, memory and shadow facts into one line each", () => {
-    expect(workshopLine("ws-wren", "sbx", "up", [])).toBe("ws-wren · sbx · up");
-    expect(workshopLine("ws-wren", "host", "unresponsive", ["commands run unconfined"])).toBe(
-      "ws-wren · host · not responding · commands run unconfined",
+    expect(workshopLine("sbx", "up")).toBe("sealed · up");
+    expect(workshopLine("host", "unresponsive")).toBe(
+      "bare: runs directly on this computer · not responding",
     );
-    expect(workshopLine("ws-wren", undefined, undefined, [])).toBe("ws-wren · health unknown");
+    expect(workshopLine(undefined, undefined)).toBe("health unknown");
     expect(choresLine({ total: 0, off: 0, next: undefined })).toBe("no chores");
     expect(choresLine({ total: 2, off: 1, next: { title: "nightly tests", at: "02:00" } })).toBe(
       "2 chores · 1 off · next: nightly tests at 02:00",

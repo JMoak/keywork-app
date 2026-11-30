@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { hostLimitation, installStep } from "./copy.ts";
+import { hostLimitation } from "./copy.ts";
 import { noWorkshops, sbxWorkshops, workshopsUnserved } from "./fixtures.ts";
 import { workshopChoiceOf, workshopChoices, workshopSupportOf } from "./workshop.ts";
 
 describe("what this machine supports", () => {
-  it("chooses a bare host with the limitation and the install step when only host is here", () => {
+  it("chooses a bare host with the limitation when only host is here", () => {
     const support = workshopSupportOf(noWorkshops);
     expect(support).toEqual({ served: true, substrates: ["host"], detail: undefined });
     expect(workshopChoiceOf(support)).toEqual({
       substrate: "host",
       limitation: hostLimitation,
-      installStep,
     });
     expect(workshopChoices(support)).toEqual(["host"]);
   });
@@ -21,7 +20,6 @@ describe("what this machine supports", () => {
     expect(workshopChoiceOf(support)).toEqual({
       substrate: "sbx",
       limitation: undefined,
-      installStep: undefined,
     });
     expect(workshopChoices(support)).toEqual(["sbx", "host"]);
   });
@@ -45,7 +43,6 @@ describe("what this machine supports", () => {
       substrate: "host",
       limitation:
         "no sandbox is available here yet (this host serves no workshops) · its commands run directly on this computer",
-      installStep,
     });
     expect(workshopChoices(support)).toEqual(["host"]);
   });

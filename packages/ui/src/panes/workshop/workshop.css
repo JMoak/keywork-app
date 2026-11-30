@@ -14,6 +14,10 @@
   outline: none;
 }
 
+.kw-workshop > * {
+  flex: none;
+}
+
 .kw-workshop-head {
   display: flex;
   align-items: baseline;
@@ -216,7 +220,112 @@
     display: none;
   }
 
+  .kw-workshop-threads {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
   .kw-workshop-thread-time {
     display: none;
   }
+}
+
+.kw-workshop-note[data-tone="live"] {
+  color: var(--kw-text);
+}
+
+.kw-workshop-table dd[data-tone="quiet"] {
+  color: var(--kw-text-dim);
+}
+
+.kw-workshop-act {
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--kw-border);
+}
+
+.kw-workshop-files {
+  display: grid;
+  row-gap: 0.1rem;
+  min-width: 0;
+}
+
+.kw-workshop-files-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1.5ch;
+  margin: 0;
+}
+
+.kw-workshop-files-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--kw-text);
+}
+
+.kw-workshop-files-act,
+.kw-workshop-entry {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--kw-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.kw-workshop-entry[data-kind="file"] {
+  color: var(--kw-text);
+}
+
+.kw-workshop-entry:disabled {
+  color: var(--kw-text-dim);
+  cursor: default;
+}
+
+.kw-workshop-files-act:hover,
+.kw-workshop-entry:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+.kw-workshop-files-act:focus-visible,
+.kw-workshop-entry:focus-visible {
+  outline: 1px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+
+.kw-workshop-entries {
+  display: grid;
+  row-gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kw-workshop-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1.5ch;
+}
+
+.kw-workshop-reach-heading {
+  margin-top: 0.4rem;
+  color: var(--kw-text-dim);
+}
+
+.kw-workshop-press {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.kw-workshop-press:hover,
+.kw-workshop-press:focus-visible {
+  text-decoration: underline;
 }

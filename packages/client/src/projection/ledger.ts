@@ -24,6 +24,7 @@ export interface TurnLedger {
   readonly end: number;
   readonly place: PathTurn | undefined;
   readonly files: readonly ChangedPath[] | undefined;
+  readonly uncounted?: readonly string[] | undefined;
   readonly toolMs: number | undefined;
   readonly costUsd: number | undefined;
 }
@@ -69,7 +70,9 @@ export function transcriptLedger(
   );
   return {
     opening: path?.opening ?? [],
-    turns: spans.map((span, at) => turnLedger(projection.entries, span, places[at], changes)),
+    turns: spans.map((span, at) =>
+      turnLedger(projection.entries, span, places[at], changes, path?.turns ?? []),
+    ),
   };
 }
 
@@ -81,7 +84,7 @@ export function latestLedger(
   const span = settledTurns(projection).at(-1);
   if (span === undefined) return undefined;
   const [place] = placeTurns([span.prompt], path?.turns ?? []);
-  return turnLedger(projection.entries, span, place, changes);
+  return turnLedger(projection.entries, span, place, changes, path?.turns ?? []);
 }
 
 export function pathReading(snapshot: SessionEntries): PathReading {
@@ -145,12 +148,18 @@ function turnLedger(
   span: TurnSpan,
   place: PathTurn | undefined,
   changes: ChangesState,
+  path: readonly PathTurn[],
 ): TurnLedger {
+  const files = place === undefined ? undefined : (place.files ?? filesOfTurn(changes, place.turn));
   return {
     head: span.head,
     end: span.end,
     place,
-    files: place === undefined ? undefined : (place.files ?? filesOfTurn(changes, place.turn)),
+    files,
+    uncounted:
+      place === undefined || place.files !== undefined
+        ? []
+        : sessionCountedPaths(files ?? [], path, place.turn),
     toolMs: toolTime(entries.slice(span.head, span.end + 1)),
     costUsd: place?.costUsd,
   };
@@ -159,6 +168,23 @@ function turnLedger(
 function filesOfTurn(changes: ChangesState, turn: number): ChangedPath[] | undefined {
   if (changes.availability !== "ready") return undefined;
   return changes.files.filter((file) => file.turn === turn);
+}
+
+// A session's changes count each file from the session's start and credit it to the last turn
+// that touched it. For a turn with no frozen facts of its own, those counts are its own only
+// when no earlier turn changed the file too.
+function sessionCountedPaths(
+  files: readonly ChangedPath[],
+  path: readonly PathTurn[],
+  turn: number,
+): string[] {
+  const earlier = new Set(
+    path
+      .filter((each) => each.turn < turn)
+      .flatMap((each) => each.files ?? [])
+      .map((file) => file.path),
+  );
+  return files.filter((file) => earlier.has(file.path)).map((file) => file.path);
 }
 
 function toolTime(entries: readonly TranscriptEntry[]): number | undefined {

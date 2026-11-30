@@ -198,6 +198,7 @@ export function summaryOf(wire: CreatureOnTheWire): CreatureSummary {
     seed: wire.seed,
     paused: wire.paused ?? null,
     ...(wire.conversation === null ? {} : { conversation: wire.conversation }),
+    ...(typeof wire.substrate === "string" && { workshop: { substrate: wire.substrate } }),
   };
 }
 

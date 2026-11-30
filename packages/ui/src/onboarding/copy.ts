@@ -95,8 +95,6 @@ export function lookLine(id: string, displayName: string = id): string {
 
 export const hostLimitation =
   "no sandbox: commands run with your account's access · anything beyond reading its own folder asks you first";
-export const installStep =
-  "a sealed sandbox needs Docker Sandboxes installed first (on Windows: winget install -h Docker.sbx) · you can move it into one later from its workshop";
 
 export function noWorkshopsServed(detail: string | undefined): string {
   const because = detail === undefined ? "" : ` (${detail})`;
@@ -139,8 +137,21 @@ export const readyLine = "ready";
 
 export function workshopRaisedLine(substrate: "host" | "sbx"): string {
   return substrate === "sbx"
-    ? "its sandbox is ready and starts with its first task"
+    ? "it works in a sealed sandbox, apart from the rest of this computer"
     : "its commands run directly on this computer · anything beyond reading its own folder asks you first";
+}
+
+export function sealedSharedLine(folder: string): string {
+  return `it works in a sealed sandbox, on the files in ${folder} in place; nothing else on this computer is in its reach`;
+}
+
+export const wakingLine = "waking it";
+
+export const sealedOwnLine =
+  "it works in a sealed sandbox of its own; a project you give it is shared in";
+
+export function sealedEmptyLine(why: string): string {
+  return `it works in a sealed sandbox that starts empty: ${why}`;
 }
 
 export function workshopRefusedLine(detail: string): string {

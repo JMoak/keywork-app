@@ -103,7 +103,7 @@ export function bellLine(item: BellItem): string {
   switch (item.kind) {
     case "ask":
       return item.tool === "edit" || item.tool === "write"
-        ? "asks to edit a file"
+        ? `asks to ${item.tool} a file`
         : item.tool === "bash"
           ? "asks to run a command"
           : `asks to use ${item.tool}`;

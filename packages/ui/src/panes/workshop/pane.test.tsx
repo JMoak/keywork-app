@@ -1,6 +1,6 @@
 import type { BusEnvelope, SessionRow } from "@keywork-app/protocol";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CompanionController, createCompanionController } from "../../companion/floating.ts";
 import { browserHost } from "../../host/browser.ts";
 import type { HostPort, ServerRequestInit, ServerResponseHead } from "../../host/port.ts";
@@ -8,12 +8,11 @@ import { inertFeed, inertShellExtras } from "../../shell/trust-testing.ts";
 import type { PaneSpecBase, ShellSeams } from "../registry.ts";
 import { clockOffsetMinutes } from "../stead/habitat.ts";
 import { raisedWord } from "./copy.ts";
-import { type WorkshopSpec, workshopPane } from "./index.tsx";
+import { detailEveryMs, healthEveryMs, type WorkshopSpec, workshopPane } from "./index.tsx";
 import type { WorkshopRecord } from "./port.ts";
 import {
   atMinutesBeforeNoon,
   bareDetail,
-  bareTerminalRule,
   bareWorkshop,
   healthOf,
   sealedDetail,
@@ -248,40 +247,62 @@ const limits = (container: HTMLElement) =>
   [...container.querySelectorAll(".kw-workshop-limit")].map((item) => item.textContent);
 
 describe("the workshop pane", () => {
-  it("shows a bare host plainly: its limitations, the step that seals it, and its health", async () => {
-    const h = harness(servingWorkshops([bareWorkshop]));
+  it("shows a bare workshop plainly: what it lacks, why it is not sealed, and its health", async () => {
+    const server = servingWorkshops([bareWorkshop]);
+    server.set("GET /workshops/substrates", {
+      status: 200,
+      body: {
+        substrates: [
+          {
+            kind: "sbx",
+            supported: false,
+            version: null,
+            reason:
+              "sbx 0.54.1 is not the qualified 0.45.1; qualify it and move the pin before workshops use it",
+            code: "sbx-unqualified",
+            installed: "0.54.1",
+            qualified: "0.45.1",
+            limitations: [],
+          },
+          { kind: "host", supported: true, version: null, reason: null, limitations: [] },
+        ],
+        preferred: "host",
+      },
+    });
+    const h = harness(server);
     const { container } = mount({ kind: "workshop", creature: "wren" }, h);
     await waitFor(() => expect(headText(container)).toContain("· up ·"));
     expect(headText(container)).toBe(
-      `bare host · running · up · raised ${raisedWord(bareWorkshop.createdAt, clockOffsetMinutes())}`,
+      `bare workshop · running · up · raised ${raisedWord(bareWorkshop.createdAt, clockOffsetMinutes())}`,
     );
+    await waitFor(() => expect(limits(container)).toHaveLength(3));
     expect(limits(container)).toEqual([
-      "bare host: no VM boundary, no egress policy and no credential proxy; brokered credentials appear only as sentinels",
-      "commands run unconfined: windows has no sandbox keywork can use",
-      "to seal it: install the sbx CLI (on Windows, turn on Windows Hypervisor Platform first), then raise the workshop again",
+      "its commands run directly on this computer and can reach any address",
+      "nothing holds its commands to its own folder",
+      "not sealed: this engine seals with Docker Sandboxes 0.45.1, and 0.54.1 is installed",
     ]);
-    expect(roomLines(container, "display")).toEqual(["no display · a bare host workshop has none"]);
+    expect(roomLines(container, "display")).toEqual(["no display · a bare workshop has none"]);
     expect(roomLines(container, "files")).toEqual([
       bareWorkshop.workdir,
       "f opens it in your file browser",
     ]);
-    expect(roomLines(container, "egress")).toEqual(["none · a bare host has no egress policy"]);
+    expect(roomLines(container, "network")).toEqual(["none · a bare workshop reaches any address"]);
     expect(roomLines(container, "brokers")).toEqual([
-      "anthropic · names only; the values stay on the node and the workshop sees sentinels",
+      "anthropic · its commands see placeholders, not the keys",
     ]);
     expect(container.querySelector('[data-room="disk and memory"]')?.textContent).toContain(
       "disknot reported by this node",
     );
     expect(container.querySelector(".kw-workshop")?.getAttribute("data-health")).toBe("up");
-    expect(container.querySelector('[data-room="snapshots"]')).toBeNull();
     expect(h.server.calls).toEqual([
       "GET /workshops",
       "GET /creatures",
       "GET /doc",
+      "GET /workshops/substrates",
       "GET /workshops/wren-0a1b2c/health",
     ]);
     expect(workshopPane.adornments?.({ kind: "workshop", creature: "wren" }, h.shell)).toEqual({
-      modeWord: "host",
+      modeWord: "bare",
     });
   });
 
@@ -339,7 +360,7 @@ describe("the workshop pane", () => {
     server.set("GET /workshops/tam-9f8e7d/display", { status: 200, stream });
     const h = harness(server);
     const { container, act } = mount({ kind: "workshop", creature: "tam" }, h);
-    await waitFor(() => expect(headText(container)).toContain("sealed microVM"));
+    await waitFor(() => expect(headText(container)).toContain("sealed workshop"));
     expect(roomLines(container, "display")).toEqual(["d opens the window · view only"]);
     act("workshop.display");
     await waitFor(() => expect(roomLines(container, "display")).toEqual(["opening the window"]));
@@ -352,15 +373,164 @@ describe("the workshop pane", () => {
     );
     const line = container.querySelector('[data-room="display"] .kw-workshop-line');
     expect(line?.textContent).toMatch(
-      /^watching · view only · 1 fps · frame at .* · d closes it · taking over waits for the screen viewer$/,
+      /^view only · a still picture every second or two, the last at .* · it stays awake while you watch · d closes it$/,
     );
     expect(line?.getAttribute("data-tone")).toBe("live");
-    act("workshop.display");
+    fireEvent.click(line?.querySelector(".kw-workshop-press") as Element);
     await waitFor(() =>
       expect(roomLines(container, "display")).toEqual(["d opens the window · view only"]),
     );
     expect(stream.cancelled()).toBe(true);
     expect(container.querySelector("img.kw-workshop-frame")).toBeNull();
+  });
+
+  it("names a folder being shared in, brings a watched display back by itself, and says where it works and that it cannot commit", async () => {
+    const server = servingWorkshops([sealedWorkshop]);
+    server.set("GET /doc", { status: 200, body: detailDoc });
+    server.set("GET /workshops/tam-9f8e7d", {
+      status: 200,
+      body: {
+        ...sealedDetail,
+        workspace: {
+          access: "working-copy",
+          path: "C:\\stead\\home",
+          returns: "the node's sentence for builders",
+          unshared: { code: "share-state", words: "the node's own words" },
+          shares: [{ path: "C:\\work\\garden", inside: "/c/work/garden", readOnly: [".git"] }],
+        },
+      },
+    });
+    const streams = [sseStream(), sseStream()];
+    let watched = 0;
+    server.set("GET /workshops/tam-9f8e7d/display", () => {
+      const stream = streams[watched] ?? sseStream();
+      watched += 1;
+      return { status: 200, stream };
+    });
+    const h = harness(server);
+    const { container, act } = mount({ kind: "workshop", creature: "tam" }, h);
+    await waitFor(() =>
+      expect(roomLines(container, "files")).toEqual([
+        "/home/agent/workspace inside the sealed workshop",
+        "it starts empty, on a disk of its own",
+        "besides its own disk, it works in garden in place, and nowhere else on this computer",
+        "its .git is read-only to it: it cannot commit; its changes are yours to commit",
+        "f lists what is in it",
+      ]),
+    );
+    act("workshop.display");
+    streams[0]?.push(`event: frame
+data: {"png":"AAAA","at":"${atMinutesBeforeNoon(0)}"}
+
+`);
+    await waitFor(() => expect(container.querySelector("img.kw-workshop-frame")).not.toBeNull());
+    const progress = () =>
+      container.querySelector('.kw-workshop-note[data-tone="live"]')?.textContent;
+    h.emit([
+      {
+        id: 3,
+        ts: "t",
+        sessionId: "",
+        type: "workshop.raising",
+        payload: {
+          creature: "tam",
+          substrate: "sbx",
+          at: "2026-11-29T22:10:03.664Z",
+          stage: "sharing",
+          folder: "C:\\work\\garden",
+        },
+      } as unknown as BusEnvelope,
+    ]);
+    await waitFor(() =>
+      expect(progress()).toBe("making its workshop again with garden shared in, its disk kept"),
+    );
+    streams[0]?.end();
+    await waitFor(() =>
+      expect(roomLines(container, "display")).toEqual(["d opens the window · view only"]),
+    );
+    h.emit([changed("shared", sealedWorkshop)]);
+    await waitFor(() => expect(watched).toBe(2));
+    expect(progress()).toBeUndefined();
+    await waitFor(() => expect(roomLines(container, "display")).toEqual(["opening the window"]));
+    h.emit([changed("unanswered", sealedWorkshop)]);
+    await waitFor(() => expect(headText(container)).toContain("not responding"));
+  });
+
+  it("says what a sealed workshop may reach in plain words, folds the everyday hosts, and takes an answer back by key or pointer", async () => {
+    const server = servingWorkshops([sealedWorkshop]);
+    server.set("GET /doc", { status: 200, body: detailDoc });
+    const egress = {
+      ...sealedDetail.egress,
+      rules: [],
+      brokerHosts: [],
+      everyday: [
+        { host: "registry.npmjs.org", for: "npm packages" },
+        { host: "github.com", for: "cloning and fetching code" },
+      ],
+      allowed: [
+        {
+          host: "raw.githubusercontent.com",
+          sends: false,
+          at: "2026-11-29T11:00:00.000Z",
+          rules: ["r1"],
+        },
+        { host: "registry.npmjs.org", sends: true, at: "2026-11-29T11:10:00.000Z", rules: ["r2"] },
+      ],
+      refused: [{ host: "github.com", sends: true, at: "2026-11-29T11:20:00.000Z" }],
+      asking: [{ host: "example.com", sends: false, since: "2026-11-29T11:30:00.000Z" }],
+    };
+    let reads = 0;
+    server.set("GET /workshops/tam-9f8e7d", () => {
+      reads += 1;
+      return { status: 200, body: { ...sealedDetail, egress } };
+    });
+    const taken: string[] = [];
+    const takeBack = (path: string) => () => {
+      taken.push(path);
+      return {
+        status: 200,
+        body: { ...sealedDetail, egress: { ...egress, allowed: [], refused: [] } },
+      };
+    };
+    server.set(
+      "DELETE /workshops/tam-9f8e7d/reach/registry.npmjs.org?only=send",
+      takeBack("npm sending"),
+    );
+    server.set("DELETE /workshops/tam-9f8e7d/reach/github.com", takeBack("github"));
+    const h = harness(server);
+    const { container } = mount({ kind: "workshop", creature: "tam" }, h);
+    await waitFor(() =>
+      expect(roomLines(container, "network")).toEqual([
+        "it reads packages and code from the everyday hosts, and sends to none of them unless you say so",
+        "anything else it reaches for asks you once, at the porch",
+        "what tam may reach, as you answered",
+        "raw.githubusercontent.com · reads · you let it, 29 Novtake back 1",
+        "registry.npmjs.org · reads and sends · you let it, 29 Novtake back 2take back sending shift+2",
+        "github.com · sending kept refused, 29 Novforget 3",
+        "example.com · asked you · the question is at the porch",
+      ]),
+    );
+    const pane = container.querySelector(".kw-workshop") as HTMLElement;
+    fireEvent.keyDown(pane, { key: "e", code: "KeyE" });
+    await waitFor(() =>
+      expect(roomLines(container, "network")).toContain("registry.npmjs.org · npm packages"),
+    );
+    fireEvent.keyDown(pane, { key: "@", code: "Digit2", shiftKey: true });
+    await waitFor(() => expect(taken).toEqual(["npm sending"]));
+    await waitFor(() =>
+      expect(noticeText(container)).toBe(
+        "sending to registry.npmjs.org is refused again; reading from it stays",
+      ),
+    );
+    server.set("GET /workshops/tam-9f8e7d", { status: 200, body: { ...sealedDetail, egress } });
+    h.emit([changed("reach", sealedWorkshop)]);
+    await waitFor(() => expect(container.querySelectorAll("[data-reach]")).toHaveLength(4));
+    const forget = [...container.querySelectorAll("[data-reach] .kw-key-act")].find((act) =>
+      act.textContent?.includes("forget"),
+    ) as HTMLElement;
+    fireEvent.click(forget);
+    await waitFor(() => expect(taken).toEqual(["npm sending", "github"]));
+    expect(reads).toBeGreaterThan(0);
   });
 
   it("says when the display goes away and when the node refuses to stream it", async () => {
@@ -369,7 +539,7 @@ describe("the workshop pane", () => {
     server.set("GET /workshops/tam-9f8e7d/display", { status: 200, stream });
     const h = harness(server);
     const { container, act } = mount({ kind: "workshop", creature: "tam" }, h);
-    await waitFor(() => expect(headText(container)).toContain("sealed microVM"));
+    await waitFor(() => expect(headText(container)).toContain("sealed workshop"));
     act("workshop.display");
     await settle();
     stream.push('event: ended\ndata: {"error":"Xvfb exited"}\n\n');
@@ -388,10 +558,30 @@ describe("the workshop pane", () => {
     );
   });
 
-  it("opens a bare host's files in the file browser and never pretends to for a microVM", async () => {
-    const h = harness(servingWorkshops([bareWorkshop, sealedWorkshop]));
+  it("opens a bare workshop's files in the file browser, and reads a sealed one's inside it", async () => {
+    const server = servingWorkshops([bareWorkshop, sealedWorkshop]);
+    server.set("GET /workshops/tam-9f8e7d/files?path=.", {
+      status: 200,
+      body: {
+        workshop: "tam-9f8e7d",
+        kind: "directory",
+        path: "/home/agent/workspace",
+        entries: [{ name: "note.md", kind: "file", sizeBytes: 56 }],
+      },
+    });
+    server.set("GET /workshops/tam-9f8e7d/files?path=%2Fhome%2Fagent%2Fworkspace%2Fnote.md", {
+      status: 200,
+      body: {
+        workshop: "tam-9f8e7d",
+        kind: "file",
+        path: "/home/agent/workspace/note.md",
+        sizeBytes: 56,
+        content: "written inside the sealed workshop",
+      },
+    });
+    const h = harness(server);
     const bare = mount({ kind: "workshop", creature: "wren" }, h);
-    await waitFor(() => expect(headText(bare.container)).toContain("bare host"));
+    await waitFor(() => expect(headText(bare.container)).toContain("bare workshop"));
     bare.act("workshop.files");
     await settle();
     expect(h.external).toEqual([
@@ -399,16 +589,52 @@ describe("the workshop pane", () => {
     ]);
     bare.unmount();
     const sealed = mount({ kind: "workshop", creature: "tam" }, h);
-    await waitFor(() => expect(headText(sealed.container)).toContain("sealed microVM"));
+    await waitFor(() => expect(headText(sealed.container)).toContain("sealed workshop"));
     expect(roomLines(sealed.container, "files")).toEqual([
-      "/home/agent/workspace inside the sealed microVM",
-      "not reachable from this console · the creature's threads read and write it",
+      "/home/agent/workspace inside the sealed workshop",
+      "f lists what is in it",
     ]);
     sealed.act("workshop.files");
-    expect(noticeText(sealed.container)).toBe(
-      "files inside a sealed microVM are not served to this console yet",
+    const entries = () =>
+      [...sealed.container.querySelectorAll(".kw-workshop-entry")].map(
+        (entry) => entry.textContent,
+      );
+    await waitFor(() => expect(entries()).toEqual(["note.md · 56 bytes"]));
+    fireEvent.click(sealed.container.querySelector(".kw-workshop-entry") as Element);
+    await waitFor(() =>
+      expect(
+        sealed.container.querySelector(".kw-workshop-files .kw-workshop-output")?.textContent,
+      ).toBe("written inside the sealed workshop"),
     );
     expect(h.external).toHaveLength(1);
+  });
+
+  it("opens on a delivered file read inside the sealed workshop, as the pane first finds it", async () => {
+    const server = servingWorkshops([sealedWorkshop]);
+    server.set("GET /doc", { status: 200, body: detailDoc });
+    server.set("GET /workshops/tam-9f8e7d", { status: 200, body: sealedDetail });
+    server.set("GET /workshops/tam-9f8e7d/files?path=home-note.md", {
+      status: 200,
+      body: {
+        workshop: "tam-9f8e7d",
+        kind: "file",
+        path: "/home/agent/workspace/home-note.md",
+        sizeBytes: 10,
+        content: "kept here",
+      },
+    });
+    const { container } = mount(
+      { kind: "workshop", creature: "tam", file: "home-note.md" },
+      harness(server),
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".kw-workshop-files .kw-workshop-output")?.textContent).toBe(
+        "kept here",
+      ),
+    );
+    expect(container.querySelector(".kw-workshop-files-path")?.textContent).toBe(
+      "/home/agent/workspace/home-note.md",
+    );
   });
 
   it("lists the creature's threads in the workshop and mirrors the newest in a terminal pane", async () => {
@@ -427,18 +653,15 @@ describe("the workshop pane", () => {
     ];
     const h = harness(servingWorkshops([bareWorkshop]), rows);
     const { container, act } = mount({ kind: "workshop", creature: "wren" }, h);
-    await waitFor(() => expect(headText(container)).toContain("bare host"));
-    expect(roomLines(container, "terminal")[0]).toBe(
+    await waitFor(() => expect(headText(container)).toContain("bare workshop"));
+    expect(roomLines(container, "terminal")).toEqual([
       "2 threads of wren in the workshop · t mirrors the newest bash",
-    );
+    ]);
     expect(
       [...container.querySelectorAll(".kw-workshop-thread")].map(
         (row) => row.querySelector(".kw-workshop-thread-title")?.textContent,
       ),
     ).toEqual(["fix the flaky trash test", "docs index"]);
-    expect(roomLines(container, "terminal").at(-1)).toBe(
-      "typing into the workshop is not served by this node yet · the mirror shows the engine's own bash in it",
-    );
     expect(container.querySelector('[data-room="disk and memory"]')?.textContent).toContain(
       "threads2cost0.42 USD",
     );
@@ -455,7 +678,12 @@ describe("the workshop pane", () => {
       return spec.substrate === "sbx"
         ? {
             status: 503,
-            body: { refused: "unavailable", error: "this node has no sbx substrate" },
+            body: {
+              refused: "unavailable",
+              code: "no-substrate",
+              kind: "sbx",
+              error: "this node has no sbx substrate",
+            },
           }
         : { status: 201, body: { ...bareWorkshop, state: "stopped" } };
     });
@@ -471,13 +699,137 @@ describe("the workshop pane", () => {
       ),
     );
     act("workshop.raise");
-    await waitFor(() => expect(headText(container)).toContain("bare host · stopped · down"));
+    await waitFor(() => expect(headText(container)).toContain("bare workshop · stopped · down"));
     expect(asked).toEqual([
       { creature: "wren", substrate: "sbx" },
       { creature: "wren", substrate: "host" },
     ]);
-    expect(noticeText(container)).toBe("raised a bare host for wren · wren-0a1b2c");
+    expect(noticeText(container)).toBe(
+      "raised a bare workshop for wren · wren-0a1b2c · not sealed: this engine cannot raise sealed workshops",
+    );
     expect(h.rebound).toContainEqual({ kind: "workshop", creature: "wren" });
+  });
+
+  it("moves a bare creature into a sealed workshop: busy is no fault, the raise shows its stages, then it works on the same folder", async () => {
+    const server = servingWorkshops([bareWorkshop]);
+    const folder = "C:\\work\\app";
+    server.set("GET /doc", { status: 200, body: detailDoc });
+    server.set("GET /workshops/wren-0a1b2c", {
+      status: 200,
+      body: {
+        ...bareDetail,
+        workspace: { access: "direct", path: folder, returns: "in place", unshared: null },
+      },
+    });
+    server.set("GET /workshops/substrates", {
+      status: 200,
+      body: {
+        substrates: [
+          { kind: "sbx", supported: true, version: "0.54.1", reason: null, code: null },
+          { kind: "host", supported: true, version: null, reason: null, code: null },
+        ],
+        preferred: "sbx",
+      },
+    });
+    const answering = sseStream();
+    const moves: unknown[] = [];
+    server.set("PUT /creatures/wren/workshop", (body) => {
+      moves.push(body);
+      return moves.length === 1
+        ? { status: 409, body: { refused: "conflict", code: "busy", error: "wren is working" } }
+        : { status: 200, stream: answering };
+    });
+    const moved: WorkshopRecord = { ...sealedWorkshop, id: "wren-5ea1ed", creature: "wren" };
+    const raising = (stage: string): BusEnvelope =>
+      ({
+        id: 2,
+        ts: "t",
+        sessionId: "",
+        type: "workshop.raising",
+        payload: { creature: "wren", substrate: "sbx", at: "2026-11-29T20:45:33.400Z", stage },
+      }) as unknown as BusEnvelope;
+    const h = harness(server);
+    const { container, act } = mount({ kind: "workshop", creature: "wren" }, h);
+    await waitFor(() =>
+      expect(roomLines(container, "network")).toContain("brokers reach api.anthropic.com"),
+    );
+    const askToMove = async () => {
+      const act = await waitFor(() => {
+        const found = [...container.querySelectorAll(".kw-workshop-act .kw-key-act")].find(
+          (button) => button.textContent?.includes("move into a sealed workshop"),
+        );
+        expect(found).toBeDefined();
+        return found as HTMLElement;
+      });
+      fireEvent.click(act);
+      const question = container.querySelector('[data-tone="ask"]') as HTMLElement;
+      expect(question.textContent).toContain(
+        "it goes on working on the files in app, and nothing else on this computer stays in its reach",
+      );
+      fireEvent.keyDown(question, { key: "y" });
+    };
+    await askToMove();
+    await waitFor(() =>
+      expect(noticeText(container)).toBe(
+        "it is in the middle of something · the move is here when it is done",
+      ),
+    );
+    expect(container.querySelector('.kw-ov-line[data-tone="error"]')).toBeNull();
+    await askToMove();
+    await waitFor(() => expect(headText(container)).toBe("moving into a sealed workshop"));
+    expect(container.querySelector('[data-tone="live"]')).toBeNull();
+    h.emit([raising("building")]);
+    await waitFor(() =>
+      expect(container.querySelector('[data-tone="live"]')?.textContent).toBe(
+        "building its workshop",
+      ),
+    );
+    expect(container.querySelector(".kw-workshop-act")).toBeNull();
+    h.emit([raising("sealing")]);
+    await waitFor(() =>
+      expect(container.querySelector('[data-tone="live"]')?.textContent).toBe("sealing it"),
+    );
+    expect(headText(container)).toBe("moving into a sealed workshop");
+    h.emit([changed("created", { ...moved, state: "stopped" })]);
+    await waitFor(() =>
+      expect(container.querySelector('[data-tone="live"]')?.textContent).toBe("waking it"),
+    );
+    expect(headText(container)).toBe("moving into a sealed workshop");
+    server.set("GET /workshops", { status: 200, body: { workshops: [moved] } });
+    server.set(`GET /workshops/${moved.id}/health`, { status: 200, body: healthOf(moved, "up") });
+    server.set(`GET /workshops/${moved.id}`, {
+      status: 200,
+      body: {
+        ...sealedDetail,
+        ...moved,
+        workspace: {
+          access: "shared",
+          path: folder,
+          returns: "in place: the workspace is shared into the microVM",
+          unshared: null,
+        },
+      },
+    });
+    answering.push(JSON.stringify({ slug: "wren", workshop: moved.id }));
+    answering.end();
+    await waitFor(() =>
+      expect(container.querySelector(".kw-workshop-note")?.textContent).toBe(
+        "wren works in a sealed workshop now, on the same files in app; nothing else on this computer is in its reach",
+      ),
+    );
+    expect(headText(container)).toMatch(/^sealed workshop · running · up · raised/);
+    expect(container.querySelector('[data-tone="live"]')).toBeNull();
+    expect(moves).toEqual([{ substrate: "sbx" }, { substrate: "sbx" }]);
+    await waitFor(() =>
+      expect(roomLines(container, "files")).toEqual([
+        folder,
+        "shared in place: it works on the files in app, and nothing else on this computer is in its reach",
+        "f opens it in your file browser",
+      ]),
+    );
+    act("workshop.files");
+    await settle();
+    expect(h.external).toEqual(["file:///C:/work/app"]);
   });
 
   it("removes the workshop after one question, keeping or wiping its disk", async () => {
@@ -488,13 +840,19 @@ describe("the workshop pane", () => {
     });
     const h = harness(server);
     const { container, act } = mount({ kind: "workshop", creature: "wren" }, h);
-    await waitFor(() => expect(headText(container)).toContain("bare host"));
+    await waitFor(() => expect(headText(container)).toContain("bare workshop"));
     act("workshop.remove");
     const question = container.querySelector('.kw-ov-line[data-tone="ask"]') as HTMLElement;
     expect(question.textContent).toBe(
-      "remove the workshop of wren? · k keeps its disk · w wipes everything inside · any other key cancels",
+      "remove the workshop of wren? keeps its disk k wipes everything inside w not now esc",
     );
     fireEvent.keyDown(question, { key: "Escape" });
+    expect(container.querySelector('.kw-ov-line[data-tone="ask"]')).toBeNull();
+    act("workshop.remove");
+    const notNow = [...container.querySelectorAll(".kw-workshop-question .kw-key-act")].find(
+      (button) => button.textContent === "not now esc",
+    );
+    fireEvent.click(notNow as Element);
     expect(container.querySelector('.kw-ov-line[data-tone="ask"]')).toBeNull();
     expect(h.server.calls.some((call) => call.startsWith("DELETE"))).toBe(false);
     act("workshop.remove");
@@ -519,28 +877,52 @@ describe("the workshop pane", () => {
     const h = harness(server);
     const { container, act } = mount({ kind: "workshop", creature: "wren" }, h);
     await waitFor(() =>
-      expect(roomLines(container, "egress")).toEqual([
-        "none · a bare host has no egress policy",
+      expect(roomLines(container, "network")).toEqual([
+        "none · a bare workshop reaches any address",
         "brokers reach api.anthropic.com",
       ]),
     );
     expect(roomLines(container, "refusals")).toEqual([
-      expect.stringMatching(
-        /^.* · exec refused \(forbidden\) · a bare host refuses typed commands/,
-      ),
-      "a bare host refuses no connections",
+      expect.stringMatching(/^.* · typing refused: it would run directly on this computer$/),
     ]);
     const ledger = container.querySelector('[data-room="disk and memory"]')?.textContent ?? "";
     expect(ledger).toContain("disk1.5 GB used");
-    expect(ledger).toContain("memorynot measured · a bare host shares the machine's memory");
+    expect(ledger).toContain("memoryshared with this computer");
     expect(roomLines(container, "terminal").at(-1)).toBe(
-      `typing is refused by this node · ${bareTerminalRule}`,
+      "typing is off: in a bare workshop it would run directly on this computer",
     );
     act("workshop.terminal");
-    expect(noticeText(container)).toBe(`could not type into it · ${bareTerminalRule}`);
+    expect(noticeText(container)).toBe("no thread of wren to mirror yet");
     expect(container.querySelector(".kw-ov-draft")).toBeNull();
     expect(h.opened).toEqual([]);
     expect(h.server.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it("reads health often and the detail seldom, so watching a sealed workshop never keeps it awake", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const detail = `/workshops/${sealedWorkshop.id}`;
+      const server = servingWorkshops([sealedWorkshop]);
+      server.set("GET /doc", { status: 200, body: detailDoc });
+      server.set(`GET ${detail}`, { status: 200, body: sealedDetail });
+      mount({ kind: "workshop", creature: "tam" }, harness(server));
+      const reads = (path: string) => server.calls.filter((call) => call === `GET ${path}`).length;
+      await waitFor(() => expect(reads(detail)).toBe(1));
+      vi.advanceTimersByTime(3 * healthEveryMs);
+      await settle();
+      expect(reads(`${detail}/health`)).toBeGreaterThanOrEqual(4);
+      expect(reads(detail)).toBe(1);
+      server.set(`GET ${detail}/health`, {
+        status: 200,
+        body: healthOf(sealedWorkshop, "resting"),
+      });
+      vi.advanceTimersByTime(healthEveryMs);
+      await waitFor(() => expect(reads(detail)).toBe(2));
+      vi.advanceTimersByTime(detailEveryMs);
+      await waitFor(() => expect(reads(detail)).toBe(3));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("types a command into a workshop whose node allows it, shows the run, and re-reads the log", async () => {
@@ -566,14 +948,14 @@ describe("the workshop pane", () => {
     await waitFor(() =>
       expect(roomLines(container, "terminal")).toEqual([
         "no thread of tam runs in the workshop yet · t types a command into it",
-        "typed commands run as the creature's bash would · a microVM takes typed commands without a rule",
         expect.stringMatching(/^.* · pwd · exit 0$/),
       ]),
     );
-    expect(roomLines(container, "egress")).toEqual([
-      "deny-all · enforced by the microVM",
-      "allows registry.npmjs.org:443",
-      "brokers reach api.anthropic.com, openrouter.ai",
+    expect(roomLines(container, "network")).toEqual([
+      "it reaches no host you have not let it reach",
+      "anything else it reaches for asks you once, at the porch",
+      "its own rules also let it reach registry.npmjs.org:443",
+      "its model keys reach api.anthropic.com, openrouter.ai, and only through the seal",
     ]);
     expect(container.querySelector('[data-room="disk and memory"]')?.textContent).toContain(
       "disk3.0 GB used of 20.0 GBmemory512 MB used of 4.0 GB",
@@ -616,7 +998,7 @@ describe("the workshop pane", () => {
     expect(elsewhereLines(named.container)).toEqual([]);
     named.unmount();
     const ours = mount({ kind: "workshop", creature: "tam" }, h);
-    await waitFor(() => expect(headText(ours.container)).toContain("sealed microVM"));
+    await waitFor(() => expect(headText(ours.container)).toContain("sealed workshop"));
     ours.act("workshop.next");
     expect(h.rebound).toEqual([{ kind: "workshop", creature: "wren" }]);
   });

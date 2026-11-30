@@ -47,6 +47,7 @@ import { creatureHomeShell, InCreatureHome } from "../stead/creature-home.tsx";
 import { clockOffsetMinutes, createHabitatState, houseOffsetMinutes } from "../stead/habitat.ts";
 import { resolveSkinId, skinIds } from "../stead/habitat-render.ts";
 import { coatOf } from "../stead/herd.ts";
+import { followRaiseLine } from "../workshop/raise-follow.ts";
 import { ChoiceActs } from "./choice-acts.tsx";
 import {
   alsoWords,
@@ -488,6 +489,7 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
         refetchAll();
     }),
   );
+  const raisingNow = followRaiseLine(shell.feed, slug);
   createEffect(() => {
     const held = creature();
     if (held !== undefined) props.shell.creatureNames?.remember(held.slug, held.name);
@@ -843,7 +845,9 @@ function CreatureProfile(props: PaneProps<CreatureSpec>) {
                     </dd>
                     <dt>{sectionWords.workshop}</dt>
                     <dd data-fact="workshop" data-health={readValue(health())?.health}>
-                      <span>{workshopText(held(), health())}</span>
+                      <span data-tone={raisingNow()?.tone}>
+                        {raisingNow()?.text ?? workshopText(held(), health())}
+                      </span>
                       <Show when={workshopId()}>
                         <OpensAct {...pressable("creature.workshop", opensItWord)} />
                       </Show>
@@ -1142,7 +1146,7 @@ function workshopText(
 ): string {
   if (creature.workshop === "host") return hostWorkshopLine;
   const read = readValue(health);
-  return workshopLine(creature.workshop, read?.substrate, read?.health, read?.limitations ?? []);
+  return workshopLine(read?.substrate, read?.health);
 }
 
 function choresText(

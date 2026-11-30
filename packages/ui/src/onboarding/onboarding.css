@@ -357,3 +357,7 @@ p.kw-hatch-name {
     animation: none;
   }
 }
+
+.kw-hatch-line[data-tone="raising"] {
+  color: var(--kw-text);
+}

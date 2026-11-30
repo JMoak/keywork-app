@@ -32,7 +32,7 @@ import {
   raisedEye,
   samePlace,
 } from "@keywork-app/habitat/block";
-import type { DenyReason, SteadPlace } from "@keywork-app/protocol";
+import type { DenyReason, PromiseChoiceId, SteadPlace } from "@keywork-app/protocol";
 import {
   createEffect,
   createMemo,
@@ -90,6 +90,7 @@ import {
 } from "../registry.ts";
 import { AwayCard } from "./block/away-card.tsx";
 import { BlockWorld, type BlockWorldControls, siteAt } from "./block/block-world.tsx";
+import { type Seated, seatClearOf } from "./block/bubble-seat.ts";
 import {
   createKeptDeliveries,
   type Delivery,
@@ -105,7 +106,7 @@ import { followTheMill } from "./block/mills.ts";
 import { createProjectSites, placeSeamsOf } from "./block/places.ts";
 import { type Face, type Opening, openingAt, type Pressed, pressedOn } from "./block/press.ts";
 import { createProjectOpener } from "./block/project-press.ts";
-import { QuietCard, quietCardWidthPx, risingFrom } from "./block/quiet-card.tsx";
+import { QuietCard } from "./block/quiet-card.tsx";
 import { awayWords, noteHeading, quietActLabel, quietActSpoken } from "./block/quiet-words.ts";
 import { noteHowItFaced } from "./block/rise-facing.ts";
 import { workedLine } from "./block/site-card.tsx";
@@ -577,6 +578,15 @@ function Stead(props: PaneProps<SteadSpec>) {
     else if (projectStoreOf(scope, project) === undefined)
       setNotice(projectNotOpenLine(projectOf(directory)));
     else scope?.openSession({ workspace: project, session });
+  };
+  // A sealed creature's home work stays on its own disk: the stead's home is never shared into
+  // a workshop, so a file it delivered there is read inside the workshop.
+  const deliveredInWorkshop = (delivery: Delivery): boolean =>
+    delivery.project === null && world().creatures[delivery.creature]?.workshop.substrate === "sbx";
+  const openDeliveredFile = (delivery: Delivery, file: string): void => {
+    setPorchCard(undefined);
+    kept.opened(delivery);
+    props.shell.openPane({ kind: "workshop", creature: delivery.creature, file });
   };
   const nameOf = (slug: string | undefined): string =>
     slug === undefined ? "" : (world().creatures[slug]?.name ?? slug);
@@ -1082,6 +1092,8 @@ function Stead(props: PaneProps<SteadSpec>) {
                 controls()?.stageSize(),
                 controls()?.onStage({ kind: "porch" }),
                 upkeepCardSeated,
+                controls()?.townOnStage(),
+                porchBox()?.height,
               )}
             >
               <UpkeepCard
@@ -1108,6 +1120,8 @@ function Stead(props: PaneProps<SteadSpec>) {
                 controls()?.stageSize(),
                 controls()?.onStage({ kind: "porch" }),
                 askBubbleSeated,
+                controls()?.townOnStage(),
+                porchBox()?.height,
               )}
             >
               <Bubble
@@ -1148,11 +1162,10 @@ function Stead(props: PaneProps<SteadSpec>) {
           {(settings) => (
             <QuietCard
               settings={settings()}
-              seat={risingFrom(
-                controls()?.markOnStage("bell") ?? controls()?.onStage({ kind: "porch" }),
-                controls()?.stageSize() ?? noStage,
-                quietCardWidthPx,
-              )}
+              seat={{
+                bell: controls()?.markOnStage("bell") ?? controls()?.onStage({ kind: "porch" }),
+                stage: controls()?.stageSize() ?? noStage,
+              }}
               change={(change) => notifications?.change(change) ?? Promise.resolve(undefined)}
               close={closePorchCard}
             />
@@ -1168,6 +1181,8 @@ function Stead(props: PaneProps<SteadSpec>) {
             nameOf={nameOf}
             whereOf={deliveredWhere}
             open={openDelivery}
+            inWorkshop={deliveredInWorkshop}
+            openFile={openDeliveredFile}
             close={closePorchCard}
           />
         </Show>
@@ -1398,7 +1413,7 @@ export const quietNotRead = "Quiet hours could not be read from the engine.";
 
 export const answersByNumber = "this question takes one of its numbered answers";
 
-function seenOnTheStead(choice: "retry" | "model" | "off"): boolean {
+function seenOnTheStead(choice: PromiseChoiceId): boolean {
   return choice === "retry";
 }
 
@@ -1567,40 +1582,8 @@ function notOpenFor(question: ProjectQuestion): string {
   return projectNotOpenLine(projectOf(question.directory));
 }
 
-export const clearOfTheFigurePx = 4;
-
-interface Seated {
-  readonly widthPx: number;
-  readonly roomPx: number;
-}
-
 const upkeepCardSeated: Seated = { widthPx: upkeepCardWidthPx, roomPx: 120 };
 const askBubbleSeated: Seated = { widthPx: bubbleWidthPx, roomPx: 84 };
-
-interface Seat {
-  readonly style: Record<string, string>;
-  readonly "data-clear"?: "above" | "below";
-}
-
-export function seatClearOf(
-  figure: Rect | undefined,
-  stage: { readonly width: number; readonly height: number } | undefined,
-  porch: Rect | undefined,
-  { widthPx, roomPx }: Seated,
-): Seat {
-  if (figure === undefined || stage === undefined) return { style: seatAbove(porch, widthPx) };
-  const middle = figure.x + figure.width / 2 - widthPx / 2;
-  const left = Math.round(Math.max(0, Math.min(middle, stage.width - widthPx)));
-  const above = Math.max(0, figure.y - clearOfTheFigurePx);
-  const under = figure.y + figure.height + clearOfTheFigurePx;
-  const below = Math.max(0, stage.height - under);
-  const sitsAbove = above >= roomPx || above >= below;
-  const [top, height] = sitsAbove ? [0, above] : [under, below];
-  return {
-    style: { left: `${left}px`, top: `${top}px`, height: `${height}px`, width: `${widthPx}px` },
-    "data-clear": sitsAbove ? "above" : "below",
-  };
-}
 
 function sameBox(one: Rect | undefined, other: Rect | undefined): boolean {
   if (one === undefined || other === undefined) return one === other;
@@ -1618,17 +1601,6 @@ function boxWithin(seat: HTMLElement, card: HTMLElement): Rect {
     y: seat.offsetTop + card.offsetTop,
     width: card.offsetWidth,
     height: card.offsetHeight,
-  };
-}
-
-function seatAbove(porch: Rect | undefined, widthPx: number): Record<string, string> {
-  if (porch === undefined) return { left: "8px", top: "8px", width: `${widthPx}px` };
-  const left = Math.max(0, porch.x + porch.width / 2 - widthPx / 2);
-  return {
-    left: `${Math.round(left)}px`,
-    top: "0px",
-    height: `${Math.max(0, porch.y - 4)}px`,
-    width: `${widthPx}px`,
   };
 }
 

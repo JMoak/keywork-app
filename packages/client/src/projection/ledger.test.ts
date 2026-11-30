@@ -123,6 +123,43 @@ describe("transcriptLedger: each settled turn's facts", () => {
     ).toEqual([undefined, 1]);
   });
 
+  it("keeps a turn cut by a stop from claiming an earlier turn's lines of a file both changed", () => {
+    const written = facts("f1", "p1", [{ path: "d.md", added: 3, deleted: 0 }]);
+    const cut = [prompt("p1", "write d"), reply("r1"), written, prompt("p2", "change d, add e")];
+    const transcript = projectAll(emptyProjection, [
+      started("write d", 1),
+      completed(2),
+      started("change d, add e", 3),
+      completed(4),
+    ]);
+    const sessionChanges: ChangesState = {
+      ...recordedChanges,
+      files: [
+        { path: "d.md", added: 3, deleted: 0, turn: 2 },
+        { path: "e.md", added: 1, deleted: 0, turn: 2 },
+      ],
+    };
+    const before = transcriptLedger(transcript, pathReading(log(cut)), sessionChanges).turns;
+    expect(before.map((turn) => turn.files?.map((file) => file.path))).toEqual([
+      ["d.md"],
+      ["d.md", "e.md"],
+    ]);
+    expect(before.map((turn) => turn.uncounted)).toEqual([[], ["d.md"]]);
+    const settled = [
+      ...cut,
+      facts("f2", "p2", [
+        { path: "d.md", added: 1, deleted: 1 },
+        { path: "e.md", added: 1, deleted: 0 },
+      ]),
+    ];
+    const after = transcriptLedger(transcript, pathReading(log(settled)), sessionChanges).turns;
+    expect(after[1]?.uncounted).toEqual([]);
+    expect(after[1]?.files).toEqual([
+      { path: "d.md", added: 1, deleted: 1, turn: 2 },
+      { path: "e.md", added: 1, deleted: 0, turn: 2 },
+    ]);
+  });
+
   it("agrees with the full ledger on the latest turn", () => {
     const path = pathReading(recordedLog);
     expect(latestLedger(projection, path, recordedChanges)).toEqual(
@@ -171,6 +208,21 @@ function reply(id: string, costUsd?: number): SessionEntry {
     type: "message",
     message: { role: "assistant", parts: [{ type: "text", text: "ok" }] },
     usage,
+    id,
+    parentId: null,
+    timestamp: "2026-09-07T12:00:00.000Z",
+  };
+}
+
+function facts(
+  id: string,
+  promptId: string,
+  files: readonly { path: string; added: number; deleted: number }[],
+): SessionEntry {
+  return {
+    type: "custom",
+    customType: "turn_facts",
+    data: { prompt: promptId, files },
     id,
     parentId: null,
     timestamp: "2026-09-07T12:00:00.000Z",

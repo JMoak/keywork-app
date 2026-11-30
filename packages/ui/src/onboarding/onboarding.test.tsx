@@ -101,10 +101,154 @@ describe("the hatching stage", () => {
     expect(byPointer.created[0]?.skin).not.toBe(lastOffered);
     expect(byPointer.patched[0]?.[1]).not.toBe(seedForCoat(freeCoat([])));
   });
+
+  it("hatches it bare and says why when the node offers sealing and the engine then refuses it", async () => {
+    const stage = await staged({
+      substrates: {
+        status: 200,
+        body: {
+          substrates: [
+            { kind: "sbx", supported: true, version: "0.45.1", reason: null, limitations: [] },
+            { kind: "host", supported: true, version: null, reason: null, limitations: [] },
+          ],
+          preferred: "sbx",
+        },
+      },
+      sealingRefused:
+        "the sbx CLI is not installed on this node; on Windows enable the Windows Hypervisor Platform first, then install sbx 0.45.1",
+    });
+    press(stage.root, "Enter");
+    await settle();
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    expect(stage.created.map((request) => request.substrate)).toEqual(["sbx", "host"]);
+    expect(stage.root.textContent).toContain(
+      "no sandbox was set up (Docker Sandboxes is not installed on this computer; on Windows, turn on Windows Hypervisor Platform before installing it) · its commands run directly on this computer",
+    );
+  });
+
+  it("says each stage of a sealed workshop's raise under the name, and stops following once it is made", async () => {
+    type OnStage = Parameters<NonNullable<OnboardingSeams["raising"]>>[1];
+    const followed: { creature: string; onStage: OnStage }[] = [];
+    let stopped = false;
+    const made = deferred<ServerReading>();
+    const stage = await staged({
+      substrates: {
+        status: 200,
+        body: {
+          substrates: [
+            { kind: "sbx", supported: true, version: "0.54.1", reason: null, code: null },
+            { kind: "host", supported: true, version: null, reason: null, code: null },
+          ],
+          preferred: "sbx",
+        },
+      },
+      sealedCreation: made.promise,
+      raising: (creature, onStage) => {
+        followed.push({ creature, onStage });
+        return () => {
+          stopped = true;
+        };
+      },
+    });
+    const raisingLine = () =>
+      stage.root.querySelector('.kw-hatch-line[data-tone="raising"]')?.textContent;
+    press(stage.root, "Enter");
+    await settle();
+    const name = nameFieldOf(stage.root).value;
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    expect(followed.map((each) => each.creature)).toEqual([name.toLowerCase()]);
+    const say = followed[0]?.onStage;
+    say?.("qualifying");
+    await settle();
+    expect(raisingLine()).toBe("checking the seal, this once");
+    say?.("downloading");
+    await settle();
+    expect(raisingLine()).toBe("downloading its workshop, this once");
+    say?.("building");
+    await settle();
+    expect(raisingLine()).toBe("building its workshop");
+    say?.("sealing");
+    await settle();
+    expect(raisingLine()).toBe("sealing it");
+    say?.("waking");
+    await settle();
+    expect(raisingLine()).toBe("waking it");
+    expect(stopped).toBe(false);
+    made.resolve(creatureMade(name, name.toLowerCase()));
+    await settle();
+    await settle();
+    expect(stopped).toBe(true);
+    expect(raisingLine()).toBeUndefined();
+    expect(stage.created.map((request) => request.substrate)).toEqual(["sbx"]);
+  });
+});
+
+describe("what the hatch says a sealed workshop holds", () => {
+  const sealable: ServerReading = {
+    status: 200,
+    body: {
+      substrates: [
+        { kind: "sbx", supported: true, version: "0.54.1", reason: null, code: null },
+        { kind: "host", supported: true, version: null, reason: null, code: null },
+      ],
+      preferred: "sbx",
+    },
+  };
+  const holding = (workspace: object): ServerReading => ({
+    status: 200,
+    body: { id: "wren-5ea1ed", substrate: "sbx", workspace },
+  });
+
+  it("reads the new workshop and says it works on the folder in place, or why it starts empty", async () => {
+    const shared = await staged({
+      substrates: sealable,
+      workshopRead: holding({
+        access: "shared",
+        path: "C:\\work\\app",
+        returns: "in place: the workspace is shared into the microVM",
+        unshared: null,
+      }),
+    });
+    press(shared.root, "Enter");
+    await settle();
+    press(nameFieldOf(shared.root), "Enter");
+    await settle();
+    await settle();
+    expect(shared.workshopsRead).toEqual(["wren-5ea1ed"]);
+    expect(shared.root.textContent).toContain(
+      "it works in a sealed sandbox, on the files in app in place; nothing else on this computer is in its reach",
+    );
+    cleanup();
+    const unshared = await staged({
+      substrates: sealable,
+      workshopRead: holding({
+        access: "working-copy",
+        path: "C:\\Users\\keeper\\.keywork\\home",
+        returns: "through the creature's own file tools",
+        unshared: { code: "share-state", words: "the engine's own words" },
+      }),
+    });
+    press(unshared.root, "Enter");
+    await settle();
+    press(nameFieldOf(unshared.root), "Enter");
+    await settle();
+    await settle();
+    expect(unshared.root.textContent).toContain(
+      "it works in a sealed sandbox of its own; a project you give it is shared in",
+    );
+    expect(unshared.root.textContent).not.toContain("the engine's own words");
+  });
 });
 
 interface Answers {
   readonly models?: Promise<ServerReading>;
+  readonly substrates?: ServerReading;
+  readonly sealingRefused?: string;
+  readonly sealedCreation?: Promise<ServerReading>;
+  readonly raising?: OnboardingSeams["raising"];
+  readonly workshopRead?: ServerReading;
   readonly after?: OnboardingSeams["after"];
 }
 
@@ -112,17 +256,31 @@ interface Staged {
   readonly root: HTMLElement;
   readonly created: CreatureRequest[];
   readonly patched: [string, number][];
+  readonly workshopsRead: string[];
 }
 
 async function staged(answers: Answers = {}): Promise<Staged> {
   const created: CreatureRequest[] = [];
   const patched: [string, number][] = [];
+  const workshopsRead: string[] = [];
   const client: OnboardingClient = {
     workshops: async () => noWorkshops,
     models: () => answers.models ?? Promise.resolve(localModels),
     creatures: async () => ({ status: 200, body: { creatures: [] } }),
+    ...(answers.substrates !== undefined && {
+      substrates: async () => answers.substrates as ServerReading,
+    }),
     createCreature: async (request) => {
       created.push(request);
+      if (request.substrate === "sbx" && answers.sealingRefused !== undefined) {
+        return {
+          status: 503,
+          body: { refused: "unavailable", code: "sbx-missing", error: answers.sealingRefused },
+        };
+      }
+      if (request.substrate === "sbx" && answers.sealedCreation !== undefined) {
+        return answers.sealedCreation;
+      }
       return creatureMade(request.name, request.name.toLowerCase());
     },
     patchCreature: async (slug, patch) => {
@@ -132,7 +290,18 @@ async function staged(answers: Answers = {}): Promise<Staged> {
     createWorkshop: async () => {
       throw new Error("the stage raises the workshop through POST /creatures, never apart");
     },
-    readCreature: async (slug) => creatureOpened("s-conv", slug),
+    readCreature: async (slug) => {
+      const opened = creatureOpened("s-conv", slug);
+      return answers.workshopRead === undefined
+        ? opened
+        : { ...opened, body: { ...(opened.body as object), workshop: "wren-5ea1ed" } };
+    },
+    ...(answers.workshopRead !== undefined && {
+      readWorkshop: async (id: string) => {
+        workshopsRead.push(id);
+        return answers.workshopRead as ServerReading;
+      },
+    }),
   };
   const seams: Partial<OnboardingSeams> = {
     client,
@@ -145,6 +314,7 @@ async function staged(answers: Answers = {}): Promise<Staged> {
     now: () => Date.parse(at),
     random: () => 0.99,
     after: "after" in answers ? answers.after : atOnce,
+    ...(answers.raising !== undefined && { raising: answers.raising }),
   };
   const { container } = render(() => (
     <OnboardingOnTheStead automatic shell={emptyStead()} storage={memoryStorage()} seams={seams} />
@@ -152,7 +322,7 @@ async function staged(answers: Answers = {}): Promise<Staged> {
   await settle();
   const root = container.querySelector<HTMLElement>(".kw-hatch");
   if (root === null) throw new Error("the stage did not open on an empty stead");
-  return { root, created, patched };
+  return { root, created, patched, workshopsRead };
 }
 
 function atOnce(_ms: number, run: () => void): () => void {

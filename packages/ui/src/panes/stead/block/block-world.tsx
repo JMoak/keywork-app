@@ -140,6 +140,7 @@ export interface BlockWorldControls {
   onStage(place: SteadPlace): Rect | undefined;
   figureOnStage(creature: string): Rect | undefined;
   markOnStage(mark: PorchMark): Rect | undefined;
+  townOnStage(): readonly Rect[];
   stageSize(): StageSize;
   side(): string;
   look(): TownLook;
@@ -497,6 +498,10 @@ export function BlockWorld(props: BlockWorldProps) {
     const art = marks.get(mark);
     return art === undefined ? undefined : scaled(art, cssPerArt);
   };
+  const townOnStage = (): readonly Rect[] => {
+    const { rects, cssPerArt } = layout();
+    return [...rects.values()].map((art) => scaled(art, cssPerArt));
+  };
   const onPage = (place: SteadPlace): Rect | undefined => {
     if (stage === undefined || props.hidden || documentHidden(stage)) return undefined;
     if (stage.ownerDocument !== document) return undefined;
@@ -544,6 +549,7 @@ export function BlockWorld(props: BlockWorldProps) {
     onStage,
     figureOnStage,
     markOnStage,
+    townOnStage,
     stageSize: () => ({ width: layout().width, height: layout().height, foot: layout().foot }),
     side,
     shownFrom,

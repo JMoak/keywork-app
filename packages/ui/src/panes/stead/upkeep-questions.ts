@@ -72,6 +72,9 @@ export function createUpkeepQuestions(
       for (const envelope of batch) {
         const promises = promisesChangeOf(envelope);
         if (promises !== undefined) keep(promises);
+        // A host asked about, answered or taken back: the creature's questions follow.
+        const reach = reachChangeOf(envelope);
+        if (reach !== undefined && seated().includes(reach)) void read(reach);
       }
     }),
   );
@@ -129,4 +132,15 @@ function onlyOf(
 
 function sameSlugs(one: readonly string[], other: readonly string[]): boolean {
   return one.length === other.length && one.every((slug, at) => slug === other[at]);
+}
+
+function reachChangeOf(envelope: {
+  readonly type: string;
+  readonly payload: unknown;
+}): string | undefined {
+  if (envelope.type !== "workshop.changed") return undefined;
+  const payload = envelope.payload as { change?: unknown; workshop?: { creature?: unknown } };
+  return payload.change === "reach" && typeof payload.workshop?.creature === "string"
+    ? payload.workshop.creature
+    : undefined;
 }

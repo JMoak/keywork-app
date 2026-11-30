@@ -146,8 +146,10 @@ export const editTools: ReadonlySet<string> = new Set([
 export const shellTools: ReadonlySet<string> = new Set(["bash"]);
 
 export function askGloss(tool: string, subject = ""): string {
-  if (editTools.has(tool))
-    return subject === "" ? "asks to edit a file" : `asks to edit ${subject}`;
+  if (editTools.has(tool)) {
+    const verb = tool === "write" ? "write" : "edit";
+    return subject === "" ? `asks to ${verb} a file` : `asks to ${verb} ${subject}`;
+  }
   if (shellTools.has(tool)) {
     return subject === "" ? "asks to run a command" : `asks to run ${subject}`;
   }

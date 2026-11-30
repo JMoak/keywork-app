@@ -4,6 +4,7 @@ import { creatureProjectRoutes, projectThreadBody } from "./creature-projects.ts
 import {
   creatureDraftBody,
   creatureMannerBody,
+  creatureMoveBody,
   creaturePatchBody,
   creatureRoutes,
   recordIdBody,
@@ -26,9 +27,9 @@ import { placementsReportBody, showAnswerBody, showOpeningBody, showRoutes } fro
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.15.0";
+export const protocolVersion = "0.16.0";
 
-export const contractVersion = "1.41";
+export const contractVersion = "1.42";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -60,6 +61,7 @@ export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   demoteCreatureClass: ruleClassBody,
   overturnCreatureDecision: recordIdBody,
   execInWorkshop: workshopTerminalBody,
+  moveCreatureWorkshop: creatureMoveBody,
   injectPrompt: promptInjectionBody,
   recordHunkVerdict: hunkVerdictBody,
   restoreSessionTurn: restoreTurnBody,

@@ -180,6 +180,16 @@ export function StageCanvas(props: StageCanvasProps) {
       paint();
     }),
   );
+  createEffect(
+    on(
+      () => (props.phase.kind === "making" ? props.phase.stage : undefined),
+      (stage) => {
+        if (stage !== undefined) show.cue("turned", performance.now());
+        paint();
+      },
+      { defer: true },
+    ),
+  );
   createEffect(on([() => props.coat, reduced], paint, { defer: true }));
   onMount(() => {
     const held = canvas;

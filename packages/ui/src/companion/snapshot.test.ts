@@ -132,7 +132,7 @@ describe("snapshotFrom", () => {
   it("speaks the fixed vocabulary and never the agent's prose", () => {
     expect(askLine("bash")).toBe("asks to run a command");
     expect(askLine("edit")).toBe("asks to edit a file");
-    expect(askLine("write")).toBe("asks to edit a file");
+    expect(askLine("write")).toBe("asks to write a file");
     expect(askLine("web_fetch")).toBe("question");
     expect(bubbleLine({ ...quiet, failed: true })).toBe("blocked");
     expect(bubbleLine({ ...quiet, finishedUnseen: true })).toBe("finished");

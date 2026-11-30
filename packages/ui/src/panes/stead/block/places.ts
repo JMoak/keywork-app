@@ -52,9 +52,10 @@ export function createProjectSites(
   now: () => number = Date.now,
 ): () => ProjectSites {
   const worksites = createWorksites(seams, now);
-  const trackedFiles = createTrackedFiles(seams, () => directoriesIn(worksites.rows()), timers);
+  const projects = createMemo(() => worksites.rows().filter((site) => !itsOwnHome(site)));
+  const trackedFiles = createTrackedFiles(seams, () => directoriesIn(projects()), timers);
   const order = createMemo(
-    () => lotOrderAfter(lots.stored() ?? noLots, worksites.rows(), worksites.whole()),
+    () => lotOrderAfter(lots.stored() ?? noLots, projects(), worksites.whole()),
     noLots,
     { equals: sameLotOrder },
   );
@@ -63,8 +64,14 @@ export function createProjectSites(
       if (!sameLotOrder(held, lots.stored() ?? noLots)) lots.keep(copied(held));
     }),
   );
-  return createMemo(() =>
-    projectSitesOf(worksites.rows(), trackedFiles(), worksites.heardAt(), order()),
+  return createMemo(() => projectSitesOf(projects(), trackedFiles(), worksites.heardAt(), order()));
+}
+
+// A creature's own conversation works in its home inside the stead's state: that is no project.
+function itsOwnHome(site: CreatureWorksite): boolean {
+  return (
+    site.project === null &&
+    site.directory.split(/[\\/]/).some((part) => part === ".keywork" || part === ".stead")
   );
 }
 

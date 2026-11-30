@@ -2,6 +2,7 @@ import {
   type DeliveriesClient,
   deliveriesAfter,
   deliveryChangeOf,
+  type KeyworkClient,
   type ServerFeed,
 } from "@keywork-app/client";
 import { project } from "@keywork-app/habitat";
@@ -10,6 +11,7 @@ import {
   type CreatureDelivery,
   type DeliveryAbout,
   isServedRefusal,
+  type SessionDetail,
 } from "@keywork-app/protocol";
 import { type Accessor, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { onReconnected } from "../../../shell/surfaces-store.ts";
@@ -20,6 +22,7 @@ export interface Delivery {
   readonly id: string;
   readonly creature: string;
   readonly title: string;
+  readonly request: string | null;
   readonly work: DeliveryAbout["kind"];
   readonly session: string | null;
   readonly project: string | null;
@@ -41,7 +44,7 @@ export interface KeptDeliveries {
 }
 
 export interface DeliverySeams {
-  readonly client: DeliveriesClient;
+  readonly client: DeliveriesClient & Partial<Pick<KeyworkClient, "session">>;
   readonly feed: Pick<ServerFeed, "subscribe" | "onNotice">;
 }
 
@@ -51,8 +54,11 @@ export function deliverySeamsOf(shell: Pick<ShellSeams, "client" | "feed">): Del
   return { client: shell.client, feed: shell.feed };
 }
 
-export function storehouseOf(kept: CreatureDeliveries): Storehouse {
-  const shelved = kept.deliveries.map(deliveryOf);
+export function storehouseOf(
+  kept: CreatureDeliveries,
+  requests: Readonly<Record<string, string>> = {},
+): Storehouse {
+  const shelved = kept.deliveries.map((each) => deliveryOf(each, requests[each.id]));
   const folded = Object.values(kept.folded).reduce((sum, count) => sum + count, 0);
   return {
     deliveries: shelved.slice(0, deliveriesShown),
@@ -96,7 +102,9 @@ export function createKeptDeliveries(
   viewing: () => string | undefined,
 ): KeptDeliveries {
   const [kept, setKept] = createSignal<CreatureDeliveries>(nothingKept);
+  const [requests, setRequests] = createSignal<Readonly<Record<string, string>>>({});
   const asked = new Set<string>();
+  const sought = new Set<string>();
   let disposed = false;
 
   const read = async (): Promise<void> => {
@@ -123,6 +131,23 @@ export function createKeptDeliveries(
   });
   void read();
 
+  const seekRequest = async (delivery: CreatureDelivery, session: string): Promise<void> => {
+    sought.add(delivery.id);
+    const detail = await answered(async () => seams.client.session?.(session));
+    const request = detail === undefined ? undefined : requestAnswered(detail, delivery.id);
+    if (!disposed && request !== undefined) {
+      setRequests((held) => ({ ...held, [delivery.id]: request }));
+    }
+  };
+  createEffect(() => {
+    for (const delivery of kept().deliveries) {
+      const session = delivery.session;
+      if (session === null || delivery.title !== null || delivery.project !== null) continue;
+      if (saysNothing(delivery.line) && !sought.has(delivery.id))
+        void seekRequest(delivery, session);
+    }
+  });
+
   createEffect(() => {
     const session = viewing();
     if (session === undefined) return;
@@ -134,7 +159,7 @@ export function createKeptDeliveries(
 
   return {
     kept,
-    storehouse: createMemo(() => storehouseOf(kept())),
+    storehouse: createMemo(() => storehouseOf(kept(), requests())),
     opened: (delivery) => {
       if (!delivery.opened) open(delivery.id);
     },
@@ -143,11 +168,59 @@ export function createKeptDeliveries(
 
 const nothingKept: CreatureDeliveries = { deliveries: [], folded: {} };
 
-function deliveryOf(kept: CreatureDelivery): Delivery {
+export function shownLine(delivery: Pick<Delivery, "title" | "request">): string {
+  return delivery.request !== null && saysNothing(delivery.title)
+    ? delivery.request
+    : delivery.title;
+}
+
+export function saysNothing(line: string): boolean {
+  const words = line.toLowerCase().match(/[a-z']+/g) ?? [];
+  return words.every((word) => emptyWords.has(word));
+}
+
+const emptyWords = new Set([
+  "done",
+  "ok",
+  "okay",
+  "all",
+  "set",
+  "finished",
+  "complete",
+  "completed",
+  "here",
+  "there",
+  "you",
+  "go",
+  "it",
+  "is",
+  "that's",
+  "sure",
+  "ready",
+]);
+
+function requestAnswered(detail: SessionDetail, delivery: string): string | undefined {
+  const outcome = detail.outcomes?.find((each) => each.delivery === delivery);
+  if (outcome === undefined) return undefined;
+  const frames = new Set(
+    (detail.reports ?? []).filter((each) => each.kind === "frame").map((each) => each.index),
+  );
+  for (let index = outcome.index; index >= 0; index -= 1) {
+    const message = detail.messages[index];
+    if (message?.role !== "user" || frames.has(index)) continue;
+    const text = message.parts.flatMap((part) => (part.type === "text" ? [part.text] : []));
+    const said = text.join(" ").trim().split("\n")[0]?.trim() ?? "";
+    if (said !== "") return said;
+  }
+  return undefined;
+}
+
+function deliveryOf(kept: CreatureDelivery, request: string | undefined): Delivery {
   return {
     id: kept.id,
     creature: kept.creature,
     title: kept.line,
+    request: kept.title ?? request ?? null,
     work: kept.about.kind,
     session: kept.session,
     project: kept.project,

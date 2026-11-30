@@ -85,7 +85,18 @@ export interface AnswerOrigin {
   note?: string;
 }
 
-export type PromptOrigin = ExternalOrigin | CreatureOrigin | KeeperOrigin | AnswerOrigin;
+export interface ReachOrigin {
+  kind: "reach";
+  host: string;
+  sends: boolean;
+}
+
+export type PromptOrigin =
+  | ExternalOrigin
+  | CreatureOrigin
+  | KeeperOrigin
+  | AnswerOrigin
+  | ReachOrigin;
 
 export interface MessageOrigin extends CreatureOrigin {
   node: string;
@@ -117,6 +128,8 @@ export interface CreatureSummary {
   skin: string;
   seed: number;
   workshop: string;
+  // Since contract 1.42: the kind of the workshop it names, `null` when that workshop is gone.
+  substrate?: WorkshopSubstrate | null | undefined;
   models: ModelPolicy;
   conversation: string | null;
   threads: number;
@@ -344,6 +357,13 @@ export const creaturePatchBody = [
   "temperament",
 ] as const;
 
+export const creatureMoveBody = ["substrate", "keepOld"] as const;
+
+export interface CreatureMove {
+  substrate: WorkshopSubstrate;
+  keepOld?: boolean | undefined;
+}
+
 export const ruleClassBody = ["ruleClass"] as const;
 export const recordIdBody = ["recordId"] as const;
 export const creatureMannerBody = ["manner"] as const;
@@ -354,6 +374,7 @@ export const creatureRoutes = [
   { method: "GET", path: "/creatures/{slug}", operationId: "readCreature" },
   { method: "PATCH", path: "/creatures/{slug}", operationId: "updateCreature" },
   { method: "PUT", path: "/creatures/{slug}/manner", operationId: "takeCreatureManner" },
+  { method: "PUT", path: "/creatures/{slug}/workshop", operationId: "moveCreatureWorkshop" },
   { method: "GET", path: "/creatures/{slug}/report", operationId: "readCreatureReport" },
   { method: "POST", path: "/creatures/{slug}/promote", operationId: "promoteCreatureClass" },
   { method: "POST", path: "/creatures/{slug}/demote", operationId: "demoteCreatureClass" },

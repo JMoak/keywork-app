@@ -2,7 +2,97 @@ export type WorkshopSubstrate = "sbx" | "compose" | "host";
 
 export type WorkshopState = "stopped" | "running";
 
-export type WorkshopHealth = "up" | "starting" | "unresponsive" | "down";
+// Since contract 1.42, `resting`: a running sealed workshop asleep between commands.
+export type WorkshopHealth = "up" | "resting" | "starting" | "unresponsive" | "down";
+
+export const workshopRefusalCodes = [
+  "sbx-missing",
+  "sbx-unqualified",
+  "sbx-downgrade",
+  "sbx-selfcheck-failed",
+  "share-home",
+  "share-root",
+  "share-state",
+  "agent-open",
+  "sbx-policy-unset",
+  "egress-conflict",
+  "no-substrate",
+  "broker-missing",
+  "workshop-held",
+  "sbx-failed",
+  "unhealthy",
+  "busy",
+] as const;
+
+export type WorkshopRefusalCode = (typeof workshopRefusalCodes)[number];
+
+export interface WorkshopEgressConflict {
+  readonly host: string;
+  readonly rule: string;
+}
+
+export interface WorkshopRefusalFacts {
+  readonly code?: WorkshopRefusalCode | undefined;
+  readonly installed?: string | undefined;
+  readonly qualified?: string | undefined;
+  readonly highest?: string | undefined;
+  readonly conflicts?: readonly WorkshopEgressConflict[] | undefined;
+  readonly kind?: WorkshopSubstrate | undefined;
+  readonly broker?: string | undefined;
+  readonly command?: string | undefined;
+  readonly check?: string | undefined;
+  readonly health?: WorkshopHealth | undefined;
+  readonly workshop?: string | undefined;
+}
+
+// `qualifying`: a newer sbx is checking its own seal on this machine, once per version.
+// `sharing`: the workshop is made again from its own disk with `folder` shared in (since 1.42).
+export type WorkshopRaiseStage =
+  | "qualifying"
+  | "downloading"
+  | "building"
+  | "sealing"
+  | "sharing"
+  | "refused";
+
+export interface WorkshopRaise extends Omit<WorkshopRefusalFacts, "kind" | "health"> {
+  readonly creature: string;
+  readonly substrate: WorkshopSubstrate;
+  readonly at: string;
+  readonly stage: WorkshopRaiseStage;
+  readonly folder?: string | undefined;
+  readonly refused?: WorkshopRefusalKind | undefined;
+  readonly error?: string | undefined;
+}
+
+export interface WorkshopRefusedConnection {
+  readonly host: string;
+  readonly reason: string;
+  readonly count: number;
+  readonly firstAt: string;
+  readonly lastAt: string;
+}
+
+export interface WorkshopFileEntry {
+  readonly name: string;
+  readonly kind: "file" | "directory" | "other";
+  readonly sizeBytes: number;
+}
+
+export type WorkshopFiles =
+  | {
+      readonly workshop: string;
+      readonly kind: "directory";
+      readonly path: string;
+      readonly entries: readonly WorkshopFileEntry[];
+    }
+  | {
+      readonly workshop: string;
+      readonly kind: "file";
+      readonly path: string;
+      readonly sizeBytes: number;
+      readonly content: string | null;
+    };
 
 export interface WorkshopView {
   readonly id: string;
@@ -16,7 +106,16 @@ export interface WorkshopView {
   readonly createdAt: string;
 }
 
-export type WorkshopChangeKind = "created" | "started" | "stopped" | "removed";
+// `shared`: made again with another folder shared in; `unanswered`: it does not answer after
+// its one stop and wake, and waits for the keeper.
+export type WorkshopChangeKind =
+  | "created"
+  | "started"
+  | "stopped"
+  | "removed"
+  | "shared"
+  | "unanswered"
+  | "reach";
 
 export interface WorkshopChange {
   readonly change: WorkshopChangeKind;
@@ -63,16 +162,17 @@ export type WorkshopRefusalKind =
   | "failed"
   | "unavailable";
 
-export interface WorkshopRefusal {
+export interface WorkshopRefusal extends WorkshopRefusalFacts {
   readonly refused: WorkshopRefusalKind;
   readonly error: string;
 }
 
-export interface WorkshopSubstrateSupport {
+export interface WorkshopSubstrateSupport extends Omit<WorkshopRefusalFacts, "code" | "kind"> {
   readonly kind: WorkshopSubstrate;
   readonly supported: boolean;
   readonly version: string | null;
   readonly reason: string | null;
+  readonly code?: WorkshopRefusalCode | null | undefined;
   readonly limitations: readonly string[];
 }
 
@@ -89,12 +189,16 @@ export type WorkshopOperation =
   | "display"
   | "tools"
   | "detail"
-  | "exec";
+  | "exec"
+  | "files"
+  | "move"
+  | "seal";
 
 export interface WorkshopMeasured {
   readonly disk: { readonly usedBytes: number | null; readonly sizeBytes: number | null };
   readonly memory: { readonly usedBytes: number | null; readonly totalBytes: number | null };
   readonly unmeasured: readonly string[];
+  readonly at?: string | null | undefined;
 }
 
 export interface WorkshopRefusalEntry {
@@ -130,19 +234,65 @@ export interface WorkshopTerminalRun {
   readonly timedOut: boolean;
 }
 
+export interface WorkshopEverydayHost {
+  readonly host: string;
+  readonly for: string;
+}
+
+export interface WorkshopAllowedHost {
+  readonly host: string;
+  readonly sends: boolean;
+  readonly at: string;
+  readonly rules: readonly string[];
+}
+
+export interface WorkshopRefusedHost {
+  readonly host: string;
+  readonly sends: boolean;
+  readonly at: string;
+}
+
+export interface WorkshopAskedHost {
+  readonly host: string;
+  readonly sends: boolean;
+  readonly since: string;
+}
+
+export interface WorkshopSharedFolder {
+  readonly path: string;
+  readonly inside: string;
+  readonly readOnly: readonly string[];
+}
+
+export interface WorkshopUnshared {
+  readonly code: WorkshopRefusalCode;
+  readonly words: string;
+}
+
+// `shared`: a sealed workshop raised in a workspace shares that folder in place, read and write.
+// `unshared`: why the folder could not be shared, so the workshop starts empty instead.
 export interface WorkshopReach {
-  readonly access: "direct" | "working-copy" | "none";
+  readonly access: "direct" | "shared" | "working-copy" | "none";
   readonly path: string | null;
   readonly returns: string;
+  readonly unshared?: WorkshopUnshared | null | undefined;
+  readonly shares?: readonly WorkshopSharedFolder[] | undefined;
 }
 
 export interface WorkshopDetail extends WorkshopView {
+  readonly health?: WorkshopHealth | undefined;
   readonly workspace?: WorkshopReach | undefined;
   readonly egress: {
     readonly policy: "deny-all" | "none";
     readonly enforced: boolean;
     readonly rules: readonly WorkshopEgressRule[];
     readonly brokerHosts: readonly string[];
+    // Since contract 1.42: the hosts every sealed workshop may read from, and what the keeper
+    // decided about the others.
+    readonly everyday?: readonly WorkshopEverydayHost[] | undefined;
+    readonly allowed?: readonly WorkshopAllowedHost[] | undefined;
+    readonly refused?: readonly WorkshopRefusedHost[] | undefined;
+    readonly asking?: readonly WorkshopAskedHost[] | undefined;
   };
   readonly resources: {
     readonly cpus: number;
@@ -152,6 +302,7 @@ export interface WorkshopDetail extends WorkshopView {
   };
   readonly refusals: {
     readonly entries: readonly WorkshopRefusalEntry[];
+    readonly connections?: readonly WorkshopRefusedConnection[] | undefined;
     readonly unreported: string;
   };
   readonly terminal: {
@@ -178,6 +329,8 @@ export const workshopRoutes = [
   { method: "POST", path: "/workshops/{id}/stop", operationId: "stopWorkshop" },
   { method: "GET", path: "/workshops/{id}/health", operationId: "workshopHealth" },
   { method: "POST", path: "/workshops/{id}/exec", operationId: "execInWorkshop" },
+  { method: "GET", path: "/workshops/{id}/files", operationId: "readWorkshopFiles" },
   { method: "DELETE", path: "/workshops/{id}", operationId: "removeWorkshop" },
+  { method: "DELETE", path: "/workshops/{id}/reach/{host}", operationId: "forgetWorkshopReach" },
   { method: "GET", path: "/workshops/{id}/display", operationId: "streamWorkshopDisplay" },
 ] as const;

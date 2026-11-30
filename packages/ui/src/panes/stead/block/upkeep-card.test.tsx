@@ -85,6 +85,64 @@ describe("a question a failed repair asks at the porch", () => {
     expect(done).toEqual(["Pip's chores run on spare/puppet:7b now."]);
     expect(container.querySelector(".kw-stead-upkeep-refused")).toBeNull();
   });
+
+  it("asks whether a creature may reach a host with its sentence alone, the host and sbx's words on asking, by key or pointer", async () => {
+    const reach: PromiseQuestion = {
+      id: "reach-quoll-5ea1ed-read-raw.githubusercontent.com",
+      creature: "quoll",
+      promise: "gates-valid",
+      sentence:
+        "Quoll tried to reach raw.githubusercontent.com, which its workshop does not reach. Let it read from raw.githubusercontent.com from now on?",
+      address: "raw.githubusercontent.com",
+      lastFailure: "Denied by local rule",
+      since: "2026-11-29T22:10:00.000Z",
+      choices: [
+        { id: "allow", label: "Let it read from there" },
+        { id: "refuse", label: "Keep it refused" },
+      ],
+      about: {
+        chores: [],
+        conversation: false,
+        model: null,
+        workshop: "quoll-5ea1ed",
+        host: "raw.githubusercontent.com",
+        sends: false,
+      },
+    };
+    const sent: PromiseAnswer[] = [];
+    let written = (): void => undefined;
+    const { container } = render(() => (
+      <UpkeepCard
+        question={reach}
+        keysWithin={() => document.body}
+        listening={() => true}
+        refused={undefined}
+        answer={async (chosen) => {
+          sent.push(chosen);
+          if (chosen.choice === "allow") await new Promise<void>((resolve) => (written = resolve));
+          return { ok: true, done: "Quoll may read from raw.githubusercontent.com from now on." };
+        }}
+        onRefused={() => undefined}
+        onDone={() => undefined}
+      />
+    ));
+    expect(container.querySelector(".kw-stead-upkeep-sentence")?.textContent).toBe(reach.sentence);
+    expect(answers(container)).toEqual(["1 Let it read from there", "2 Keep it refused", "? more"]);
+    fireEvent.keyDown(document.body, { key: "?" });
+    expect(
+      [...container.querySelectorAll(".kw-stead-upkeep-detail")].map((line) => line.textContent),
+    ).toEqual(["raw.githubusercontent.com", "Denied by local rule"]);
+    fireEvent.keyDown(document.body, { key: "2" });
+    await settle();
+    fireEvent.click(answerNamed(container, "Let it read from there"));
+    expect(container.querySelector(".kw-stead-upkeep-sending")?.textContent).toBe(
+      "letting it read from raw.githubusercontent.com",
+    );
+    written();
+    await settle();
+    expect(container.querySelector(".kw-stead-upkeep-sending")).toBeNull();
+    expect(sent).toEqual([{ choice: "refuse" }, { choice: "allow" }]);
+  });
 });
 
 function answers(container: HTMLElement): string[] {

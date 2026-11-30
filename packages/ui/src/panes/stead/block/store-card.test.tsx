@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
+import { cardGapPx, wholeOnStage } from "./card-seat.ts";
 import type { Delivery } from "./deliveries.ts";
-import { cardGapPx } from "./quiet-card.tsx";
-import { StoreCard, storeCardWidthPx, wholeOnStage } from "./store-card.tsx";
+import { StoreCard, storeCardWidthPx } from "./store-card.tsx";
 
 afterEach(cleanup);
 
@@ -57,6 +57,32 @@ describe("the storehouse card", () => {
       [...shelf.querySelectorAll(".kw-stead-store-files")].map((row) => row.textContent),
     ).toEqual(["src/tally.ts", "src/tally.ts, …/stead/index.tsx and 3 more"]);
   });
+
+  it("opens a file a sealed workshop delivered inside that workshop, since it is not on this computer", () => {
+    const opened: [string, string][] = [];
+    const { container } = render(() => (
+      <StoreCard
+        deliveries={[delivery(0, ["home-note.md", "notes/plan.md"]), delivery(1, ["src/tally.ts"])]}
+        older={0}
+        store={store}
+        stage={stage}
+        now={Date.parse("2026-11-26T12:00:00.000Z")}
+        nameOf={() => "Wren"}
+        whereOf={() => undefined}
+        open={() => undefined}
+        inWorkshop={(shown) => shown.id === "delivery-0"}
+        openFile={(shown, file) => void opened.push([shown.id, file])}
+        close={() => undefined}
+      />
+    ));
+    const rows = [...container.querySelectorAll(".kw-stead-store-files")];
+    const inside = [...(rows[0]?.querySelectorAll("button.kw-stead-store-file") ?? [])];
+    expect(inside.map((file) => file.textContent)).toEqual(["home-note.md", "notes/plan.md"]);
+    expect(rows[1]?.querySelector("button")).toBeNull();
+    expect(rows[1]?.textContent).toBe("src/tally.ts");
+    fireEvent.click(inside[1] as HTMLElement);
+    expect(opened).toEqual([["delivery-0", "notes/plan.md"]]);
+  });
 });
 
 function delivery(at: number, files: readonly string[]): Delivery {
@@ -64,6 +90,7 @@ function delivery(at: number, files: readonly string[]): Delivery {
     id: `delivery-${at}`,
     creature: "wren",
     title: `work ${at}`,
+    request: null,
     work: "conversation",
     session: "wren-conversation",
     project: null,

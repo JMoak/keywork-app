@@ -1,18 +1,18 @@
 workshop · tam
-sealed microVM · running · up · raised 2026-11-04 18:30
-  ▸ cpus 2 and memory 4g are recorded, not applied: sbx documents no create flag for them
+sealed workshop · running · up · raised 2026-11-04 18:30
+  ▸ it rests when its turn is done, about 30 seconds after its last command, and wakes for the next; nothing left running inside outlasts a rest
 display
-  watching · view only · 1 fps · frame at 12:00 · d closes it · taking over waits for the screen viewer
+  view only · a still picture every second or two, the last at 12:00 · it stays awake while you watch · d closes it
+  nothing is drawn on its screen yet
 terminal
   no thread of tam runs in the workshop yet
-  typing into the workshop is not served by this node yet · the mirror shows the engine's own bash in it
 files
-  /home/agent/workspace inside the sealed microVM
-  not reachable from this console · the creature's threads read and write it
-egress
-  deny-all except the hosts named when it was raised · the log of refusals is not served by this node yet
+  /home/agent/workspace inside the sealed workshop
+  f lists what is in it
+network
+  it reaches no host you have not let it reach
 brokers
-  anthropic, openrouter · names only; the values stay on the node and the workshop sees sentinels
+  anthropic, openrouter · their keys are added on the way out and never enter it
 disk and memory
   disk     not reported by this node
   memory   not reported by this node

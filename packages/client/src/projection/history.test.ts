@@ -104,6 +104,59 @@ describe("historyEnvelopes", () => {
     expect(live.turn).toMatchObject({ userText: frame, origin });
   });
 
+  it("draws a turn the engine began once a host was let through as that answer, never as words the keeper wrote, live and after a reload", () => {
+    const frame =
+      "the keeper let you read from raw.githubusercontent.com from now on · try it again";
+    const reach = { kind: "reach", host: "raw.githubusercontent.com", sends: false } as const;
+    const said = (role: "user" | "assistant", text: string) =>
+      ({ role, parts: [{ type: "text", text }] }) as const;
+    const followed: SessionDetail = {
+      ...detail,
+      messages: [said("user", "read it"), said("assistant", "Refused."), said("user", frame)],
+      reports: [
+        {
+          index: 2,
+          entryId: "e3",
+          at: detail.createdAt,
+          text: frame,
+          origin: reach,
+          kind: "frame",
+        },
+      ],
+    };
+    const prompts = (state: ReturnType<typeof projectAll>) =>
+      state.entries.flatMap((entry) =>
+        entry.kind === "user" ? [[entry.text, entry.origin?.kind]] : [],
+      );
+    const reloaded = projectAll(emptyProjection, historyEnvelopes(followed));
+    expect(prompts(reloaded)).toEqual([
+      ["read it", undefined],
+      [frame, "reach"],
+    ]);
+    const envelope = (id: number, type: string, payload: object) =>
+      ({ id, ts: detail.createdAt, sessionId: "s1", type, payload }) as never;
+    const live = projectAll(emptyProjection, [
+      envelope(1, "turn.started", { userText: "read it" }),
+      envelope(2, "turn.completed", {
+        message: said("assistant", "Refused."),
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }),
+      envelope(3, "extension.notice", {
+        extension: "creature",
+        level: "info",
+        message: frame,
+        detail: { origin: reach, entryId: "e3", kind: "frame" },
+      }),
+      envelope(4, "turn.started", { userText: frame, entryId: "e4", origin: reach }),
+      envelope(5, "turn.interrupted", { message: { role: "assistant", parts: [] } }),
+    ]);
+    expect(prompts(live)).toEqual([
+      ["read it", undefined],
+      [frame, "reach"],
+    ]);
+    expect(live.entries.at(-1)).toMatchObject({ kind: "ending", prompt: undefined });
+  });
+
   it("replays how each turn ended after its last message, so a reload keeps failures and stops", () => {
     const said = (role: "user" | "assistant", text: string) =>
       ({ role, parts: [{ type: "text", text }] }) as const;

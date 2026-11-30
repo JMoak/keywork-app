@@ -13,6 +13,7 @@ import {
 import { KeyAct } from "../chrome/key-act.tsx";
 import { keepInView } from "../panes/overview/rows.tsx";
 import { loadSkin } from "../panes/stead/habitat-render.ts";
+import { raiseStageWords } from "../panes/workshop/copy.ts";
 import { useKeyboardScope } from "../shell/keyboard-claim.ts";
 import type { OnboardingController } from "./controller.ts";
 import {
@@ -37,6 +38,7 @@ import {
   retryActs,
   type StageAct,
   stageName,
+  wakingLine,
 } from "./copy.ts";
 import { nameLimit } from "./names.ts";
 import {
@@ -71,6 +73,7 @@ export function HatchStage(props: HatchStageProps) {
   const named = (): boolean => kind() === "meet" || kind() === "making";
   const who = (): string => whoLine(hatchling()?.skin);
   const said = (): string => saidIn(phase(), trouble(), who());
+  const raisingNow = (): string | undefined => raisingIn(phase());
 
   const act = (verb: Verb): boolean => {
     const taken = props.onboarding.act(verb);
@@ -200,8 +203,17 @@ export function HatchStage(props: HatchStageProps) {
               </button>
             </Show>
           </div>
-          <p class="kw-hatch-line" data-tone={trouble() === undefined ? undefined : "error"}>
-            {trouble() ?? who()}
+          <p
+            class="kw-hatch-line"
+            data-tone={
+              trouble() === undefined
+                ? raisingNow() === undefined
+                  ? undefined
+                  : "raising"
+                : "error"
+            }
+          >
+            {trouble() ?? raisingNow() ?? who()}
           </p>
         </Show>
         <Show when={kind() === "meet"}>
@@ -308,9 +320,16 @@ function saidIn(phase: Phase, trouble: string | undefined, who: string): string 
       return trouble ?? who;
     case "made":
       return [phase.made.name, ...phase.made.lines].join(" · ");
+    case "making":
+      return raisingIn(phase) ?? "";
     default:
       return "";
   }
+}
+
+function raisingIn(phase: Phase): string | undefined {
+  if (phase.kind !== "making" || phase.stage === undefined) return undefined;
+  return phase.stage === "waking" ? wakingLine : raiseStageWords[phase.stage];
 }
 
 function actsIn(phase: Phase, trouble: string | undefined): readonly StageAct[] {

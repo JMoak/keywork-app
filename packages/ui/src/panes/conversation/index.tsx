@@ -49,6 +49,7 @@ import {
 } from "../../shell/models.ts";
 import { connectingPane } from "../../shell/open-failure.tsx";
 import { composerHold, promptReturnedNotice } from "../../shell/server-standing.ts";
+import { sessionWait } from "../../shell/session-waits.ts";
 import { EmptyState } from "../empty-state.tsx";
 import { spillOpening } from "../file/spill.ts";
 import { keepKeyboardHome } from "../keyboard-home.ts";
@@ -576,6 +577,9 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
             }}
             onResend={resend}
             untrusted={props.shell.trust.untrusted()}
+            waiting={
+              props.spec.sessionId === undefined ? undefined : sessionWait(props.spec.sessionId)
+            }
           />
         </Show>
       </div>

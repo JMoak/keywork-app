@@ -1,22 +1,31 @@
 import type { BusEnvelope } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
-import { servesSnapshots, workshopChangeOf } from "./port.ts";
+import { notSealedLine } from "./copy.ts";
+import { workshopChangeOf } from "./port.ts";
 import {
   closedWindow,
   costOf,
   displayLine,
   folderUrlOf,
+  ledgerRoom,
   neighbourOf,
   newestThread,
   paneText,
   pickWorkshop,
-  roomsOf,
   threadRows,
   threadStateOf,
   type WorkshopFacts,
   type WorkshopKeys,
 } from "./rooms.ts";
-import { atMinutesBeforeNoon, bareWorkshop, noon, sealedWorkshop, threadRow } from "./testing.ts";
+import { refusalWords } from "./sealing.ts";
+import {
+  atMinutesBeforeNoon,
+  bareWorkshop,
+  noon,
+  sealedDetail,
+  sealedWorkshop,
+  threadRow,
+} from "./testing.ts";
 
 const keys: WorkshopKeys = {
   start: "s",
@@ -24,6 +33,7 @@ const keys: WorkshopKeys = {
   display: "d",
   files: "f",
   terminal: "t",
+  move: "m",
   next: "]",
   previous: "[",
 };
@@ -46,7 +56,13 @@ const bareFacts: WorkshopFacts = {
   health: "up",
   watching: closedWindow,
   threads: wrenThreads,
-  snapshotsServed: false,
+  notSealed: notSealedLine({
+    sealable: false,
+    reason: refusalWords({
+      code: "sbx-missing",
+      error: "the sbx CLI is not installed on this node",
+    }),
+  }),
   keys,
   now: noon,
   offsetMinutes: 0,
@@ -57,7 +73,6 @@ const sealedFacts: WorkshopFacts = {
   health: "up",
   watching: { phase: "watching", frame: { png: "AAAA", at: atMinutesBeforeNoon(0) } },
   threads: [],
-  snapshotsServed: false,
   keys,
   now: noon,
   offsetMinutes: 0,
@@ -71,26 +86,11 @@ describe("the workshop as text", () => {
   it("renders a sealed workshop being watched as its golden", async () => {
     await expect(paneText(sealedFacts)).toMatchFileSnapshot("./goldens/sealed-watching.txt");
   });
-
-  it("shows the snapshots room only when the node serves one", () => {
-    const names = (facts: WorkshopFacts) => roomsOf(facts).map((room) => room.name);
-    expect(names(bareFacts)).toEqual([
-      "display",
-      "terminal",
-      "files",
-      "egress",
-      "brokers",
-      "disk and memory",
-    ]);
-    expect(names({ ...bareFacts, snapshotsServed: true })).toContain("snapshots");
-    expect(servesSnapshots(new Set(["listWorkshops", "snapshotWorkshop"]))).toBe(true);
-    expect(servesSnapshots(new Set(["listWorkshops", "readMemorySnapshot"]))).toBe(false);
-  });
 });
 
 describe("the display line", () => {
   it("says what the window shows in every phase", () => {
-    expect(displayLine(bareFacts)).toBe("no display · a bare host workshop has none");
+    expect(displayLine(bareFacts)).toBe("no display · a bare workshop has none");
     expect(displayLine({ ...sealedFacts, watching: closedWindow })).toBe(
       "d opens the window · view only",
     );
@@ -105,7 +105,7 @@ describe("the display line", () => {
       "opening the window",
     );
     expect(displayLine(sealedFacts)).toBe(
-      "watching · view only · 1 fps · frame at 12:00 · d closes it · taking over waits for the screen viewer",
+      "view only · a still picture every second or two, the last at 12:00 · it stays awake while you watch · d closes it",
     );
     expect(displayLine({ ...sealedFacts, watching: { phase: "ended", detail: undefined } })).toBe(
       "the display went away",
@@ -113,6 +113,42 @@ describe("the display line", () => {
     expect(
       displayLine({ ...sealedFacts, watching: { phase: "refused", error: "no Xvfb inside" } }),
     ).toBe("no display · no Xvfb inside");
+  });
+});
+
+describe("disk and memory", () => {
+  it("shows the last reading with its age, no memory while it rests, and says when it was never read", () => {
+    const measuredAt = (at: string | null, memory: number | null) => ({
+      ...sealedDetail,
+      resources: {
+        ...sealedDetail.resources,
+        measured: {
+          ...sealedDetail.resources.measured,
+          memory: { usedBytes: memory, totalBytes: memory === null ? null : 4_294_967_296 },
+          at,
+        },
+      },
+    });
+    const rows = (facts: WorkshopFacts) => {
+      const room = ledgerRoom(facts);
+      return room.kind === "table"
+        ? room.rows.slice(0, 3).map((row) => `${row.label} ${row.value}`)
+        : [];
+    };
+    expect(
+      rows({ ...sealedFacts, health: "resting", detail: measuredAt(atMinutesBeforeNoon(4), null) }),
+    ).toEqual([
+      "disk 3.0 GB used of 20.0 GB",
+      "memory none while it rests",
+      "measured 4 minutes ago",
+    ]);
+    expect(
+      rows({ ...sealedFacts, detail: measuredAt(atMinutesBeforeNoon(0), 536_870_912) }),
+    ).toEqual(["disk 3.0 GB used of 20.0 GB", "memory 512 MB used of 4.0 GB", "measured just now"]);
+    expect(rows({ ...sealedFacts, detail: measuredAt(null, null) }).slice(0, 2)).toEqual([
+      "disk not measured yet · it is read inside when it wakes and while it works",
+      "memory not measured yet · it is read inside when it wakes and while it works",
+    ]);
   });
 });
 

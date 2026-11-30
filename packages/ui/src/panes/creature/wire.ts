@@ -37,7 +37,7 @@ export type WorkshopHealthWord = WorkshopHealth;
 export type RoutineFileView = NonNullable<RoutineView["routine"]>;
 
 export const threadStates = ["working", "waiting", "back", "blocked", "paused"] as const;
-export const workshopHealths = ["up", "starting", "unresponsive", "down"] as const;
+export const workshopHealths = ["up", "resting", "starting", "unresponsive", "down"] as const;
 
 export const modelChoiceSchema = z.union([
   z.literal("inherit"),

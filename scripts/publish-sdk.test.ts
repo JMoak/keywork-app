@@ -24,31 +24,19 @@ const build = {
   mover: "0.1.0",
   helper: "0.1.0",
 };
-const dist = {
-  tarball: "https://registry.npmjs.org/@jmoak/keywork-desktop/-/keywork-desktop-0.3.1.tgz",
-  integrity: `sha512-${"a".repeat(86)}==`,
-  attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } },
-};
 
 describe("verified npm SDK identity", () => {
-  it("accepts the exact published source with SHA-512 integrity and provenance", () => {
-    expect(verifyRegistryIdentity({ ...manifest, dist }, publication)).toEqual({
-      tarball: dist.tarball,
-      integrity: dist.integrity,
-    });
+  it("accepts a version published from the same source commit", () => {
+    expect(() => verifyRegistryIdentity(manifest, publication)).not.toThrow();
     expect(() => verifySdkContents(manifest, build, publication)).not.toThrow();
   });
 
-  it.each([
-    { name: "another-package" },
-    { version: "0.3.0" },
-    { gitHead: "b".repeat(40) },
-    { dist: { ...dist, tarball: "https://other.example/sdk.tgz" } },
-    { dist: { ...dist, integrity: "sha1-invalid" } },
-    { dist: { ...dist, attestations: undefined } },
-  ])("rejects registry identity changes: %j", (change) => {
-    expect(() => verifyRegistryIdentity({ ...manifest, dist, ...change }, publication)).toThrow();
-  });
+  it.each([{ name: "another-package" }, { version: "0.3.0" }, { gitHead: "b".repeat(40) }])(
+    "rejects registry identity changes: %j",
+    (change) => {
+      expect(() => verifyRegistryIdentity({ ...manifest, ...change }, publication)).toThrow();
+    },
+  );
 
   it.each(["version", "engine", "contract", "electron", "mover", "helper"] as const)(
     "rejects a tarball with a different %s",

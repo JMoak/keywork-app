@@ -45,11 +45,18 @@
 .kw-stead-quiet {
   width: 320px;
   max-width: calc(100% - 12px);
+  overflow-y: auto;
 }
 
 .kw-stead-away {
+  display: flex;
+  flex-direction: column;
   width: 360px;
   max-width: calc(100% - 12px);
+}
+
+.kw-stead-away > * {
+  flex: none;
 }
 
 .kw-stead-store {
@@ -61,6 +68,14 @@
 
 .kw-stead-store > * {
   flex: none;
+}
+
+.kw-stead-away-waited.kw-stead-away-list {
+  flex: 0 1 auto;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
 }
 
 .kw-stead-away-waited.kw-stead-store-shelf {
@@ -76,6 +91,27 @@
 .kw-stead-store-files {
   color: var(--kw-text-mid);
   overflow-wrap: anywhere;
+}
+
+.kw-stead-store-asked {
+  color: var(--kw-text-dim);
+  overflow-wrap: anywhere;
+}
+
+.kw-stead-store-file {
+  margin: 0 1ch 0 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.kw-stead-store-file:hover,
+.kw-stead-store-file:focus-visible {
+  color: var(--kw-text);
 }
 
 .kw-stead-store-work {
@@ -271,6 +307,12 @@ button.kw-stead-away-what:focus-visible {
 
 .kw-stead-upkeep-refused {
   color: var(--kw-error);
+}
+
+.kw-stead-upkeep-sending {
+  color: var(--kw-text-dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .kw-stead-upkeep-detail {

@@ -575,6 +575,42 @@ describe("the stead grows and never shrinks", () => {
     ).toBe("up");
   });
 
+  it("keeps a creature that moved into a sealed workshop, and boards it up when the one it works in goes", () => {
+    const workshop = (id: string, substrate: "host" | "sbx") => ({
+      id,
+      creature: "tinker",
+      substrate,
+      state: "running" as const,
+      workdir: "/home/agent/workspace",
+      brokers: [],
+      limitations: [],
+      display: substrate === "sbx",
+      createdAt: new Date(clock).toISOString(),
+    });
+    const bare = run([
+      ranch("creature.changed", { slug: "tinker", change: "created" }),
+      at("workshop.changed", { change: "created", workshop: workshop("tinker-1", "host") }),
+    ]);
+    const moved = run(
+      [
+        at("workshop.changed", { change: "created", workshop: workshop("tinker-2", "sbx") }),
+        at("workshop.changed", { change: "started", workshop: workshop("tinker-2", "sbx") }),
+        at("workshop.changed", { change: "removed", workshop: workshop("tinker-1", "host") }),
+      ],
+      bare,
+    );
+    expect(moved.creatures.tinker?.workshop).toMatchObject({
+      substrate: "sbx",
+      boardedAt: undefined,
+    });
+    expect(moved.history.map((h) => h.kind)).not.toContain("boarded");
+    const gone = run(
+      [at("workshop.changed", { change: "removed", workshop: workshop("tinker-2", "sbx") })],
+      moved,
+    );
+    expect(gone.creatures.tinker?.workshop.boardedAt).toBe(gone.asOf);
+  });
+
   it("fences a parcel when a machine joins, fogs it when it drops, builds mills from its servers", () => {
     const fenced = run([
       ranch("mesh.parcel", {

@@ -1,8 +1,10 @@
 import type { NotificationSettings, NotificationSettingsChange } from "@keywork-app/protocol";
-import { createEffect, createSignal, on, onMount, Show } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import { KeyAct } from "../../../chrome/key-act.tsx";
 import type { Rect } from "../../../layout/index.ts";
 import "./porch-cards.css";
+import type { StageSize } from "./block-world.tsx";
+import { followSeenSpan, type SeenSpan, wholeOnStage } from "./card-seat.ts";
 import {
   quietKeys,
   quietWords,
@@ -14,15 +16,22 @@ import {
 
 export interface QuietCardProps {
   readonly settings: NotificationSettings;
-  readonly seat: Record<string, string>;
+  readonly seat: Record<string, string> | OnTheStage;
   change(change: NotificationSettingsChange): Promise<string | undefined>;
   close(): void;
 }
 
 export const quietCardWidthPx = 320;
 
+export interface OnTheStage {
+  readonly bell: Rect | undefined;
+  readonly stage: StageSize;
+}
+
 export function QuietCard(props: QuietCardProps) {
   let card: HTMLElement | undefined;
+  const [wanted, setWanted] = createSignal(0);
+  const [seen, setSeen] = createSignal<SeenSpan>();
   const [said, setSaid] = createSignal<string>();
   const [settled, setSettled] = createSignal(0);
   const say = (line: string | undefined): void => {
@@ -69,7 +78,9 @@ export function QuietCard(props: QuietCardProps) {
   };
   onMount(() => {
     card?.focus({ preventScroll: true });
-    card?.scrollIntoView?.({ block: "nearest" });
+    if (card === undefined) return;
+    setWanted(card.scrollHeight);
+    onCleanup(followSeenSpan(card, setSeen));
   });
 
   return (
@@ -80,7 +91,7 @@ export function QuietCard(props: QuietCardProps) {
       aria-label={quietWords.card}
       data-keys-owned
       data-native-activation
-      style={props.seat}
+      style={seatOf(props.seat, wanted(), seen())}
       onKeyDown={onKeyDown}
       onClick={(event) => event.stopPropagation()}
     >
@@ -227,27 +238,16 @@ function TimeField(props: TimeFieldProps) {
   );
 }
 
-export const cardGapPx = 6;
-
-export function risingFrom(
-  mark: Rect | undefined,
-  stage: { readonly width: number; readonly height: number },
-  width: number,
+function seatOf(
+  seat: Record<string, string> | OnTheStage,
+  wanted: number,
+  seen: SeenSpan | undefined,
 ): Record<string, string> {
-  if (mark === undefined) return { left: `${cardGapPx}px`, top: `${cardGapPx}px` };
-  const middle = mark.x + mark.width / 2;
-  const left = Math.max(cardGapPx, Math.min(stage.width - width - cardGapPx, middle - width / 2));
-  const origin = `${Math.round(middle - left)}px`;
-  const above = mark.y > stage.height / 2;
-  return above
-    ? {
-        left: `${Math.round(left)}px`,
-        bottom: `${Math.round(stage.height - mark.y + cardGapPx)}px`,
-        "--kw-rise-from": `${origin} 100%`,
-      }
-    : {
-        left: `${Math.round(left)}px`,
-        top: `${Math.round(mark.y + mark.height + cardGapPx)}px`,
-        "--kw-rise-from": `${origin} 0%`,
-      };
+  return onTheStage(seat)
+    ? wholeOnStage(seat.bell, seat.stage, quietCardWidthPx, wanted, seen)
+    : seat;
+}
+
+function onTheStage(seat: Record<string, string> | OnTheStage): seat is OnTheStage {
+  return typeof seat.stage === "object";
 }

@@ -70,9 +70,11 @@ export function UpkeepCard(props: UpkeepCardProps) {
       { defer: true },
     ),
   );
+  const [sent, setSent] = createSignal<PromiseChoice["id"]>();
   const send = async (choice: PromiseChoice["id"], answer: PromiseAnswer): Promise<void> => {
     if (sending()) return;
     const asked = props.question.id;
+    setSent(choice);
     setSending(true);
     props.onRefused(asked, undefined);
     const outcome = await props.answer(answer).finally(() => setSending(false));
@@ -136,6 +138,13 @@ export function UpkeepCard(props: UpkeepCardProps) {
           {(why) => (
             <span class="kw-stead-upkeep-refused" role="alert">
               {why()}
+            </span>
+          )}
+        </Show>
+        <Show when={sending() ? sent() : undefined}>
+          {(choice) => (
+            <span class="kw-stead-upkeep-sending" role="status">
+              {answeringLine(props.question, choice())}
             </span>
           )}
         </Show>
@@ -318,4 +327,15 @@ function NarrowField(props: {
       onInput={(event) => props.onNarrow(event.currentTarget.value)}
     />
   );
+}
+
+// Said at once on the card, while the engine writes the answer down (a host's rules take seconds).
+export function answeringLine(question: PromiseQuestion, choice: PromiseChoice["id"]): string {
+  const host = question.about.host ?? undefined;
+  const label = question.choices.find((each) => each.id === choice)?.label ?? choice;
+  if (host === undefined) return `answering: ${label.toLowerCase()}`;
+  if (choice === "refuse") return `keeping ${host} refused`;
+  return question.about.sends === true
+    ? `letting it send to ${host}`
+    : `letting it read from ${host}`;
 }

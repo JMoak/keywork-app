@@ -127,6 +127,41 @@ describe("the transcript with its ledger", () => {
     ]);
   });
 
+  it("says why a new thread waits, in place of its empty turn, until the wait is over", () => {
+    const asked = projectAll(emptyProjection, [
+      {
+        id: 1,
+        ts: "2026-11-29T22:10:03.000Z",
+        sessionId: "s1",
+        type: "turn.started",
+        payload: { userText: "Tidy the notes", origin: { kind: "keeper" } },
+      },
+    ]);
+    const waiting: TranscriptLedger = {
+      opening: [],
+      turns: [
+        {
+          head: 0,
+          end: 0,
+          place: { ...place, turn: 1 },
+          files: [],
+          toolMs: undefined,
+          costUsd: undefined,
+        },
+      ],
+    };
+    const line = "making its workshop again with garden shared in, its disk kept";
+    const { container } = render(() => (
+      <ConversationPane
+        projection={{ ...asked, turn: undefined }}
+        ledger={waiting}
+        waiting={line}
+      />
+    ));
+    expect(container.querySelector(".kw-working")?.textContent).toBe(line);
+    expect(container.querySelector(".kw-ledger")).toBeNull();
+  });
+
   it("hands its keys to the verbs, remembers the line that held focus and unfolds the files", () => {
     const heard: string[] = [];
     const { container } = render(() => (

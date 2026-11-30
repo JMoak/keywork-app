@@ -35,7 +35,7 @@ const spec: CreatureSpec = { kind: "creature", slug: "wren" };
 describe("the creature profile", () => {
   it("names the bare host plainly instead of pretending it is sealed", async () => {
     const { container } = await open({ detail: { ...wrenDetail(), workshop: "host" } });
-    expect(fact(container, "workshop")).toBe("host · the bare node, unconfined");
+    expect(fact(container, "workshop")).toBe("runs directly on this computer");
   });
 
   it("opens things: enter the thread under the cursor, c the conversation, w the workshop, t the chores, n the memory pane, e the file", async () => {

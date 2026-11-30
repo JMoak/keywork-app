@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import type { AppAction } from "../keys/actions.ts";
 import { setTalkingModel } from "../panes/conversation/refused.ts";
 import type { ShellSeams } from "../panes/registry.ts";
+import { workshopChangeOf, workshopRaiseOf } from "../panes/workshop/port.ts";
 import { creaturesListed } from "../shell/first-frame.ts";
 import { createOnboardingController, type OnboardingController } from "./controller.ts";
 import { introducingClient } from "./introduction.ts";
@@ -66,6 +67,16 @@ export function onboardingSeamsOf(
       ),
     openThread: (sessionId) => shell.sessions.openSession(sessionId),
     openConnect: () => shell.openPane({ kind: "terminal", mode: "bridge", verb: "connect" }),
+    raising: (creature, onStage) =>
+      shell.feed.subscribe((batch) => {
+        for (const envelope of batch) {
+          const raised = workshopRaiseOf(envelope);
+          const stage = raised?.creature === creature ? raised.stage : undefined;
+          if (stage !== undefined && stage !== "refused" && stage !== "sharing") onStage(stage);
+          const made = workshopChangeOf(envelope);
+          if (made?.change === "created" && made.workshop.creature === creature) onStage("waking");
+        }
+      }),
     storage,
   };
 }

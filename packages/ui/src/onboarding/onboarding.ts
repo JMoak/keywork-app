@@ -5,12 +5,23 @@ import { batch, createSignal } from "solid-js";
 import { z } from "zod";
 import { hueStop, rampStops } from "../chrome/pane-frame.tsx";
 import { prefersReducedMotion } from "../chrome/stamp.ts";
+import { folderName } from "../panes/workshop/copy.ts";
+import {
+  cannotSeal,
+  type RefusalFacts,
+  refusalFactsSchema,
+  refusalWords,
+  unsharedWords,
+} from "../panes/workshop/sealing.ts";
 import { modelsMatching, type RowsShown, rowsAround } from "../shell/models.ts";
 import {
   chooseModelLine,
   nameRefused,
   nameTaken,
   readyLine,
+  sealedEmptyLine,
+  sealedOwnLine,
+  sealedSharedLine,
   threadRefusedLine,
   threadWaitsLine,
   workshopRaisedLine,
@@ -37,7 +48,10 @@ import {
   creaturesOnTheStead,
   type OnboardingClient,
   refusalOf,
+  type WorkspaceReach,
+  workshopIdOf,
   workshopOwnersOnTheNode,
+  workspaceReachOf,
 } from "./requests.ts";
 import { hatchlingAmong, lookBeside, offeredSkins } from "./skins.ts";
 import type { ServerReading, Substrate } from "./workshop.ts";
@@ -68,7 +82,7 @@ export type Phase =
   | { readonly kind: "egg" }
   | { readonly kind: "hatching"; readonly beat: Beat }
   | { readonly kind: "meet" }
-  | { readonly kind: "making" }
+  | { readonly kind: "making"; readonly stage?: RaiseStage | undefined }
   | { readonly kind: "made"; readonly made: Made }
   | { readonly kind: "closed" };
 
@@ -104,6 +118,7 @@ export interface Proposals {
   readonly workshop: Substrate;
   readonly raising: boolean;
   readonly workshopRefusal: string | undefined;
+  readonly notSealedBecause?: string | undefined;
   readonly policy: ModelPolicy;
 }
 
@@ -113,6 +128,8 @@ export interface Hatchling {
   readonly coat: number;
   readonly temperament: Temperament;
 }
+
+export type RaiseStage = "qualifying" | "downloading" | "building" | "sealing" | "waking";
 
 export type Verb = "accept" | "leave" | "previous" | "next" | "up" | "down" | "another";
 
@@ -144,6 +161,7 @@ export interface OnboardingSeams {
   chooseModel?(sessionId: string, creature: string, reference: string): Promise<ModelChosen>;
   openThread(sessionId: string): void;
   openConnect(): void;
+  raising?(creature: string, onStage: (stage: RaiseStage) => void): () => void;
   readonly storage: OnboardingStorage | undefined;
   readonly skins?: readonly string[] | undefined;
   readonly now?: (() => number) | undefined;
@@ -301,6 +319,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
           workshop: workshopChoiceOf(support).substrate,
           raising: support.served,
           workshopRefusal: support.served ? undefined : (support.detail ?? noWorkshopsDetail),
+          notSealedBecause: support.notSealedBecause,
           policy: inheritEverywhere,
         });
       });
@@ -418,7 +437,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
   };
 
   const makeCreature = async (chosen: Hatchling, known: Proposals): Promise<Made | Refusal> => {
-    const creation = await seams.client.createCreature(creatureRequestOf(chosen, known));
+    const { creation, notSealedBecause } = await createdSealedElseBare(chosen, known);
     const creature = creatureMadeOf(creation);
     if (creature === undefined) return refusalIn(creation, chosen.name);
     remember({ made: { slug: creature.slug, at: new Date(now()).toISOString() } });
@@ -426,7 +445,9 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     await seams.seat();
     const opened = await seams.client.readCreature(creature.slug);
     const conversation = conversationOf(opened);
-    const workshop = workshopLine(known);
+    const workshop = sealedRightNow(known, notSealedBecause)
+      ? await sealedLineOf(opened)
+      : workshopLine({ ...known, notSealedBecause });
     if (conversation === undefined) {
       const lines = [threadRefusedLine(refusalOf(opened)), workshop];
       return { ...creature, lines, next: { kind: "nothing" } };
@@ -445,6 +466,38 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     await introduce(creature, conversation);
     const next: Next = { kind: "conversation", sessionId: conversation };
     return { ...creature, lines: [readyLine, workshop], next };
+  };
+
+  // What a sealed workshop holds of the folder is the node's to say: read it once it is made.
+  const sealedLineOf = async (opened: ServerReading): Promise<string> => {
+    const id = workshopIdOf(opened);
+    const read =
+      id === undefined || seams.client.readWorkshop === undefined
+        ? undefined
+        : await seams.client.readWorkshop(id).catch(() => undefined);
+    return sealedLine(workspaceReachOf(read));
+  };
+
+  const createdSealedElseBare = async (
+    chosen: Hatchling,
+    known: Proposals,
+  ): Promise<{ creation: ServerReading; notSealedBecause: string | undefined }> => {
+    const request = creatureRequestOf(chosen, known);
+    const stopFollowing =
+      request.substrate === "sbx"
+        ? (seams.raising?.(slugOf(chosen.name), (stage) => setPhase({ kind: "making", stage })) ??
+          nothing)
+        : nothing;
+    const creation = await seams.client.createCreature(request).finally(stopFollowing);
+    const sealing = request.substrate === "sbx" ? sealingRefusalOf(creation) : undefined;
+    if (sealing === undefined || !cannotSeal(sealing)) {
+      return { creation, notSealedBecause: known.notSealedBecause };
+    }
+    setPhase({ kind: "making" });
+    return {
+      creation: await seams.client.createCreature({ ...request, substrate: "host" }),
+      notSealedBecause: refusalWords(sealing),
+    };
   };
 
   const introduce = (creature: { slug: string; name: string }, conversation: string) =>
@@ -541,7 +594,16 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
   };
 
   const refusalIn = (creation: ServerReading, name: string): Refusal => {
-    if (creation.status !== nameTakenStatus) return { refused: refusalOf(creation), taken: false };
+    const sealing = sealingRefusalOf(creation);
+    if (
+      creation.status !== nameTakenStatus ||
+      (sealing?.code ?? "workshop-held") !== "workshop-held"
+    ) {
+      return {
+        refused: sealing === undefined ? refusalOf(creation) : refusalWords(sealing),
+        taken: false,
+      };
+    }
     setAside(name);
     return { refused: nameTaken, taken: true };
   };
@@ -715,10 +777,41 @@ function afterOnTheClock(ms: number, run: () => void): Cancel {
   return () => clearTimeout(timer);
 }
 
+function sealedRightNow(known: Proposals, notSealedBecause: string | undefined): boolean {
+  return (
+    known.raising &&
+    known.workshop === "sbx" &&
+    known.workshopRefusal === undefined &&
+    notSealedBecause === undefined
+  );
+}
+
+function sealedLine(reach: WorkspaceReach | undefined): string {
+  if (reach?.access === "shared" && reach.path !== null) {
+    return sealedSharedLine(folderName(reach.path));
+  }
+  const unshared = reach?.unshared ?? undefined;
+  if (unshared !== undefined && unshared.code !== "share-state") {
+    return sealedEmptyLine(unsharedWords(unshared));
+  }
+  return reach?.access === "working-copy" ? sealedOwnLine : workshopRaisedLine("sbx");
+}
+
 function workshopLine(known: Proposals): string {
-  return known.workshopRefusal === undefined
+  if (known.workshopRefusal !== undefined) return workshopRefusedLine(known.workshopRefusal);
+  return known.notSealedBecause === undefined
     ? workshopRaisedLine(known.workshop)
-    : workshopRefusedLine(known.workshopRefusal);
+    : workshopRefusedLine(known.notSealedBecause);
+}
+
+function sealingRefusalOf(
+  creation: ServerReading,
+): (RefusalFacts & { readonly error: string }) | undefined {
+  if (creation.status < 400) return undefined;
+  const parsed = refusalFactsSchema.extend({ error: z.string() }).safeParse(creation.body);
+  return parsed.success && parsed.data.code !== undefined && parsed.data.code !== null
+    ? parsed.data
+    : undefined;
 }
 
 function wornOnTheStead(creatures: readonly CreatureOnTheStead[]): string[] {

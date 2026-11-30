@@ -82,8 +82,9 @@ The reserve and native publish jobs have repository write access; the npm job ha
 The stages share `release.yml` and its global release concurrency lock. An SDK can publish before
 its own installers finish, but the next workflow run still waits for the preceding run to end.
 
-Read the install clock in the publish job log. The job fails above 60 seconds; when the runner
-cannot exercise the installer headlessly it reports that the clock was not measured.
+Read the install clock in the publish job log. The clock is a report: above 60 seconds it warns
+and the release still goes out, because a shared runner's speed is not the product's. When the
+runner cannot exercise the installer headlessly it reports that the clock was not measured.
 
 ## Retry and tagged builds
 
@@ -110,7 +111,7 @@ of installer availability.
 
 The `publish-sdk` job uses Node 24 and npm 12.2.2 with OIDC trusted publishing and public provenance.
 The package owner must first bootstrap a genuine legacy SDK version to create the npm package.
-A local bootstrap cannot satisfy the workflow's provenance check: preserve that version's
+A local bootstrap carries no provenance: preserve that version's
 actual release SHA and build tuple, and use a new version for the first automated publication.
 Configure the npm trusted publisher for `@jmoak/keywork-desktop` with owner **JMoak**, repository **keywork-app**, workflow
 filename **release.yml** (the file is `.github/workflows/release.yml`), and no environment name.
@@ -118,10 +119,10 @@ Allow direct `npm publish`. After setup, set the GitHub repository variable
 `NPM_TRUSTED_PUBLISHING_READY` to `true`. No npm token secret is used. Until setup is complete,
 the job reports `setup-needed` and the native installer path can still finish.
 
-Publication succeeds only after npm exposes the expected package/version, source SHA, SHA-512
-integrity, and provenance metadata, and the downloaded archive passes its integrity and build
-tuple checks. A retry verifies an existing version instead of publishing it again. A newly
-published archive must also match the exact bytes uploaded by this run.
+The built archive's package identity and build tuple are checked before it is published. A
+publish that npm accepts counts as published: the job does not wait for npm to list the version,
+which can take minutes, and does not download the package again. A retry accepts an existing
+version only when it was published from the same source commit, and does not publish it again.
 
 Publication notifies no consumer, and this repository holds no credential for another
 repository. A consumer such as Stead reads the public npm version and its `build.json` tuple

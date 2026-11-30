@@ -2,7 +2,7 @@
 Wren @wren
 i ledger · r rename · b body · m models · c conversation · p pause · e file · d delete
 body  kid · seed 7
-workshop  ws-wren · sbx · up w opens it
+workshop  sealed · up w opens it
 strong  anthropic/claude-sonnet-4-5
 loop  inherit · workspace, then user
 decide  ollama/qwen3:8b

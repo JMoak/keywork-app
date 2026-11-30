@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { appendFile, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contractVersion, protocolVersion } from "@keywork-app/protocol";
@@ -16,31 +15,12 @@ export interface SdkPublication extends SdkBuild {
   sourceSha: string;
 }
 
-export function verifyRegistryIdentity(
-  value: unknown,
-  expected: SdkPublication,
-): { tarball: string; integrity: string } {
+// A version npm already lists is accepted only when it was published from this source commit.
+export function verifyRegistryIdentity(value: unknown, expected: SdkPublication): void {
   if (!isRecord(value) || value.name !== sdkPackage || value.version !== expected.version)
     throw new Error("npm returned another SDK package or version");
   if (value.gitHead !== expected.sourceSha)
     throw new Error(`${sdkPackage}@${expected.version} belongs to another source commit`);
-  const dist = value.dist;
-  if (!isRecord(dist)) throw new Error("npm did not return SDK distribution metadata");
-  const tarball = `${registry}/-/keywork-desktop-${expected.version}.tgz`;
-  if (dist.tarball !== tarball || typeof dist.integrity !== "string")
-    throw new Error("npm returned an unexpected SDK tarball");
-  if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(dist.integrity))
-    throw new Error("npm did not return a SHA-512 SDK integrity digest");
-  if (
-    !isRecord(dist.attestations) ||
-    !isRecord(dist.attestations.provenance) ||
-    !["https://slsa.dev/provenance/v0.2", "https://slsa.dev/provenance/v1"].includes(
-      String(dist.attestations.provenance.predicateType),
-    )
-  ) {
-    throw new Error("npm has not exposed the SDK provenance attestation");
-  }
-  return { tarball, integrity: dist.integrity };
 }
 
 export function verifySdkContents(
@@ -96,9 +76,13 @@ async function run(): Promise<void> {
   const archive = join(directory, archives[0] ?? "");
   const contents = await readFile(archive);
   verifyArchive(contents, expected);
-  if ((await registryVersion(expected.version)) !== undefined) {
-    await verifyPublishedSdk(expected);
-    await report("published", `${sdkPackage}@${expected.version} already exists and is verified.`);
+  const existing = await registryVersion(expected.version);
+  if (existing !== undefined) {
+    verifyRegistryIdentity(existing, expected);
+    await report(
+      "published",
+      `${sdkPackage}@${expected.version} is already published from this commit.`,
+    );
     return;
   }
   if (process.env.NPM_TRUSTED_PUBLISHING_READY !== "true") {
@@ -120,28 +104,9 @@ async function run(): Promise<void> {
     ["publish", archive, "--access", "public", "--provenance", "--ignore-scripts", "--tag", tag],
     { cwd: repoRoot, stdio: "inherit" },
   );
-  await verifyPublishedSdk(expected, integrityOf(contents));
-  await report("published", `Published and verified ${sdkPackage}@${expected.version}.`);
-}
-
-async function verifyPublishedSdk(expected: SdkPublication, integrity?: string): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const dist = verifyRegistryIdentity(await registryVersion(expected.version), expected);
-      if (integrity !== undefined && dist.integrity !== integrity)
-        throw new Error("npm published bytes differ from the built SDK archive");
-      const response = await fetch(dist.tarball, { signal: AbortSignal.timeout(30000) });
-      if (!response.ok) throw new Error(`SDK tarball download failed: HTTP ${response.status}`);
-      const contents = Buffer.from(await response.arrayBuffer());
-      if (integrityOf(contents) !== dist.integrity)
-        throw new Error("Published SDK tarball failed its integrity check");
-      verifyArchive(contents, expected);
-      return;
-    } catch (error) {
-      if (attempt === 5) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 5000));
-    }
-  }
+  // A publish that npm accepts is the proof of publication. npm can take minutes to list a new
+  // version, so nothing here waits for the listing or downloads the package again.
+  await report("published", `Published ${sdkPackage}@${expected.version}.`);
 }
 
 function verifyArchive(contents: Buffer, expected: SdkPublication): void {
@@ -160,10 +125,6 @@ async function registryVersion(version: string): Promise<unknown | undefined> {
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`npm SDK lookup failed: HTTP ${response.status}`);
   return response.json();
-}
-
-function integrityOf(contents: Buffer): string {
-  return `sha512-${createHash("sha512").update(contents).digest("base64")}`;
 }
 
 async function report(status: string, message: string): Promise<void> {

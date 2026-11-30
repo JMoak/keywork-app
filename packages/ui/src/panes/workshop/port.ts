@@ -3,6 +3,15 @@ import type { WorkshopDetail, WorkshopTerminalRun } from "@keywork-app/protocol"
 import { z } from "zod";
 import type { HostPort } from "../../host/port.ts";
 import { hostFetch } from "../../host/transport.ts";
+import {
+  cannotSeal,
+  type RefusalFacts,
+  refusalCodes,
+  refusalFactsSchema,
+  type Sealing,
+  sealingOf,
+  substrateReportSchema,
+} from "./sealing.ts";
 
 export const substrateKinds = ["sbx", "compose", "host"] as const;
 export type SubstrateKind = (typeof substrateKinds)[number];
@@ -10,7 +19,7 @@ export type SubstrateKind = (typeof substrateKinds)[number];
 export const workshopStates = ["stopped", "running"] as const;
 export type WorkshopState = (typeof workshopStates)[number];
 
-export const workshopHealths = ["up", "starting", "unresponsive", "down"] as const;
+export const workshopHealths = ["up", "resting", "starting", "unresponsive", "down"] as const;
 export type WorkshopHealth = (typeof workshopHealths)[number];
 
 export const workshopRecordSchema = z.object({
@@ -28,7 +37,7 @@ export const workshopRecordSchema = z.object({
 export type WorkshopRecord = z.output<typeof workshopRecordSchema>;
 
 export const workshopChangeSchema = z.object({
-  change: z.enum(["created", "started", "stopped", "removed"]),
+  change: z.enum(["created", "started", "stopped", "removed", "shared", "unanswered", "reach"]),
   workshop: workshopRecordSchema,
 });
 
@@ -66,6 +75,9 @@ export const workshopOperations = [
   "tools",
   "detail",
   "exec",
+  "files",
+  "move",
+  "seal",
 ] as const;
 
 const egressRuleSchema = z.object({
@@ -78,6 +90,7 @@ const measuredSchema = z.object({
   disk: z.object({ usedBytes: z.number().nullable(), sizeBytes: z.number().nullable() }),
   memory: z.object({ usedBytes: z.number().nullable(), totalBytes: z.number().nullable() }),
   unmeasured: z.array(z.string()),
+  at: z.string().nullable().optional(),
 });
 
 const terminalEntrySchema = z.object({
@@ -95,12 +108,62 @@ const terminalEntrySchema = z.object({
   ]),
 });
 
+const refusedConnectionSchema = z.object({
+  host: z.string(),
+  reason: z.string(),
+  count: z.number(),
+  firstAt: z.string(),
+  lastAt: z.string(),
+});
+
+export type RefusedConnection = z.output<typeof refusedConnectionSchema>;
+
 export const workshopDetailSchema = workshopRecordSchema.extend({
+  health: z.enum(workshopHealths).optional(),
+  workspace: z
+    .object({
+      access: z.enum(["direct", "shared", "working-copy", "none"]),
+      path: z.string().nullable(),
+      returns: z.string(),
+      unshared: z
+        .object({ code: z.enum(refusalCodes), words: z.string() })
+        .nullable()
+        .optional()
+        .catch(undefined),
+      shares: z
+        .array(z.object({ path: z.string(), inside: z.string(), readOnly: z.array(z.string()) }))
+        .optional()
+        .catch(undefined),
+    })
+    .optional(),
   egress: z.object({
     policy: z.enum(["deny-all", "none"]),
     enforced: z.boolean(),
     rules: z.array(egressRuleSchema),
     brokerHosts: z.array(z.string()),
+    everyday: z
+      .array(z.object({ host: z.string(), for: z.string() }))
+      .optional()
+      .catch(undefined),
+    allowed: z
+      .array(
+        z.object({
+          host: z.string(),
+          sends: z.boolean(),
+          at: z.string(),
+          rules: z.array(z.string()),
+        }),
+      )
+      .optional()
+      .catch(undefined),
+    refused: z
+      .array(z.object({ host: z.string(), sends: z.boolean(), at: z.string() }))
+      .optional()
+      .catch(undefined),
+    asking: z
+      .array(z.object({ host: z.string(), sends: z.boolean(), since: z.string() }))
+      .optional()
+      .catch(undefined),
   }),
   resources: z.object({
     cpus: z.number(),
@@ -117,6 +180,7 @@ export const workshopDetailSchema = workshopRecordSchema.extend({
         error: z.string(),
       }),
     ),
+    connections: z.array(refusedConnectionSchema).optional(),
     unreported: z.string(),
   }),
   terminal: z.object({
@@ -156,10 +220,72 @@ export const refusalKinds = [
 
 export type RefusalKind = (typeof refusalKinds)[number];
 
-export interface WorkshopRefusal {
+export interface WorkshopRefusal extends RefusalFacts {
   readonly refused: RefusalKind;
   readonly error: string;
 }
+
+const fileEntrySchema = z.object({
+  name: z.string(),
+  kind: z.enum(["file", "directory", "other"]),
+  sizeBytes: z.number(),
+});
+
+export type FileEntry = z.output<typeof fileEntrySchema>;
+
+export const workshopFilesSchema = z.discriminatedUnion("kind", [
+  z.object({
+    workshop: z.string(),
+    kind: z.literal("directory"),
+    path: z.string(),
+    entries: z.array(fileEntrySchema),
+  }),
+  z.object({
+    workshop: z.string(),
+    kind: z.literal("file"),
+    path: z.string(),
+    sizeBytes: z.number(),
+    content: z.string().nullable(),
+  }),
+]);
+
+export type WorkshopFiles = z.output<typeof workshopFilesSchema>;
+
+export const raiseStages = [
+  "qualifying",
+  "downloading",
+  "building",
+  "sealing",
+  "sharing",
+  "refused",
+] as const;
+
+export type RaiseStage = (typeof raiseStages)[number];
+
+export const workshopRaiseSchema = refusalFactsSchema.extend({
+  creature: z.string(),
+  substrate: z.enum(substrateKinds),
+  at: z.string(),
+  stage: z.enum(raiseStages),
+  folder: z.string().optional(),
+  refused: z.enum(wireRefusalKinds).optional(),
+  error: z.string().optional(),
+});
+
+export type WorkshopRaise = z.output<typeof workshopRaiseSchema>;
+
+export function workshopRaiseOf(envelope: {
+  readonly type: string;
+  readonly payload: unknown;
+}): WorkshopRaise | undefined {
+  if (envelope.type !== "workshop.raising") return undefined;
+  const parsed = workshopRaiseSchema.safeParse(envelope.payload);
+  return parsed.success ? parsed.data : undefined;
+}
+
+const movedSchema = z.object({ slug: z.string(), workshop: z.string() }).loose();
+
+export type MovedCreature = z.output<typeof movedSchema>;
 
 export interface DisplayFrame {
   readonly png: string;
@@ -178,12 +304,26 @@ export interface DisplayWatcher {
 export interface CreatureHome {
   readonly slug: string;
   readonly workshop: string;
+  readonly substrate?: SubstrateKind | null | undefined;
+}
+
+export interface RaisedWorkshop {
+  readonly record: WorkshopRecord;
+  readonly notSealedBecause: WorkshopRefusal | undefined;
 }
 
 export interface WorkshopPort {
   list(): Promise<readonly WorkshopRecord[] | WorkshopRefusal>;
   homes(): Promise<readonly CreatureHome[] | WorkshopRefusal>;
-  raise(creature: string): Promise<WorkshopRecord | WorkshopRefusal>;
+  sealing(): Promise<Sealing | undefined>;
+  files(id: string, path: string): Promise<WorkshopFiles | WorkshopRefusal>;
+  move(creature: string): Promise<MovedCreature | WorkshopRefusal>;
+  forgetReach(
+    id: string,
+    host: string,
+    only?: "send",
+  ): Promise<WorkshopDetailRecord | WorkshopRefusal>;
+  raise(creature: string): Promise<RaisedWorkshop | WorkshopRefusal>;
   start(id: string): Promise<WorkshopRecord | WorkshopRefusal>;
   stop(id: string): Promise<WorkshopRecord | WorkshopRefusal>;
   health(id: string): Promise<WorkshopHealthReport | WorkshopRefusal>;
@@ -195,8 +335,6 @@ export interface WorkshopPort {
 }
 
 export const displayFramesPerSecond = 1;
-
-export const snapshotOperationPattern = /snapshot/i;
 
 export function workshopPortOf(host: HostPort, workspace: string): WorkshopPort {
   return workshopPort(hostFetch(host, workspace));
@@ -212,6 +350,28 @@ export function workshopPort(fetch: Fetch): WorkshopPort {
       const read = await request(fetch, "GET", "/creatures", creatureHomesSchema);
       return isWorkshopRefusal(read) ? read : read.creatures;
     },
+    sealing: async () => {
+      const report = await request(fetch, "GET", "/workshops/substrates", substrateReportSchema);
+      return isWorkshopRefusal(report) ? undefined : sealingOf(report);
+    },
+    files: (id, path) =>
+      request(
+        fetch,
+        "GET",
+        `${workshopPath(id)}/files?path=${encodeURIComponent(path)}`,
+        workshopFilesSchema,
+      ),
+    forgetReach: (id, host, only) =>
+      request(
+        fetch,
+        "DELETE",
+        `${workshopPath(id)}/reach/${encodeURIComponent(host)}${only === undefined ? "" : `?only=${only}`}`,
+        workshopDetailSchema,
+      ),
+    move: (creature) =>
+      request(fetch, "PUT", `/creatures/${encodeURIComponent(creature)}/workshop`, movedSchema, {
+        substrate: "sbx",
+      }),
     raise: (creature) => raiseSealedElseBare(fetch, creature),
     start: (id) => request(fetch, "POST", `${workshopPath(id)}/start`, workshopRecordSchema),
     stop: (id) => request(fetch, "POST", `${workshopPath(id)}/stop`, workshopRecordSchema),
@@ -247,23 +407,23 @@ export function workshopChangeOf(envelope: {
   return parsed.success ? parsed.data : undefined;
 }
 
-export function servesSnapshots(operations: ReadonlySet<string>): boolean {
-  return [...operations].some(
-    (operation) => snapshotOperationPattern.test(operation) && /workshop/i.test(operation),
-  );
-}
-
 const listSchema = z.object({ workshops: z.array(workshopRecordSchema) });
 
 const creatureHomesSchema = z.object({
-  creatures: z.array(z.object({ slug: z.string(), workshop: z.string() })),
+  creatures: z.array(
+    z.object({
+      slug: z.string(),
+      workshop: z.string(),
+      substrate: z.enum(substrateKinds).nullable().optional(),
+    }),
+  ),
 });
 
 const frameSchema = z.object({ png: z.string(), at: z.string() });
 
 const endingSchema = z.object({ error: z.string().optional() });
 
-const refusalBodySchema = z.object({
+const refusalBodySchema = refusalFactsSchema.extend({
   refused: z.enum(refusalKinds).optional(),
   error: z.string(),
 });
@@ -285,10 +445,12 @@ function workshopPath(id: string): string {
 async function raiseSealedElseBare(
   fetch: Fetch,
   creature: string,
-): Promise<WorkshopRecord | WorkshopRefusal> {
+): Promise<RaisedWorkshop | WorkshopRefusal> {
   const sealed = await raise(fetch, creature, "sbx");
-  if (!isWorkshopRefusal(sealed) || sealed.refused !== "unavailable") return sealed;
-  return raise(fetch, creature, "host");
+  if (!isWorkshopRefusal(sealed)) return { record: sealed, notSealedBecause: undefined };
+  if (!cannotSeal(sealed)) return sealed;
+  const bare = await raise(fetch, creature, "host");
+  return isWorkshopRefusal(bare) ? bare : { record: bare, notSealedBecause: sealed };
 }
 
 function raise(
@@ -389,7 +551,7 @@ function collectOperationIds(value: unknown, into: Set<string>): void {
 function refusalOf(status: number, statusText: string, answer: unknown): WorkshopRefusal {
   const kind = refusalOfStatus[status] ?? "failed";
   const parsed = refusalBodySchema.safeParse(answer);
-  if (parsed.success) return { refused: parsed.data.refused ?? kind, error: parsed.data.error };
+  if (parsed.success) return { ...parsed.data, refused: parsed.data.refused ?? kind };
   return { refused: kind, error: `${status} ${statusText}`.trim() };
 }
 

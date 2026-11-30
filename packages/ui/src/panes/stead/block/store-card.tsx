@@ -1,10 +1,10 @@
-import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { KeyAct } from "../../../chrome/key-act.tsx";
 import type { Rect } from "../../../layout/index.ts";
 import "./porch-cards.css";
 import type { StageSize } from "./block-world.tsx";
-import type { Delivery } from "./deliveries.ts";
-import { cardGapPx } from "./quiet-card.tsx";
+import { followSeenSpan, type SeenSpan, wholeOnStage } from "./card-seat.ts";
+import { type Delivery, shownLine } from "./deliveries.ts";
 import { dayWord } from "./site-card.tsx";
 
 export interface StoreCardProps {
@@ -16,6 +16,9 @@ export interface StoreCardProps {
   nameOf(creature: string | undefined): string;
   whereOf(delivery: Delivery): string | undefined;
   open(delivery: Delivery): void;
+  // A delivery whose files are inside a sealed workshop, not on this computer: each opens there.
+  inWorkshop?(delivery: Delivery): boolean;
+  openFile?(delivery: Delivery, file: string): void;
   close(): void;
 }
 
@@ -30,6 +33,8 @@ export const storeWords = {
 
 export const filesNamedInFull = 3;
 
+export const inWorkshopTitle = "inside its sealed workshop · each opens there";
+
 export function filesNamed(files: readonly string[]): string | undefined {
   const names = files.map(shortPath);
   if (names.length === 0) return undefined;
@@ -41,40 +46,11 @@ export function olderLine(older: number): string {
   return `and ${older} older`;
 }
 
-export function wholeOnStage(
-  store: Rect | undefined,
-  stage: StageSize,
-  width: number,
-  wanted: number,
-): Record<string, string> {
-  const ceiling = cardGapPx;
-  const floor = stage.height - stage.foot - cardGapPx;
-  if (store === undefined || floor <= ceiling) {
-    return {
-      left: `${cardGapPx}px`,
-      top: `${cardGapPx}px`,
-      "max-height": `calc(100% - ${cardGapPx * 2}px)`,
-    };
-  }
-  const middle = store.x + store.width / 2;
-  const left = Math.max(cardGapPx, Math.min(stage.width - width - cardGapPx, middle - width / 2));
-  const height = Math.min(wanted, floor - ceiling);
-  const under = store.y + store.height + cardGapPx;
-  const over = store.y - cardGapPx - height;
-  const hangs = under + height <= floor || over < ceiling;
-  const top = hangs ? Math.min(under, floor - height) : over;
-  return {
-    left: `${Math.round(left)}px`,
-    top: `${Math.round(top)}px`,
-    "max-height": `${Math.round(floor - top)}px`,
-    "--kw-rise-from": `${Math.round(middle - left)}px ${hangs ? "0%" : "100%"}`,
-  };
-}
-
 export function StoreCard(props: StoreCardProps) {
   let card: HTMLElement | undefined;
   let shelf: HTMLUListElement | undefined;
   const [wanted, setWanted] = createSignal(0);
+  const [seen, setSeen] = createSignal<SeenSpan>();
   const rows = (): HTMLElement[] => [
     ...(shelf?.querySelectorAll<HTMLElement>("button.kw-stead-away-what") ?? []),
   ];
@@ -94,6 +70,9 @@ export function StoreCard(props: StoreCardProps) {
     event.preventDefault();
   };
   onMount(() => (rows()[0] ?? card)?.focus({ preventScroll: true }));
+  onMount(() => {
+    if (card !== undefined) onCleanup(followSeenSpan(card, setSeen));
+  });
   createEffect(
     on([() => props.deliveries, () => props.older, () => props.stage.width], () => {
       if (card === undefined || shelf === undefined) return;
@@ -109,7 +88,7 @@ export function StoreCard(props: StoreCardProps) {
       aria-label={storeWords.heading}
       data-keys-owned
       data-native-activation
-      style={wholeOnStage(props.store, props.stage, storeCardWidthPx, wanted())}
+      style={wholeOnStage(props.store, props.stage, storeCardWidthPx, wanted(), seen())}
       onKeyDown={onKeyDown}
       onClick={(event) => event.stopPropagation()}
     >
@@ -125,14 +104,41 @@ export function StoreCard(props: StoreCardProps) {
                   class="kw-stead-away-what"
                   onClick={() => props.open(delivery)}
                 >
-                  {delivery.title}
+                  {shownLine(delivery)}
                 </button>
-                <Show when={filesNamed(delivery.files)}>
-                  {(named) => (
-                    <span class="kw-stead-store-files" title={delivery.files.join("\n")}>
-                      {named()}
+                <Show
+                  when={props.inWorkshop?.(delivery) === true ? props.openFile : undefined}
+                  fallback={
+                    <Show when={filesNamed(delivery.files)}>
+                      {(named) => (
+                        <span class="kw-stead-store-files" title={delivery.files.join("\n")}>
+                          {named()}
+                        </span>
+                      )}
+                    </Show>
+                  }
+                >
+                  {(openFile) => (
+                    <span class="kw-stead-store-files" title={inWorkshopTitle}>
+                      <For each={delivery.files.slice(0, filesNamedInFull)}>
+                        {(file) => (
+                          <button
+                            type="button"
+                            class="kw-stead-store-file"
+                            onClick={() => openFile()(delivery, file)}
+                          >
+                            {shortPath(file)}
+                          </button>
+                        )}
+                      </For>
+                      <Show when={delivery.files.length > filesNamedInFull}>
+                        {` and ${delivery.files.length - filesNamedInFull} more`}
+                      </Show>
                     </span>
                   )}
+                </Show>
+                <Show when={askedFor(delivery)}>
+                  {(asked) => <span class="kw-stead-store-asked">{asked()}</span>}
                 </Show>
                 <span class="kw-stead-store-facts">
                   {factsOf(delivery, props.whereOf(delivery), props.now)}
@@ -150,6 +156,12 @@ export function StoreCard(props: StoreCardProps) {
       </p>
     </aside>
   );
+}
+
+// What it was asked, when the delivery names it and its line does not already say it.
+export function askedFor(delivery: Delivery): string | undefined {
+  const asked = delivery.request;
+  return asked === null || asked === shownLine(delivery) ? undefined : `asked: ${asked}`;
 }
 
 export function factsOf(delivery: Delivery, where: string | undefined, now: number): string {

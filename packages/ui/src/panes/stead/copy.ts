@@ -72,12 +72,12 @@ export function bubbleLine(thread: Pick<Thread, "asks" | "failure" | "back">): s
 }
 
 export function askLine(tool: string, subject: string): string {
-  return askGloss(tool, shellTools.has(tool) ? trimmedFromTheLeft(subject) : subject);
+  return askGloss(tool, shellTools.has(tool) ? trimmedAtTheEnd(subject) : subject);
 }
 
-export function trimmedFromTheLeft(command: string, width = commandWidth): string {
+export function trimmedAtTheEnd(command: string, width = commandWidth): string {
   const flat = command.replace(/\s+/g, " ").trim();
-  return flat.length <= width ? flat : `…${flat.slice(flat.length - width + 1)}`;
+  return flat.length <= width ? flat : `${flat.slice(0, width - 1)}…`;
 }
 
 export interface Telling {

@@ -308,7 +308,11 @@ function workshopChanged(state: HabitatState, change: WorkshopChange, at: string
     state.creatures[workshop.creature] === undefined
       ? upsertCreature(state, { slug: workshop.creature, name: workshop.creature }, at)
       : state;
-  if (change.change === "removed") return boardUp(seated, workshop.creature, at);
+  if (change.change === "removed") {
+    return movedOut(seated.creatures[workshop.creature], workshop.substrate)
+      ? seated
+      : boardUp(seated, workshop.creature, at);
+  }
   return withCreature(seated, workshop.creature, (held) => ({
     ...held,
     workshop: {
@@ -320,9 +324,17 @@ function workshopChanged(state: HabitatState, change: WorkshopChange, at: string
   }));
 }
 
+// A creature moved into another kind of workshop: its new one is created before the old one is
+// removed, so that removal is of a workshop it has already left, not a boarding up.
+function movedOut(creature: Creature | undefined, removed: string): boolean {
+  const current = creature?.workshop.substrate;
+  return current !== undefined && current !== removed;
+}
+
 function workshopHealthOf(change: WorkshopChange["change"]): Creature["workshop"]["health"] {
   if (change === "started") return "up";
   if (change === "stopped") return "down";
+  if (change === "unanswered") return "unresponsive";
   return undefined;
 }
 

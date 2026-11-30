@@ -36,12 +36,13 @@ export const threadStateWords: Readonly<Record<ThreadState, string>> = {
 
 export const workshopHealthWords: Readonly<Record<WorkshopHealthWord, string>> = {
   up: "up",
+  resting: "resting",
   starting: "starting",
   unresponsive: "not responding",
   down: "down",
 };
 
-export const hostWorkshopLine = "host · the bare node, unconfined";
+export const hostWorkshopLine = "runs directly on this computer";
 export const workshopHealthUnknown = "health unknown";
 
 export const inheritWord = "inherit";
@@ -90,7 +91,7 @@ export const nothingRemembered = "Nothing remembered yet · the first delivery p
 
 export const noCreatureHere = "no creature has that slug";
 export const noSlugChosen = "no creature chosen";
-export const noWorkshopToOpen = "its workshop is the bare host · nothing to open";
+export const noWorkshopToOpen = "it runs directly on this computer · it has no workshop to open";
 export const noChoresToPause = "no chores to pause";
 export const noNotesYet = "no notes yet";
 export const skinRefusedWord = "skin refused";
@@ -181,19 +182,18 @@ export function bodyLine(skin: string, seed: number): string {
   return `${skin} · seed ${seed}`;
 }
 
+export const workshopKindWords: Readonly<Record<string, string>> = {
+  sbx: "sealed",
+  host: `bare: ${hostWorkshopLine}`,
+};
+
 export function workshopLine(
-  id: string,
   substrate: string | undefined,
   health: WorkshopHealthWord | undefined,
-  limitations: readonly string[],
 ): string {
-  const parts = [
-    id,
-    substrate,
-    health === undefined ? workshopHealthUnknown : workshopHealthWords[health],
-    ...limitations,
-  ];
-  return parts.filter((part): part is string => part !== undefined && part !== "").join(" · ");
+  const kind = substrate === undefined ? undefined : (workshopKindWords[substrate] ?? substrate);
+  const parts = [kind, health === undefined ? workshopHealthUnknown : workshopHealthWords[health]];
+  return parts.filter((part): part is string => part !== undefined).join(" · ");
 }
 
 export function modelChoiceLine(choice: ModelChoice): string {

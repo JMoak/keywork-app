@@ -29,14 +29,14 @@ export const sealedWorkshop: WorkshopRecord = {
   workdir: "/home/agent/workspace",
   brokers: ["anthropic", "openrouter"],
   limitations: [
-    "cpus 2 and memory 4g are recorded, not applied: sbx documents no create flag for them",
+    "the microVM rests about 30 seconds after its last command and wakes for the next one; nothing left running inside survives a rest",
   ],
   display: true,
   createdAt: "2026-11-04T18:30:00.000Z",
 };
 
 export const bareTerminalRule =
-  'a bare host refuses typed commands until a keeper rule allows them: { action: "workshop.exec", resource: "wren-0a1b2c", effect: "allow" }';
+  'wren-0a1b2c is a bare host workshop, so a typed command would run on this node itself; it stays closed until the keeper grants { action: "workshop.exec", resource: "wren-0a1b2c", effect: "allow" }';
 
 export const bareDetail: WorkshopDetailRecord = {
   ...bareWorkshop,
