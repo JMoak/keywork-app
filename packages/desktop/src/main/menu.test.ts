@@ -24,9 +24,21 @@ describe("menuModel", () => {
       undefined,
       undefined,
       undefined,
+      undefined,
+      undefined,
     ]);
     expect(view(false)).not.toContain("reload");
     expect(view(false)).not.toContain("toggle-devtools");
+  });
+
+  it("offers the top bar's three modes under View, each carrying its mode to the window", () => {
+    const view = itemsOf(menuModel({ ...base, platform: "win32" })[2]);
+    const topBar = itemsOf(view.find((item) => labelOf(item) === "Top Bar"));
+    expect(topBar).toEqual([
+      { kind: "action", label: "Attention", action: "top-bar", payload: "attention" },
+      { kind: "action", label: "Search", action: "top-bar", payload: "search" },
+      { kind: "action", label: "Off", action: "top-bar", payload: "off" },
+    ]);
   });
 
   it("lists recents newest first, capped, each carrying its path", () => {

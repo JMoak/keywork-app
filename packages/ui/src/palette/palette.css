@@ -29,6 +29,32 @@
   box-shadow: inset 0 2px 0 var(--kw-accent);
 }
 
+.kw-overlay-close {
+  flex: none;
+  margin-left: 1ch;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--kw-text-dim);
+  background: none;
+  cursor: pointer;
+  transition: color var(--kw-tempo-quick);
+}
+.kw-overlay-close > kbd {
+  font: inherit;
+  padding: 0 0.5ch;
+  box-shadow: inset 0 0 0 1px var(--kw-border);
+}
+.kw-overlay-close:hover,
+.kw-overlay-close:focus-visible {
+  color: var(--kw-text);
+}
+.kw-overlay-close:focus-visible {
+  outline: 1px solid var(--kw-border-focus);
+  outline-offset: 2px;
+}
+
 .kw-palette-ask {
   display: flex;
   align-items: baseline;
@@ -112,9 +138,25 @@
   padding: 0.5rem 0.75rem 0.75rem 1.5rem;
   outline: none;
 }
+.kw-help-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
 .kw-help-title {
-  margin: 0 0 0.5rem;
+  margin: 0;
   color: var(--kw-text-dim);
+}
+.kw-help-legend {
+  margin: 0 0 0.75rem;
+  color: var(--kw-text-mid);
+}
+.kw-help-chained {
+  color: var(--kw-accent);
+}
+.kw-help-keys > .kw-help-chained {
+  margin-left: 1ch;
 }
 .kw-help-sections {
   display: grid;

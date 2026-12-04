@@ -49,6 +49,9 @@ export interface PaneFrameProps {
   onClearSignal?: (() => void) | undefined;
   onFocus?: (() => void) | undefined;
   onGauge?: (() => void) | undefined;
+  onClose?: (() => void) | undefined;
+  closeChord?: string | undefined;
+  chain?: string | undefined;
   ref?: ((frame: HTMLElement) => void) | undefined;
   children: JSX.Element;
 }
@@ -122,6 +125,9 @@ export function PaneFrame(props: PaneFrameProps) {
         themeMark={dressed()}
         instruments={worn()?.instruments}
         onGauge={props.onGauge}
+        onClose={props.onClose}
+        closeChord={props.closeChord}
+        chain={props.chain}
       />
       <div class="kw-frame-body" ref={(body) => onCleanup(keepTabWithin(body))}>
         {props.children}

@@ -1,5 +1,9 @@
 export type ProductId = "keywork" | "stead";
 
+export const topBarModes = ["attention", "search", "off"] as const;
+
+export type TopBarMode = (typeof topBarModes)[number];
+
 export interface ProductProfile {
   readonly id: ProductId;
   readonly name: string;
@@ -11,6 +15,7 @@ export interface ProductProfile {
   readonly updateFeed: GithubUpdateFeed;
   readonly startup: "ide" | "creature";
   readonly firstFrame: "yard" | "tiles";
+  readonly topBar: TopBarMode;
 }
 
 export interface GithubUpdateFeed {
@@ -22,10 +27,12 @@ export interface GithubUpdateFeed {
 export const keyworkProfile: ProductProfile = defineProduct("keywork", "keywork-app", {
   startup: "ide",
   firstFrame: "tiles",
+  topBar: "off",
 });
 export const steadProfile: ProductProfile = defineProduct("stead", "stead", {
   startup: "creature",
   firstFrame: "yard",
+  topBar: "attention",
 });
 
 export const productProfiles = Object.freeze({ keywork: keyworkProfile, stead: steadProfile });
@@ -33,7 +40,7 @@ export const productProfiles = Object.freeze({ keywork: keyworkProfile, stead: s
 function defineProduct(
   id: ProductId,
   repository: string,
-  surface: Pick<ProductProfile, "startup" | "firstFrame">,
+  surface: Pick<ProductProfile, "startup" | "firstFrame" | "topBar">,
 ): ProductProfile {
   return Object.freeze({
     id,
@@ -46,5 +53,6 @@ function defineProduct(
     updateFeed: Object.freeze({ provider: "github", owner: "JMoak", repo: repository }),
     startup: surface.startup,
     firstFrame: surface.firstFrame,
+    topBar: surface.topBar,
   });
 }

@@ -24,7 +24,12 @@ import { Dynamic } from "solid-js/web";
 import { type AppFault, AppFaultCard, faultCommands } from "../chrome/app-fault.tsx";
 import { FirstRun } from "../chrome/first-run.tsx";
 import { gapSeamReach, rootRemPx } from "../chrome/gap.ts";
-import { createStripPreference, NeedsYouStrip, stripLine } from "../chrome/needs-you-strip.tsx";
+import {
+  createStripPreference,
+  NeedsYouStrip,
+  type StripLine,
+  stripLine,
+} from "../chrome/needs-you-strip.tsx";
 import { type LifecycleState, PaneFrame } from "../chrome/pane-frame.tsx";
 import { PaneShelf, type ShelfItem } from "../chrome/pane-shelf.tsx";
 import { useProductProfile } from "../chrome/product.ts";
@@ -33,6 +38,13 @@ import { gapCells } from "../chrome/root-attributes.ts";
 import type { PaneSignal } from "../chrome/signals.ts";
 import { StatusLine } from "../chrome/status-line.tsx";
 import { telemetry } from "../chrome/telemetry.ts";
+import { TopBar } from "../chrome/top-bar.tsx";
+import {
+  createTopBarPreference,
+  topBarChoice,
+  topBarNotices,
+  topBarUsage,
+} from "../chrome/top-bar-mode.ts";
 import { createUpdateOffer, updateCommands } from "../chrome/update-offer.ts";
 import { followCompanion } from "../companion/console.ts";
 import { createCompanionController } from "../companion/floating.ts";
@@ -48,11 +60,13 @@ import {
   appActions,
   bindingHelp,
   type Chord,
+  chainHint,
   chordsOfKey,
   formatChord,
   type Keymap,
   type KeymapResult,
   keymapFromConfig,
+  narrowChainHint,
 } from "../keys/index.ts";
 import { listenForKeys } from "../keys/listen.ts";
 import { createLiveKeymap, followKeybindings, foreignActionsLine } from "../keys/live.ts";
@@ -80,7 +94,14 @@ import type { AskPick } from "../page/ask-card.tsx";
 import { actionCommand } from "../palette/action-commands.ts";
 import { CommandRegistry, type CommandSpec } from "../palette/commands.ts";
 import { markCommand } from "../palette/mark-commands.ts";
-import { HelpOverlay, helpSections, Palette } from "../palette/palette.tsx";
+import {
+  HelpOverlay,
+  helpSections,
+  Palette,
+  type PaletteMode,
+  type PaletteState,
+  paletteModeOf,
+} from "../palette/palette.tsx";
 import { PaneTray } from "../palette/pane-tray.tsx";
 import {
   botJumps,
@@ -202,7 +223,12 @@ export interface WorkspaceViewProps {
 }
 
 type Overlay =
-  | { kind: "palette"; query: string | undefined; scope: PaneKind | undefined }
+  | {
+      kind: "palette";
+      query: string | undefined;
+      remembered: PaletteState | undefined;
+      scope: PaneKind | undefined;
+    }
   | { kind: "help" }
   | { kind: "tray"; pane: PaneId; commands: readonly CommandSpec[] }
   | undefined;
@@ -260,12 +286,15 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   const quiet = props.store.quiet;
   const drafts = createDraftLedger({ storage, key: `${profile.id}.drafts:${props.workspace}` });
   const strip = createStripPreference(storage);
+  const topBar = createTopBarPreference(storage, profile);
   const [screen, setScreen] = createSignal<Screen>({ width: 1280, height: 800 });
   const [overlay, setOverlay] = createSignal<Overlay>();
+  const rememberedPalettes = new Map<PaletteMode, PaletteState>();
   let overlayLeftPanel: string | undefined;
   let leftOutside: PaneId | undefined;
   let pressedIn: Node = document;
   const openOverlay = (next: Overlay): void => {
+    endChain();
     if (overlay() === undefined) overlayLeftPanel = yard.panels.inside();
     if (next?.kind !== "tray") leaveForTheConsole();
     setOverlay(next);
@@ -294,6 +323,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     }),
   );
   const [leaderArmed, setLeaderArmed] = createSignal(false);
+  const [chaining, setChaining] = createSignal(false);
   const [ordinalsShown, setOrdinalsShown] = createSignal(false);
   const [notice, setNotice] = createSignal<string>();
   const [seen, setSeen] = createSignal<Record<PaneId, number>>({});
@@ -833,6 +863,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     outside: outsidePanes,
     deliver: (pane, action, argument) => deliverToPane(pane, action, argument),
     summonInside: () => void summon(definitionOf(steadPane.kind)),
+    hearKeys: (heard) =>
+      listenForKeys((event) => {
+        if (!keymap.armed(performance.now())) heard(event);
+      }),
   });
   onCleanup(steadBeside.dispose);
   const waitingForRoom = (onto: Screen): number =>
@@ -936,11 +970,14 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     if (held === undefined) act(closePane(pane));
     else say(closeAgainLine(held));
   };
+  const requestClosePane = (pane: PaneId): void => {
+    if (closeGate.guards(pane)) void closeGuardedPane(pane);
+    else act(closePane(pane));
+  };
   const closeFocusedPane = (): void => {
     const pane = tiler.focused();
-    if (pane !== undefined && closeGate.guards(pane)) void closeGuardedPane(pane);
-    else if (pane !== undefined) act(closePane(pane));
-    else act(tiler.closeFocused());
+    if (pane === undefined) act(tiler.closeFocused());
+    else requestClosePane(pane);
   };
 
   const target: ActionTarget = {
@@ -993,12 +1030,18 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     toggleQuiet: () => void toggleFocusedQuiet(),
     toggleHelp: () =>
       overlay()?.kind === "help" ? setOverlay(undefined) : openOverlay({ kind: "help" }),
-    openPalette: (query) =>
+    openPalette: (query) => {
+      const remembered =
+        query === undefined || query === "/" || query === ">"
+          ? rememberedPalettes.get(paletteModeOf(query ?? ""))
+          : undefined;
       openOverlay({
         kind: "palette",
-        query,
+        query: remembered === undefined ? query : undefined,
+        remembered,
         scope: yard.panels.kindAt(focusedIn(pressedIn)) ?? focusedKind(),
-      }),
+      });
+    },
     trustWorkspace: () => void trust.accept(),
     toggleMark: toggleFocusedMark,
     clearMarks,
@@ -1008,12 +1051,20 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     returnFromNeedsYou: () => {
       if (!jumps.back()) say("no needs-you jump to go back from");
     },
-    toggleNeedsYouStrip: () =>
+    toggleNeedsYouStrip: () => {
+      const shown = strip.toggle();
       say(
-        strip.toggle()
-          ? "needs-you strip shown"
-          : stripHiddenNotice(keys.describe("needs-you.summon")),
-      ),
+        topBar.mode() === "attention"
+          ? stripBesideTheTopBarNotice(shown)
+          : stripNotice(shown, keys.describe("needs-you.summon")),
+      );
+    },
+    switchTopBar: (argument) => {
+      const mode = topBarChoice(argument, topBar.mode());
+      if (mode === undefined) return say(topBarUsage);
+      topBar.choose(mode);
+      say(topBarNotices[mode]);
+    },
     focusYardRail: () => {
       leaveForTheConsole();
       yard.control.focusRail();
@@ -1024,6 +1075,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   };
 
   onCleanup(followActivations(props.host, { workspace: props.workspace, show: jumps.toTrigger }));
+  onCleanup(props.host.onTopBarChosen((mode) => target.switchTopBar(mode)));
   createEffect(
     on(steadHome, (scope) => {
       if (scope !== undefined && scope.shell.workspace !== props.workspace) {
@@ -1160,8 +1212,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       keymap,
       panel !== undefined || presented !== undefined || focusedSlotHolds(eventTarget),
     );
-    const result = keymap.press(chords, performance.now(), focus.scope, focus.typing);
-    showLeader(result.type === "leader-pending");
+    const result = keymap.press(chords, performance.now(), focus.scope, focus.typing, event.repeat);
+    showLeader();
     if (result.type === "pass" || leftToThePlatform(result, event.target)) return;
     const itsPanesEscape =
       result.type === "action" &&
@@ -1218,14 +1270,17 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     !askWaitsInReach();
   let leaderLapse: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(leaderLapse));
-  const showLeader = (armed: boolean): void => {
+  const showLeader = (): void => {
     clearTimeout(leaderLapse);
-    setLeaderArmed(armed);
-    if (!armed) return;
-    leaderLapse = setTimeout(
-      () => setLeaderArmed(keymap.armed(performance.now())),
-      keymap.timeoutMs + 1,
-    );
+    const now = performance.now();
+    setLeaderArmed(keymap.armed(now));
+    setChaining(keymap.chaining(now));
+    const lapse = keymap.armedUntil(now);
+    if (lapse !== undefined) leaderLapse = setTimeout(showLeader, lapse - now + 1);
+  };
+  const endChain = (): void => {
+    keymap.disarm();
+    showLeader();
   };
   const sayLeaderMissed = (pressed: Chord | undefined): void => {
     if (pressed === undefined || pressed.name === "escape") return;
@@ -1255,6 +1310,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 
   onMount(() => {
     onCleanup(listenForKeys(onKeyDown));
+    onCleanup(listenInEveryDocument("pointerdown", endChain, true));
+    onCleanup(listenInEveryDocument("compositionstart", endChain, true));
     onCleanup(listenInEveryDocument("keydown", showOrdinalsWhileHeld, true));
     onCleanup(listenInEveryDocument("keyup", showOrdinalsWhileHeld, true));
     onCleanup(listenInEveryWindow("blur", () => setOrdinalsShown(false), true));
@@ -1486,6 +1543,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   };
   const ordinalChord = (slot: PaneSlot): string | undefined =>
     slot.spawnRank < 9 ? keys.describe(`focus.pane${slot.spawnRank + 1}`) : undefined;
+  const chainHintOn = (slot: PaneSlot): string | undefined =>
+    chaining() && slot.focused && tiler.isOutside(slot.id) ? narrowChainHint : undefined;
   const hiddenByZoom = (): number =>
     tiler.zoomed() === undefined
       ? 0
@@ -1495,6 +1554,15 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     benched().find((slot) => slot.id === id) ??
     away().find((slot) => slot.id === id);
   const needsYouPaneOpen = () => slots().some((slot) => slot.spec.kind === "needs-you");
+  const needsYouLine = (shown: boolean): StripLine | undefined =>
+    stripLine({
+      shown,
+      count: props.needsYou.count(),
+      head: props.needsYou.head(),
+      paneOpen: needsYouPaneOpen(),
+      hint: shell.keys.chord("needs-you.next"),
+      where: props.needsYou.where,
+    });
   const focusedProjection = (): SessionProjection =>
     tiler.focusedSpec()?.kind === "conversation"
       ? props.store.projection(focusedSession())
@@ -1550,6 +1618,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           name={titleOf(slot())}
           state={lifecycleOf(slot())}
           focused={slot().focused}
+          chain={chainHintOn(slot())}
           spawnRank={slot().spawnRank}
           telemetry={adornmentsOf(slot()).telemetry}
           context={adornmentsOf(slot()).context}
@@ -1563,6 +1632,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           pinned={slot().pinned}
           quiet={adornmentsOf(slot()).quiet}
           onGauge={gaugeOpener(slot())}
+          onClose={() => requestClosePane(slot().id)}
+          closeChord={keys.describe("pane.close")}
           ribbon={adornmentsOf(slot()).ribbon}
           agent={adornmentsOf(slot()).agent}
           agentColor={adornmentsOf(slot()).agentColor}
@@ -1679,6 +1750,18 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 
   return (
     <div class="kw-workspace" ref={workspaceRoot}>
+      <TopBar
+        mode={topBar.mode()}
+        home={steadIsTheFront ? profile.name : undefined}
+        attention={needsYouLine(true)}
+        outside={tiler.outside().length}
+        keys={keys}
+        onHome={() => target.summon(steadPane.kind)}
+        onNextNeed={() => target.nextNeedsYou()}
+        onGoTo={() => target.openPalette()}
+        onBringInside={() => target.bringPanesInside()}
+        onKeys={() => target.toggleHelp()}
+      />
       <Yard
         on={yard.control.on()}
         settings={settingPanes.beside()}
@@ -1720,16 +1803,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         onConnect={() => shell.openPane(connectingPane)}
       />
       <Show when={props.appFault}>{(fault) => <AppFaultCard fault={fault()} />}</Show>
-      <NeedsYouStrip
-        line={stripLine({
-          shown: strip.shown(),
-          count: props.needsYou.count(),
-          head: props.needsYou.head(),
-          paneOpen: needsYouPaneOpen(),
-          hint: shell.keys.chord("needs-you.next"),
-          where: props.needsYou.where,
-        })}
-      />
+      <NeedsYouStrip line={needsYouLine(strip.shown() && topBar.mode() !== "attention")} />
       <StatusLine
         serverLabel={standingLine(props.standing, props.serverLabel)}
         serverLost={isLost(props.standing)}
@@ -1740,10 +1814,12 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         preset={props.store.controls.state.preset}
         trust={trustStatusItem(trust, shell.keys.chord("trust.workspace"))}
         leader={leaderArmed() ? keys.leader() : undefined}
+        chain={chaining() ? chainHint(keys) : undefined}
         notice={notice()}
         gap={props.store.state.gap}
         lost={props.store.state.lost}
         update={update}
+        topBar={topBar}
       />
       <Switch>
         <Match when={paletteOpen()}>
@@ -1752,6 +1828,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
               registry={registry}
               scope={open().scope}
               initialQuery={open().query}
+              remembered={open().remembered}
+              onRemember={(state) => rememberedPalettes.set(paletteModeOf(state.query), state)}
               onDismiss={() => setOverlay(undefined)}
             />
           )}
@@ -1759,6 +1837,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         <Match when={overlay()?.kind === "help"}>
           <HelpOverlay
             sections={helpSections(keys, bindingHelp, actionScopes)}
+            leader={keys.leader()}
             footer={helpFooter()}
             onDismiss={() => setOverlay(undefined)}
           />
@@ -1775,10 +1854,16 @@ function markedNotice(count: number): string {
   return `marked · ${paneCount(count)} ${carry} the mark · theme-marked dresses them`;
 }
 
-function stripHiddenNotice(paneChord: string | undefined): string {
+function stripNotice(shown: boolean, paneChord: string | undefined): string {
+  if (shown) return "needs-you strip shown";
   return paneChord === undefined
     ? "needs-you strip hidden"
     : `needs-you strip hidden · ${paneChord} still lists everything`;
+}
+
+function stripBesideTheTopBarNotice(shown: boolean): string {
+  const strip = shown ? "the strip comes back" : "the strip stays hidden";
+  return `the top bar shows what needs you · ${strip} when it shows something else`;
 }
 
 function paneCount(count: number): string {

@@ -116,7 +116,7 @@ describe("SurfaceChrome", () => {
       </SurfaceChrome>
     ));
     const control = screen.getByRole("button", { name: bringInsideWords });
-    expect(control.getAttribute("title")).toBe("bring inside · ctrl+k i");
+    expect(control.getAttribute("title")).toBe("back inside · ctrl+k i");
     expect(control.getAttribute("type")).toBe("button");
     control.click();
     expect(asked).toBe(1);

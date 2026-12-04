@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { actionScopes, appBindings, exclusiveScopes } from "./actions.ts";
+import { actionScopes, appBindings, chainedActions, exclusiveScopes } from "./actions.ts";
 import {
+  defaultChainTimeoutMs,
   defaultLeader,
   defaultLeaderTimeoutMs,
   Keymap,
@@ -27,6 +28,15 @@ export const keybindingsSchema = z
       .describe(
         "How long an armed leader waits for its key; exists because dictation and paste bursts must fall through as text rather than fire verbs.",
       ),
+    chainTimeoutMs: z
+      .number()
+      .int()
+      .min(200)
+      .max(10_000)
+      .default(defaultChainTimeoutMs)
+      .describe(
+        "How long a chain stays open after each step for the next pane move without the leader; shorter than the leader's wait so typing in the pane just reached comes back quickly.",
+      ),
     bindings: z
       .record(z.string(), bindingSpec)
       .default({})
@@ -35,7 +45,7 @@ export const keybindingsSchema = z
       ),
   })
   .describe(
-    "The keyboard: one leader, its timeout, and overrides. One file, hot-reloadable, generated into the palette and the ? overlay so the documentation can never drift.",
+    "The keyboard: one leader, its timeouts, and overrides. One file, hot-reloadable, generated into the palette and the ? overlay so the documentation can never drift.",
   );
 
 export type KeybindingsConfig = z.infer<typeof keybindingsSchema>;
@@ -60,8 +70,10 @@ export function keymapOptionsFrom(config: Partial<KeybindingsConfig> = {}): Keym
   return {
     leader: parsed.leader,
     timeoutMs: parsed.timeoutMs,
+    chainTimeoutMs: parsed.chainTimeoutMs,
     bindings: { ...appBindings, ...parsed.bindings },
     scopes: actionScopes,
     exclusiveScopes,
+    chained: chainedActions,
   };
 }

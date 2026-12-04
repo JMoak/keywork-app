@@ -8,6 +8,8 @@ import type { Keymap } from "./keymap.ts";
 export interface LiveKeys {
   describe(action: string): string | undefined;
   describeAll(action: string): string[];
+  leaderKeys(action: string): string[];
+  chains(action: string): boolean;
   actions(): readonly string[];
   leader(): string;
   foreignActions(): readonly string[];
@@ -30,6 +32,8 @@ export function createLiveKeymap(keymap: Keymap): LiveKeymap {
   const keys: LiveKeys = {
     describe: (action) => tracked(() => keymap.describe(action)),
     describeAll: (action) => tracked(() => keymap.describeAll(action)),
+    leaderKeys: (action) => tracked(() => keymap.leaderKeys(action)),
+    chains: (action) => tracked(() => keymap.chains(action)),
     actions: () => tracked(() => keymap.actions()),
     leader: () => tracked(() => keymap.leader),
     foreignActions,

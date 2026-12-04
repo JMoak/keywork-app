@@ -1,4 +1,4 @@
-import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
+import { keyworkProfile, type ProductProfile, topBarModes } from "@keywork-app/product";
 
 export type MenuAction =
   | "open-folder"
@@ -8,6 +8,7 @@ export type MenuAction =
   | "toggle-devtools"
   | "about"
   | "screen-stop"
+  | "top-bar"
   | "quit";
 
 export type MenuRole =
@@ -67,6 +68,8 @@ export function menuModel(input: MenuInput): readonly MenuItemModel[] {
         ? [item("Reload", "reload"), item("Toggle Developer Tools", "toggle-devtools")]
         : []),
       ...(input.dev ? [{ kind: "separator" } as const] : []),
+      topBarMenu(item),
+      { kind: "separator" },
       ...roles("resetZoom", "zoomIn", "zoomOut"),
       { kind: "separator" },
       { kind: "role", role: "togglefullscreen" },
@@ -103,6 +106,15 @@ function recentMenu(
   );
 }
 
+function topBarMenu(
+  item: (label: string, action: MenuAction, payload?: string) => MenuItemModel,
+): MenuItemModel {
+  return submenu(
+    "Top Bar",
+    topBarModes.map((mode) => item(titleCase(mode), "top-bar", mode)),
+  );
+}
+
 function appMenu(
   item: (label: string, action: MenuAction, payload?: string) => MenuItemModel,
   profile: ProductProfile,
@@ -118,6 +130,10 @@ function appMenu(
 
 function aboutLabel(profile: ProductProfile): string {
   return profile.id === "keywork" ? "About keywork-app" : `About ${profile.name}`;
+}
+
+function titleCase(word: string): string {
+  return `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 }
 
 function submenu(label: string, items: readonly MenuItemModel[]): MenuItemModel {

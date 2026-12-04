@@ -5,11 +5,13 @@ export {
   appActions,
   appBindings,
   bindingHelp,
+  chainedActions,
   composerHotPath,
   coreActions,
   type FocusContext,
   hotPathActions,
 } from "./actions.ts";
+export { type ChainKeys, chainEnd, chainHint, chainMark, narrowChainHint } from "./chain.ts";
 export {
   type Chord,
   ChordError,
@@ -25,6 +27,7 @@ export { type KeybindingsConfig, keybindingsSchema, keymapFromConfig } from "./c
 export {
   type Binding,
   type BindingSpec,
+  defaultChainTimeoutMs,
   defaultLeader,
   defaultLeaderTimeoutMs,
   Keymap,

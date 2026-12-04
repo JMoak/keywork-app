@@ -161,6 +161,7 @@ function consoleHost() {
     standingMainFault: () =>
       ipcRenderer.invoke(hostChannels.standingMainFault) as Promise<MainFault | undefined>,
     putMainFaultAway: () => ipcRenderer.invoke(hostChannels.putMainFaultAway) as Promise<void>,
+    onTopBarChosen: subscribe<string>(hostChannels.topBarChosen),
     surroundings: {
       read: () => ipcRenderer.invoke(hostChannels.surroundings) as Promise<Surroundings>,
       onChange: subscribe<Surroundings>(hostChannels.surroundingsChanged),

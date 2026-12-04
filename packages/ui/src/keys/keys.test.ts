@@ -175,6 +175,72 @@ describe("Keymap", () => {
   });
 });
 
+describe("the chain", () => {
+  it("chains remapped navigation actions and refreshes its window on every step", () => {
+    const map = keymapFromConfig({
+      chainTimeoutMs: 200,
+      bindings: { "focus.left": "leader l", "focus.right": "leader h" },
+    });
+    map.press(parseChord("ctrl+k"), 0);
+    expect(map.press(parseChord("l"), 10)).toEqual({ type: "action", action: "focus.left" });
+    expect(map.chaining(10)).toBe(true);
+    expect(map.press(parseChord("h"), 180)).toEqual({ type: "action", action: "focus.right" });
+    expect(map.armed(379)).toBe(true);
+    expect(map.press(parseChord("h"), 381, "conversation", true)).toEqual({ type: "pass" });
+    expect(map.chaining(381)).toBe(false);
+  });
+
+  it("stays open a second after each step while a fresh leader waits two", () => {
+    const map = keymapFromConfig();
+    const left = { type: "action", action: "focus.left" };
+    map.press(parseChord("ctrl+k"), 0);
+    expect(map.press(parseChord("h"), 2000)).toEqual(left);
+    expect(map.press(parseChord("h"), 3000)).toEqual(left);
+    map.press(parseChord("ctrl+k"), 3500);
+    expect(map.press(parseChord("h"), 5500)).toEqual(left);
+    expect(map.press(parseChord("h"), 6501, "conversation", true)).toEqual({ type: "pass" });
+  });
+
+  it.each(["x", "u", "shift+s", "a", "space", "tab", "enter"])(
+    "returns %s to ordinary input instead of chaining into a command outside the chain",
+    (key) => {
+      const map = keymapFromConfig();
+      map.press(parseChord("ctrl+k"), 0);
+      map.press(parseChord("h"), 1);
+      expect(map.press(parseChord(key), 2, "conversation", true)).toEqual({ type: "pass" });
+      expect(map.armed(2)).toBe(false);
+    },
+  );
+
+  it("starts a fresh explicit sequence during a chain and leaves direct shortcuts one-shot", () => {
+    const map = keymapFromConfig();
+    map.press(parseChord("ctrl+k"), 0);
+    map.press(parseChord("h"), 1);
+    expect(map.press(parseChord("alt+z"), 2)).toEqual({ type: "action", action: "pane.zoom" });
+    expect(map.armed(2)).toBe(false);
+    map.press(parseChord("ctrl+k"), 3);
+    map.press(parseChord("l"), 4);
+    expect(map.press(parseChord("ctrl+k"), 5)).toEqual({ type: "leader-pending" });
+    expect(map.press(parseChord("x"), 6)).toEqual({ type: "action", action: "pane.close" });
+    expect(map.armed(6)).toBe(false);
+  });
+
+  it("ignores a held leader but still sends a deliberate double leader to the terminal", () => {
+    const map = keymapFromConfig();
+    map.press(parseChord("ctrl+k"), 0, "terminal");
+    expect(map.press(parseChord("ctrl+k"), 1, "terminal", false, true)).toEqual({
+      type: "leader-pending",
+    });
+    map.press(parseChord("h"), 2, "terminal");
+    expect(map.press(parseChord("a"), 3, "terminal")).toEqual({ type: "pass" });
+    map.press(parseChord("ctrl+k"), 4, "terminal");
+    expect(map.press(parseChord("ctrl+k"), 5, "terminal")).toEqual({
+      type: "action",
+      action: "terminal.send-leader",
+    });
+  });
+});
+
 describe("scoped bindings", () => {
   const scoped = () =>
     new Keymap({
@@ -273,7 +339,12 @@ describe("the app's bindings", () => {
 describe("keybindings config", () => {
   it("defaults to keywork's leader and timeout with every option described", () => {
     const parsed = keybindingsSchema.parse({});
-    expect(parsed).toEqual({ leader: "ctrl+k", timeoutMs: 2000, bindings: {} });
+    expect(parsed).toEqual({
+      leader: "ctrl+k",
+      timeoutMs: 2000,
+      chainTimeoutMs: 1000,
+      bindings: {},
+    });
     for (const field of Object.values(keybindingsSchema.shape)) {
       expect(field.description).toBeTruthy();
     }

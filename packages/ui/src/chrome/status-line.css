@@ -53,7 +53,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kw-status-leader {
+.kw-status-leader,
+.kw-status-chain {
   font: inherit;
   color: var(--kw-background);
   background: var(--kw-accent);

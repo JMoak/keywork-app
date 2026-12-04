@@ -1,7 +1,9 @@
 import type { SessionProjection } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
-import { For, Show } from "solid-js";
+import { For, Match, Show, Switch } from "solid-js";
 import { useProductProfile } from "./product.ts";
+import type { TopBarPreference } from "./top-bar-mode.ts";
+import { TopBarSwitch } from "./top-bar-switch.tsx";
 import { acceptLabel, type UpdateOffer, updateLine } from "./update-offer.ts";
 import "./status-line.css";
 
@@ -15,10 +17,12 @@ export interface StatusLineProps {
   preset: string | undefined;
   trust: string | undefined;
   leader: string | undefined;
+  chain?: string | undefined;
   notice: string | undefined;
   gap: { from: number; to: number } | undefined;
   lost: string | undefined;
   update?: UpdateOffer | undefined;
+  topBar?: TopBarPreference | undefined;
 }
 
 export type StatusTone = "mark" | "where" | "warn" | "word" | "quiet";
@@ -61,9 +65,14 @@ export function StatusLine(props: StatusLineProps) {
         </For>
       </span>
       <span class="kw-status-moment" role="status">
-        <Show when={props.leader}>
-          {(leader) => <kbd class="kw-status-leader">{leader()} …</kbd>}
-        </Show>
+        <Switch>
+          <Match when={props.chain}>
+            {(hint) => <span class="kw-status-chain">{hint()}</span>}
+          </Match>
+          <Match when={props.leader}>
+            {(leader) => <kbd class="kw-status-leader">{leader()} …</kbd>}
+          </Match>
+        </Switch>
         <Show when={props.notice}>
           {(text) => (
             <span class="kw-status-notice" title={text()}>
@@ -81,6 +90,7 @@ export function StatusLine(props: StatusLineProps) {
         </Show>
         <Show when={props.update}>{(offer) => <UpdateNotice offer={offer()} />}</Show>
       </span>
+      <Show when={props.topBar}>{(preference) => <TopBarSwitch preference={preference()} />}</Show>
     </footer>
   );
 }

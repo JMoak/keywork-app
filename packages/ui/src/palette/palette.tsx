@@ -1,4 +1,16 @@
-import { createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Match,
+  onCleanup,
+  onMount,
+  type Ref,
+  Show,
+  Switch,
+} from "solid-js";
+import { chainEnd, chainMark } from "../keys/chain.ts";
 import type { LiveKeys } from "../keys/live.ts";
 import { definitionOf, type PaneKind, paneRegistry } from "../panes/index.ts";
 import { type CommandRegistry, fuzzyMatches } from "./commands.ts";
@@ -57,19 +69,43 @@ export function paletteRows(
     .map((command) => ({ kind: "command", command }));
 }
 
+export interface PaletteState {
+  readonly query: string;
+  readonly selected: string | undefined;
+}
+
 export interface PaletteProps {
   registry: CommandRegistry;
   scope?: string | undefined;
   initialQuery?: string | undefined;
+  remembered?: PaletteState | undefined;
+  onRemember?: ((state: PaletteState) => void) | undefined;
   onDismiss: () => void;
 }
 
 export function Palette(props: PaletteProps) {
-  const [query, setQuery] = createSignal(props.initialQuery ?? "");
-  const [index, setIndex] = createSignal(0);
-  let input: HTMLInputElement | undefined;
+  const [query, setQuery] = createSignal(props.initialQuery ?? props.remembered?.query ?? "");
   const rows = createMemo(() => paletteRows(props.registry, query(), props.scope));
+  const [index, setIndex] = createSignal(
+    Math.max(
+      0,
+      rows().findIndex((row) => identityOf(row) === props.remembered?.selected),
+    ),
+  );
+  const listId = createUniqueId();
+  const rowId = (at: number) => `${listId}-${at}`;
+  let input: HTMLInputElement | undefined;
+  let close: HTMLButtonElement | undefined;
+  onCleanup(() => {
+    const selected = rows()[index()];
+    props.onRemember?.({
+      query: query(),
+      selected: selected === undefined ? undefined : identityOf(selected),
+    });
+  });
   const mode = () => paletteModeOf(query());
+  const title = () => (mode() === "commands" ? "commands" : "go to");
+  const listed = () => rows().length > 0;
   const typed = () => searchTextOf(query());
   const needle = () => (mode() === "commands" ? invocationOf(typed()).verb : typed());
   const retype = (next: string): void => {
@@ -82,9 +118,11 @@ export function Palette(props: PaletteProps) {
   };
   const choose = (row: number): void => {
     const chosen = rows()[row];
+    setIndex(row);
     if (mode() === "go") {
+      if (chosen === undefined) return;
       props.onDismiss();
-      chosen?.command.run();
+      chosen.command.run();
       return;
     }
     const context = { registry: props.registry, scope: props.scope };
@@ -95,29 +133,41 @@ export function Palette(props: PaletteProps) {
       resolution.command.run(resolution.argument);
     }
   };
-  const complete = (): void => {
+  const complete = (): boolean => {
     const chosen = rows()[index()];
-    if (chosen !== undefined && mode() === "commands") fill(completionOf(chosen));
+    if (chosen === undefined || mode() !== "commands") return false;
+    const completion = completionOf(chosen);
+    if (completion === typed()) return false;
+    fill(completion);
+    return true;
   };
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       props.onDismiss();
+    } else if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      if (event.target === input && !event.shiftKey && complete()) return;
+      if (event.target === input) close?.focus();
+      else input?.focus();
+    } else if (event.target === close) {
+      return;
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       setIndex((at) => Math.min(at + 1, Math.max(0, rows().length - 1)));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setIndex((at) => Math.max(at - 1, 0));
-    } else if (event.key === "Tab") {
-      event.preventDefault();
-      complete();
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(index());
     }
   };
-  onMount(() => input?.focus());
+  onMount(() => {
+    input?.focus();
+    input?.select();
+  });
   return (
     <div class="kw-overlay">
       <button
@@ -129,7 +179,9 @@ export function Palette(props: PaletteProps) {
       <div
         class="kw-palette"
         role="dialog"
-        aria-label={mode() === "commands" ? "commands" : "go to"}
+        aria-label={title()}
+        aria-modal="true"
+        onKeyDown={onKeyDown}
       >
         <div class="kw-palette-ask">
           <span class="kw-palette-mode" aria-hidden="true">
@@ -139,19 +191,26 @@ export function Palette(props: PaletteProps) {
             ref={input}
             class="kw-palette-input"
             aria-label="palette"
+            role="combobox"
+            aria-expanded={listed()}
+            aria-autocomplete="list"
+            aria-controls={listed() ? listId : undefined}
+            aria-activedescendant={rows()[index()] === undefined ? undefined : rowId(index())}
             value={query()}
             placeholder="type to jump · / for commands"
             onInput={(event) => retype(event.currentTarget.value)}
-            onKeyDown={onKeyDown}
           />
+          <EscapeKey ref={close} label={`close ${title()}`} onPress={props.onDismiss} />
         </div>
         <Show
-          when={rows().length > 0}
+          when={listed()}
           fallback={<p class="kw-palette-empty">nothing matches · esc closes</p>}
         >
           <div
             class="kw-palette-rows"
             role="listbox"
+            id={listId}
+            aria-label={mode() === "commands" ? "commands" : "destinations"}
             data-searching={typed().trim() === "" ? undefined : ""}
           >
             <For each={rows()}>
@@ -159,6 +218,7 @@ export function Palette(props: PaletteProps) {
                 <div
                   class="kw-palette-row"
                   role="option"
+                  id={rowId(at())}
                   tabIndex={-1}
                   aria-selected={at() === index()}
                   data-selected={at() === index() ? "" : undefined}
@@ -188,6 +248,7 @@ export function Palette(props: PaletteProps) {
 export interface HelpRow {
   readonly keys: string;
   readonly help: string;
+  readonly chained?: true;
 }
 
 export interface HelpSection {
@@ -195,7 +256,7 @@ export interface HelpSection {
   readonly rows: readonly HelpRow[];
 }
 
-export type HelpKeys = Pick<LiveKeys, "actions" | "describeAll">;
+export type HelpKeys = Pick<LiveKeys, "actions" | "describeAll" | "chains">;
 
 export const composerKeys: readonly HelpRow[] = [
   { keys: "enter", help: "send · queues behind a running turn" },
@@ -233,11 +294,13 @@ export function helpSections(
 
 export interface HelpOverlayProps {
   sections: readonly HelpSection[];
+  leader: string;
   footer?: readonly string[] | undefined;
   onDismiss: () => void;
 }
 
 export function HelpOverlay(props: HelpOverlayProps) {
+  const titleId = createUniqueId();
   let panel: HTMLDivElement | undefined;
   onMount(() => panel?.focus());
   return (
@@ -252,7 +315,7 @@ export function HelpOverlay(props: HelpOverlayProps) {
         ref={panel}
         class="kw-help"
         role="dialog"
-        aria-label="keys"
+        aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === "Escape" || event.key === "F1") {
@@ -261,7 +324,19 @@ export function HelpOverlay(props: HelpOverlayProps) {
           }
         }}
       >
-        <p class="kw-help-title">keys · esc closes</p>
+        <div class="kw-help-heading-row">
+          <p class="kw-help-title" id={titleId}>
+            {helpTitle}
+          </p>
+          <EscapeKey label={`close ${helpTitle}`} onPress={props.onDismiss} />
+        </div>
+        <p class="kw-help-legend">
+          {"rows marked "}
+          <span class="kw-help-chained" aria-hidden="true">
+            {chainMark}
+          </span>
+          {` repeat: keep pressing the key without ${props.leader} · ${chainEnd}`}
+        </p>
         <div class="kw-help-sections">
           <For each={props.sections}>
             {(section) => (
@@ -273,7 +348,14 @@ export function HelpOverlay(props: HelpOverlayProps) {
                   <For each={section.rows}>
                     {(row) => (
                       <>
-                        <dt class="kw-help-keys">{row.keys}</dt>
+                        <dt class="kw-help-keys">
+                          {row.keys}
+                          <Show when={row.chained}>
+                            <span class="kw-help-chained" role="img" aria-label="repeats">
+                              {chainMark}
+                            </span>
+                          </Show>
+                        </dt>
                         <dd class="kw-help-text">{row.help}</dd>
                       </>
                     )}
@@ -286,6 +368,28 @@ export function HelpOverlay(props: HelpOverlayProps) {
         <For each={props.footer ?? []}>{(line) => <p class="kw-help-footer">{line}</p>}</For>
       </div>
     </div>
+  );
+}
+
+const helpTitle = "keys";
+
+interface EscapeKeyProps {
+  label: string;
+  ref?: Ref<HTMLButtonElement> | undefined;
+  onPress: () => void;
+}
+
+function EscapeKey(props: EscapeKeyProps) {
+  return (
+    <button
+      type="button"
+      class="kw-overlay-close"
+      ref={props.ref}
+      aria-label={props.label}
+      onClick={() => props.onPress()}
+    >
+      <kbd>esc</kbd>
+    </button>
   );
 }
 
@@ -325,10 +429,15 @@ function MatchedName(props: { text: string; query: string }) {
   );
 }
 
+function identityOf(row: Suggestion): string {
+  return row.kind === "value" ? `${row.command.name} ${row.value}` : row.command.name;
+}
+
 interface BoundRow {
   readonly action: string;
   readonly chords: readonly string[];
   readonly help: string;
+  readonly chained: boolean;
 }
 
 const ordinalAction = /^focus\.pane\d$/;
@@ -343,7 +452,12 @@ function boundRows(
   actions: readonly string[],
 ): HelpRow[] {
   const bound = actions
-    .map((action) => ({ action, chords: keys.describeAll(action), help: help[action] ?? action }))
+    .map((action) => ({
+      action,
+      chords: keys.describeAll(action),
+      help: help[action] ?? action,
+      chained: keys.chains(action),
+    }))
     .filter((row) => row.chords.length > 0);
   return mergedByHelp(withOrdinalsFolded(bound));
 }
@@ -354,12 +468,22 @@ function withOrdinalsFolded(rows: readonly BoundRow[]): BoundRow[] {
   const prefix = first?.chords[0]?.slice(0, -1);
   const inStep = ordinals.every((row, at) => row.chords.join() === `${prefix}${at + 1}`);
   if (first === undefined || ordinals.length !== 9 || !inStep) return [...rows];
-  const folded = { action: "focus.pane", chords: [`${prefix}1..9`], help: "focus pane 1 to 9" };
+  const folded = {
+    action: "focus.pane",
+    chords: [`${prefix}1..9`],
+    help: "focus pane 1 to 9",
+    chained: false,
+  };
   return rows.flatMap((row) => (row === first ? [folded] : ordinals.includes(row) ? [] : [row]));
 }
 
 function mergedByHelp(rows: readonly BoundRow[]): HelpRow[] {
-  const merged = new Map<string, string[]>();
-  for (const row of rows) merged.set(row.help, [...(merged.get(row.help) ?? []), ...row.chords]);
-  return [...merged].map(([help, chords]) => ({ keys: chords.join(" · "), help }));
+  const merged = new Map<string, BoundRow[]>();
+  for (const row of rows) merged.set(row.help, [...(merged.get(row.help) ?? []), row]);
+  return [...merged].map(([help, alike]) => helpRowOf(help, alike));
+}
+
+function helpRowOf(help: string, alike: readonly BoundRow[]): HelpRow {
+  const keys = alike.flatMap((row) => row.chords).join(" · ");
+  return alike.some((row) => row.chained) ? { keys, help, chained: true } : { keys, help };
 }

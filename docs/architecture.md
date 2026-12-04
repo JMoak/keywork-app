@@ -149,6 +149,17 @@ doubles as documentation, and a leaderless hot path (Enter queues, Alt+Enter ste
 keywork's composer; interrupt, approve, deny, mode cycle, palette, pane jump, zoom, overlay). Bindings share
 action ids with keywork where the action exists in both, so muscle memory transfers.
 
+**Navigation (2026-12-03).** The pane moves chain: after the leader focuses, moves, zooms or
+rotates a pane, the next of those takes its key alone for a second after each step
+(`chainTimeoutMs`; the leader itself waits `timeoutMs`, two seconds). Esc ends a chain; any other
+key, Space, Tab and Enter included, ends it and does its usual work. While a chain is open the
+status line says which keys still work, and so does the title row of a focused pane outside the
+window. The keys overlay marks the chaining rows with ↻. The top bar has three modes, remembered
+per product and chosen from the end of the status line, the `top-bar` command or View › Top Bar:
+attention (what needs you next, and the needs-you strip stays hidden while it shows), search (opens
+go to), and off. Stead opens in attention, Keywork off. A pane closes from a quiet ×, named
+`close <pane> pane` with its chord, and the menu bar stays hidden until Alt in both products.
+
 **Standing (2026-11-12): seats persist, the stage is a projection.** Every open pane keeps a
 seat in the arrangement (a leaf of the split tree or a dock slot) for as long as it is open.
 What the stage shows is a pure function of the seats, each pane's standing and the screen;

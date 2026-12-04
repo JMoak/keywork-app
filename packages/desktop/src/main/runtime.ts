@@ -15,6 +15,7 @@ import { type ConsoleClient, keyworkClient } from "@keywork-app/client";
 import type { SessionRow } from "@keywork-app/protocol";
 import { keyworkNight } from "@keywork-app/ui/theme";
 import { app, BrowserWindow, dialog, protocol } from "electron";
+import { hostChannels } from "../shared/channels.ts";
 import { inputHelperPathFor, moverPathFor } from "../shared/sidecar.ts";
 import { startElectronCompanion, startForegroundFeed } from "./companion/index.ts";
 import {
@@ -329,6 +330,9 @@ export function startDesktop(profile: ProductProfile): void {
         return;
       case "screen-stop":
         await screen.host.sharer.endAll("local-user");
+        return;
+      case "top-bar":
+        consoleOf(focused)?.webContents.send(hostChannels.topBarChosen, payload);
         return;
       case "quit":
         app.quit();

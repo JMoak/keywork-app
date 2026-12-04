@@ -13,7 +13,7 @@
 }
 
 .kw-ordinal-badge {
-  right: calc(var(--kw-gap, 0) * var(--kw-cell) / 2 + 0.5rem);
+  right: calc(var(--kw-gap, 0) * var(--kw-cell) / 2 + var(--kw-frame-close-size));
   color: var(--kw-background);
   background: var(--kw-accent);
 }

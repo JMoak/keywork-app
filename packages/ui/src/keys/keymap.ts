@@ -15,6 +15,7 @@ export type KeymapResult =
   | { type: "action"; action: string }
   | { type: "leader-pending" }
   | { type: "cancelled" }
+  | { type: "chain-ended" }
   | { type: "pass" };
 
 export type BindingSpec = string | readonly string[];
@@ -22,10 +23,12 @@ export type BindingSpec = string | readonly string[];
 export interface KeymapOptions {
   leader?: string | undefined;
   timeoutMs?: number | undefined;
+  chainTimeoutMs?: number | undefined;
   bindings: Record<string, BindingSpec>;
   scopes?: Record<string, string> | undefined;
   exclusiveScopes?: readonly string[] | undefined;
   reserved?: readonly string[] | undefined;
+  chained?: readonly string[] | undefined;
 }
 
 export class KeymapError extends Error {
@@ -34,6 +37,7 @@ export class KeymapError extends Error {
 
 export const defaultLeader = "ctrl+k";
 export const defaultLeaderTimeoutMs = 2000;
+export const defaultChainTimeoutMs = 1000;
 export const everyPane = "*";
 export const leaderTwice = "leader";
 
@@ -45,7 +49,7 @@ export const defaultReserved: readonly string[] = [
 
 export class Keymap {
   private table: BindingTable;
-  private pendingSince: number | undefined;
+  private wait: Wait | undefined;
 
   constructor(options: KeymapOptions) {
     this.table = compile(options);
@@ -53,10 +57,6 @@ export class Keymap {
 
   get leader(): string {
     return formatChord(this.table.leader);
-  }
-
-  get timeoutMs(): number {
-    return this.table.timeoutMs;
   }
 
   rebind(options: KeymapOptions): void {
@@ -70,21 +70,15 @@ export class Keymap {
     nowMs: number,
     activeScope?: string,
     typing = false,
+    repeat = false,
   ): KeymapResult {
     const chords = isChordList(pressed) ? pressed : [pressed];
-    const isLeader = chords.some((chord) => chordsEqual(chord, this.table.leader));
-    if (this.isPending(nowMs)) {
-      return isLeader
-        ? this.resolveLeaderTwice(activeScope)
-        : this.resolveLeaderKey(chords, activeScope);
-    }
-    if (isLeader) {
-      this.pendingSince = nowMs;
-      return { type: "leader-pending" };
-    }
-    const chordScope = typing ? undefined : activeScope;
-    const action = firstOf(chords, (chord) => this.findByChord(chord, chordScope));
-    return action === undefined ? { type: "pass" } : { type: "action", action };
+    const waiting = this.waitAt(nowMs)?.kind;
+    if (this.isLeader(chords)) return this.pressLeader(waiting, nowMs, activeScope, repeat);
+    this.disarm();
+    if (waiting === "leader") return this.completeLeader(chords, nowMs, activeScope);
+    if (waiting === "chain") return this.continueChain(chords, nowMs, activeScope, typing);
+    return this.pressChord(chords, activeScope, typing);
   }
 
   ownsKeyboard(scope: string | undefined): boolean {
@@ -92,11 +86,19 @@ export class Keymap {
   }
 
   armed(nowMs: number): boolean {
-    return this.isPending(nowMs);
+    return this.waitAt(nowMs) !== undefined;
+  }
+
+  chaining(nowMs: number): boolean {
+    return this.waitAt(nowMs)?.kind === "chain";
+  }
+
+  armedUntil(nowMs: number): number | undefined {
+    return this.waitAt(nowMs)?.until;
   }
 
   disarm(): void {
-    this.pendingSince = undefined;
+    this.wait = undefined;
   }
 
   describe(action: string): string | undefined {
@@ -104,11 +106,21 @@ export class Keymap {
   }
 
   describeAll(action: string): string[] {
-    return (this.table.bindings.get(action) ?? []).map((binding) => this.labelOf(binding));
+    return this.bindingsOf(action).map((binding) => this.labelOf(binding));
+  }
+
+  leaderKeys(action: string): string[] {
+    return this.bindingsOf(action).flatMap((binding) =>
+      binding.kind === "leader" ? [binding.label] : [],
+    );
+  }
+
+  chains(action: string): boolean {
+    return this.table.chained.has(action);
   }
 
   isLeaderless(action: string): boolean {
-    return (this.table.bindings.get(action) ?? []).some((binding) => binding.kind === "chord");
+    return this.bindingsOf(action).some((binding) => binding.kind === "chord");
   }
 
   actions(): readonly string[] {
@@ -119,30 +131,83 @@ export class Keymap {
     return this.table.scopes.get(action);
   }
 
-  private isPending(nowMs: number): boolean {
-    if (this.pendingSince === undefined) return false;
-    if (nowMs - this.pendingSince <= this.table.timeoutMs) return true;
-    this.disarm();
-    return false;
+  private waitAt(nowMs: number): Wait | undefined {
+    if (this.wait !== undefined && nowMs > this.wait.until) this.disarm();
+    return this.wait;
   }
 
-  private resolveLeaderKey(
+  private arm(kind: WaitKind, nowMs: number): void {
+    const lasts = kind === "chain" ? this.table.chainTimeoutMs : this.table.timeoutMs;
+    this.wait = { kind, until: nowMs + lasts };
+  }
+
+  private isLeader(chords: readonly Chord[]): boolean {
+    return chords.some((chord) => chordsEqual(chord, this.table.leader));
+  }
+
+  private pressLeader(
+    waiting: WaitKind | undefined,
+    nowMs: number,
+    activeScope: string | undefined,
+    repeat: boolean,
+  ): KeymapResult {
+    if (repeat && waiting !== undefined) return leaderPending;
+    this.disarm();
+    if (waiting === "leader") {
+      return this.fire(this.findByLeaderKey(leaderTwice, activeScope), nowMs);
+    }
+    this.arm("leader", nowMs);
+    return leaderPending;
+  }
+
+  private completeLeader(
     chords: readonly Chord[],
+    nowMs: number,
     activeScope: string | undefined,
   ): KeymapResult {
-    this.disarm();
-    const [typed] = chords;
-    if (typed === undefined || typed.name === "escape" || typed.ctrl || typed.alt) return cancelled;
-    const action = firstOf(chords, (chord) =>
-      this.findByLeaderKey(leaderKeyOf(chord), activeScope),
-    );
-    return action === undefined ? cancelled : { type: "action", action };
+    return this.fire(this.leaderActionOf(chords, activeScope), nowMs);
   }
 
-  private resolveLeaderTwice(activeScope: string | undefined): KeymapResult {
-    this.disarm();
-    const action = this.findByLeaderKey(leaderTwice, activeScope);
-    return action === undefined ? cancelled : { type: "action", action };
+  private continueChain(
+    chords: readonly Chord[],
+    nowMs: number,
+    activeScope: string | undefined,
+    typing: boolean,
+  ): KeymapResult {
+    if (endsChain(chords[0])) return chainEnded;
+    const action = this.leaderActionOf(chords, activeScope);
+    return action !== undefined && this.chains(action)
+      ? this.fire(action, nowMs)
+      : this.pressChord(chords, activeScope, typing);
+  }
+
+  private fire(action: string | undefined, nowMs: number): KeymapResult {
+    if (action === undefined) return cancelled;
+    if (this.chains(action)) this.arm("chain", nowMs);
+    return { type: "action", action };
+  }
+
+  private leaderActionOf(
+    chords: readonly Chord[],
+    activeScope: string | undefined,
+  ): string | undefined {
+    const [typed] = chords;
+    if (typed === undefined || typed.name === "escape" || typed.ctrl || typed.alt) return undefined;
+    return firstOf(chords, (chord) => this.findByLeaderKey(leaderKeyOf(chord), activeScope));
+  }
+
+  private pressChord(
+    chords: readonly Chord[],
+    activeScope: string | undefined,
+    typing: boolean,
+  ): KeymapResult {
+    const chordScope = typing ? undefined : activeScope;
+    const action = firstOf(chords, (chord) => this.findByChord(chord, chordScope));
+    return action === undefined ? passed : { type: "action", action };
+  }
+
+  private bindingsOf(action: string): readonly Binding[] {
+    return this.table.bindings.get(action) ?? [];
   }
 
   private findByChord(chord: Chord, activeScope: string | undefined): string | undefined {
@@ -186,15 +251,27 @@ export class Keymap {
   }
 }
 
+const leaderPending: KeymapResult = { type: "leader-pending" };
 const cancelled: KeymapResult = { type: "cancelled" };
+const chainEnded: KeymapResult = { type: "chain-ended" };
+const passed: KeymapResult = { type: "pass" };
+
+type WaitKind = "leader" | "chain";
+
+interface Wait {
+  readonly kind: WaitKind;
+  readonly until: number;
+}
 
 interface BindingTable {
   readonly leader: Chord;
   readonly timeoutMs: number;
+  readonly chainTimeoutMs: number;
   readonly bindings: ReadonlyMap<string, readonly Binding[]>;
   readonly scopes: ReadonlyMap<string, string>;
   readonly exclusiveScopes: ReadonlySet<string>;
   readonly reserved: readonly Chord[];
+  readonly chained: ReadonlySet<string>;
 }
 
 interface Claim {
@@ -218,10 +295,12 @@ function compile(options: KeymapOptions): BindingTable {
   return {
     leader,
     timeoutMs: options.timeoutMs ?? defaultLeaderTimeoutMs,
+    chainTimeoutMs: options.chainTimeoutMs ?? defaultChainTimeoutMs,
     bindings,
     scopes,
     exclusiveScopes: new Set(options.exclusiveScopes ?? []),
     reserved: (options.reserved ?? defaultReserved).map(parseChord),
+    chained: new Set(options.chained ?? []),
   };
 }
 
@@ -277,6 +356,10 @@ function parseBinding(spec: string): Binding {
 
 function leaderKeyOf(chord: Chord): string {
   return chord.shift ? `shift+${chord.name}` : chord.name;
+}
+
+function endsChain(typed: Chord | undefined): boolean {
+  return typed?.name === "escape";
 }
 
 function isChordList(pressed: Chord | readonly Chord[]): pressed is readonly Chord[] {

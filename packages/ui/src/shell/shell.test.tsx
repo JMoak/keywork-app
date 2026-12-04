@@ -8,7 +8,7 @@ import type {
   SessionDetail,
   SessionSummary,
 } from "@keywork-app/protocol";
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
@@ -183,6 +183,11 @@ function pressLeader(key: string, modifiers: Partial<KeyboardEventInit> = {}): v
   press(key, modifiers);
 }
 
+function switchTopBar(from: string, to: string): void {
+  fireEvent.click(screen.getByRole("button", { name: `top bar ${from}` }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${to}`) }));
+}
+
 function frameNamed(name: string): HTMLElement | undefined {
   return ([...document.querySelectorAll(".kw-frame")] as HTMLElement[]).find(
     (frame) => frame.querySelector(".kw-frame-name")?.textContent === name,
@@ -215,6 +220,89 @@ function hostWithServer() {
 }
 
 describe("the app shell", () => {
+  it("returns to a go-to search and remembers command searches separately", async () => {
+    const fake = servedClient();
+    render(() => <App host={hostWithServer()} connect={() => fake.client} />);
+    await openWorkspace("C:/work");
+    press("p", { ctrlKey: true });
+    fireEvent.input(screen.getByRole("combobox"), { target: { value: "sessions" } });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(frameNamed("sessions")?.dataset.focused).toBe("");
+    press("p", { ctrlKey: true, shiftKey: true });
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("/");
+    fireEvent.input(screen.getByRole("combobox"), { target: { value: "/zoom" } });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    press("p", { ctrlKey: true });
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("sessions");
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("sessions");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    press("p", { ctrlKey: true, shiftKey: true });
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("/zoom");
+  });
+
+  it.each(["Escape", "Enter"])(
+    "keeps the chain going and lets %s end it without sending or aborting",
+    async (exit) => {
+      const chainHintText = "moving panes · h j k l ← ↓ ↑ → · esc done";
+      const fake = servedClient();
+      render(() => <App host={hostWithServer()} connect={() => fake.client} />);
+      await openWorkspace("C:/work");
+      pressLeader("ArrowLeft");
+      expect(frameNamed("sessions")?.dataset.focused).toBe("");
+      expect(screen.getByText(chainHintText)).toBeTruthy();
+      press("ArrowRight");
+      expect(frameNamed("run echo served")?.dataset.focused).toBe("");
+      const prompt = screen.getByLabelText("prompt");
+      prompt.textContent = "unfinished draft";
+      fireEvent.input(prompt);
+      fireEvent.keyDown(prompt, { key: exit });
+      expect(screen.queryByText(chainHintText)).toBeNull();
+      expect(screen.queryByText(/does nothing here/)).toBeNull();
+      expect(fake.prompts).toEqual([]);
+      expect(fake.aborts).toEqual([]);
+      expect(prompt.textContent).toBe("unfinished draft");
+
+      pressLeader("z");
+      fireEvent.pointerDown(prompt);
+      expect(screen.queryByText(chainHintText)).toBeNull();
+      expect(fireEvent.keyDown(prompt, { key: "h" })).toBe(true);
+      expect(frameNamed("run echo served")?.dataset.focused).toBe("");
+    },
+  );
+
+  it("goes home from the top bar and switches it between attention, search and off by pointer, keeping the choice", async () => {
+    const fake = servedClient();
+    const mount = () =>
+      render(() => (
+        <App profile={steadProfile} host={hostWithServer()} connect={() => fake.client} />
+      ));
+    const first = mount();
+    await openTyped("C:/work");
+    const bar = await screen.findByRole("navigation", { name: "top bar" });
+    expect(within(bar).getByRole("status")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "close stead pane" }));
+    await waitFor(() => expect(frameNamed("stead")).toBeUndefined());
+    fireEvent.click(within(bar).getByRole("button", { name: steadProfile.name }));
+    await waitFor(() => expect(frameNamed("stead")?.dataset.focused).toBe(""));
+    fireEvent.click(within(bar).getByRole("button", { name: /^keys/ }));
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "keys" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "keys" })).toBeNull();
+
+    switchTopBar("attention", "search");
+    fireEvent.click(within(bar).getByRole("button", { name: /^go to a pane or command/ }));
+    expect(await screen.findByRole("dialog", { name: "go to" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+
+    switchTopBar("search", "off");
+    expect(screen.queryByRole("navigation", { name: "top bar" })).toBeNull();
+
+    first.unmount();
+    mount();
+    await openTyped("C:/work");
+    expect(await screen.findByRole("button", { name: "top bar off" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "top bar" })).toBeNull();
+  });
   it("starts in the session view and opens the optional Stead pane on request", async () => {
     const fake = servedClient();
     render(() => <App host={hostWithServer()} connect={() => fake.client} />);

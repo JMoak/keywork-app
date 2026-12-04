@@ -1,3 +1,4 @@
+import { topBarChoices } from "../chrome/top-bar-mode.ts";
 import {
   companionSteadAction,
   companionSteadActionId,
@@ -68,6 +69,7 @@ export interface ActionTarget extends OutsideHandlers {
   nextNeedsYou(): void;
   returnFromNeedsYou(): void;
   toggleNeedsYouStrip(): void;
+  switchTopBar(mode: string | undefined): void;
   focusYardRail(): void;
   toggleYard(): void;
   toggleYardTrail(): void;
@@ -78,6 +80,7 @@ export interface AppAction {
   readonly chords: BindingSpec;
   readonly help: string;
   readonly hotPath?: true;
+  readonly chains?: true;
   readonly scope?: PaneKind;
   readonly inEveryPane?: true;
   readonly command?: ActionCommand;
@@ -101,6 +104,7 @@ export const coreActions: Record<string, AppAction> = {
     command: { name: "exit", description: "close this pane", aliases: ["close"] },
   },
   "pane.zoom": {
+    chains: true,
     chords: ["leader z", "alt+z"],
     help: "zoom pane (toggle)",
     hotPath: true,
@@ -156,30 +160,35 @@ export const coreActions: Record<string, AppAction> = {
     },
   },
   "pane.rotate": {
+    chains: true,
     chords: "leader r",
     help: "rotate the split around this pane",
     invoke: (target) => target.rotatePane(),
     command: { name: "rotate", description: "rotate the split around the focused pane" },
   },
   "focus.left": {
+    chains: true,
     chords: ["leader h", "leader left"],
     help: "focus left",
     invoke: (target) => target.focusToward("left"),
     command: { name: "move-left", description: "focus the pane to the left" },
   },
   "focus.down": {
+    chains: true,
     chords: ["leader j", "leader down"],
     help: "focus down",
     invoke: (target) => target.focusToward("down"),
     command: { name: "move-down", description: "focus the pane below" },
   },
   "focus.up": {
+    chains: true,
     chords: ["leader k", "leader up"],
     help: "focus up",
     invoke: (target) => target.focusToward("up"),
     command: { name: "move-up", description: "focus the pane above" },
   },
   "focus.right": {
+    chains: true,
     chords: ["leader l", "leader right"],
     help: "focus right",
     invoke: (target) => target.focusToward("right"),
@@ -187,30 +196,35 @@ export const coreActions: Record<string, AppAction> = {
   },
   ...ordinalActions(),
   "move.left": {
+    chains: true,
     chords: "leader shift+h",
     help: "move pane left",
     invoke: (target) => target.movePane("left"),
     command: { name: "push-left", description: "move this pane left" },
   },
   "move.down": {
+    chains: true,
     chords: "leader shift+j",
     help: "move pane down",
     invoke: (target) => target.movePane("down"),
     command: { name: "push-down", description: "move this pane down" },
   },
   "move.up": {
+    chains: true,
     chords: "leader shift+k",
     help: "move pane up",
     invoke: (target) => target.movePane("up"),
     command: { name: "push-up", description: "move this pane up" },
   },
   "move.right": {
+    chains: true,
     chords: "leader shift+l",
     help: "move pane right",
     invoke: (target) => target.movePane("right"),
     command: { name: "push-right", description: "move this pane right" },
   },
   "dock.cycle": {
+    chains: true,
     chords: "leader c",
     help: "cycle pane main → left → right",
     invoke: (target) => target.cyclePane(),
@@ -221,36 +235,42 @@ export const coreActions: Record<string, AppAction> = {
     },
   },
   "dock.left": {
+    chains: true,
     chords: "leader d",
     help: "dock pane left",
     invoke: (target) => target.dockPane("left"),
     command: { name: "dock-left", description: "dock this pane to the left edge" },
   },
   "dock.right": {
+    chains: true,
     chords: "leader shift+d",
     help: "dock pane right",
     invoke: (target) => target.dockPane("right"),
     command: { name: "dock-right", description: "dock this pane to the right edge" },
   },
   "dock.grow": {
+    chains: true,
     chords: "leader .",
     help: "widen this pane's dock",
     invoke: (target) => target.resizeDock(0.05),
     command: { name: "dock-wider", description: "widen this pane's dock" },
   },
   "dock.shrink": {
+    chains: true,
     chords: "leader ,",
     help: "narrow this pane's dock",
     invoke: (target) => target.resizeDock(-0.05),
     command: { name: "dock-narrower", description: "narrow this pane's dock" },
   },
   "pane.grow": {
+    chains: true,
     chords: "leader shift+.",
     help: "grow the focused pane",
     invoke: (target) => target.resizePane(0.05),
     command: { name: "grow", description: "grow the focused pane" },
   },
   "pane.shrink": {
+    chains: true,
     chords: "leader shift+,",
     help: "shrink the focused pane",
     invoke: (target) => target.resizePane(-0.05),
@@ -387,6 +407,17 @@ export const coreActions: Record<string, AppAction> = {
       description: "show or hide the one-line needs-you strip above the status line",
     },
   },
+  "top-bar.mode": {
+    chords: "none",
+    help: "top bar: what needs you, search, or off",
+    invoke: (target, argument) => target.switchTopBar(argument),
+    command: {
+      name: "top-bar",
+      description:
+        "show what needs you or a search above the panes, or give them the room; again cycles",
+      argument: { hint: "[attention|search|off]", choices: topBarChoices },
+    },
+  },
   "trust.workspace": {
     chords: "leader u",
     help: "trust this workspace",
@@ -409,6 +440,10 @@ export const appBindings: Record<string, BindingSpec> = Object.fromEntries(
 export const bindingHelp: Record<string, string> = Object.fromEntries(
   Object.entries(appActions).map(([name, action]) => [name, action.help]),
 );
+
+export const chainedActions: readonly string[] = Object.entries(appActions)
+  .filter(([, action]) => action.chains)
+  .map(([name]) => name);
 
 export const exclusiveScopes: readonly PaneKind[] = keyboardOwners;
 

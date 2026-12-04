@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { Keymap } from "../keys/keymap.ts";
 import { CommandRegistry, fuzzyMatches, fuzzyScore } from "./commands.ts";
-import { helpRows, Palette, paletteModeOf, paletteRows } from "./palette.tsx";
+import { helpRows, Palette, type PaletteState, paletteModeOf, paletteRows } from "./palette.tsx";
 
 const namesOf = (rows: ReturnType<typeof paletteRows>) => rows.map((row) => row.command.name);
 
@@ -84,6 +84,72 @@ describe("palette entries", () => {
 });
 
 describe("Palette", () => {
+  it("remembers the selected destination by identity even when the rows reorder", () => {
+    const commands = registry([]);
+    let reversed = false;
+    const options = ["beta", "gamma"].map((name) => ({
+      name: `go-${name}`,
+      label: name,
+      description: "jump",
+      jump: true as const,
+      run: () => undefined,
+    }));
+    commands.addSource(() => (reversed ? [...options].reverse() : options));
+    let remembered: PaletteState | undefined;
+    const first = render(() => (
+      <Palette
+        registry={commands}
+        onDismiss={() => undefined}
+        onRemember={(state) => {
+          remembered = state;
+        }}
+      />
+    ));
+    const input = screen.getByRole("combobox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("beta");
+    first.unmount();
+    reversed = true;
+    render(() => (
+      <Palette registry={commands} remembered={remembered} onDismiss={() => undefined} />
+    ));
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("beta");
+    expect(screen.getByRole("combobox").getAttribute("aria-activedescendant")).toBe(
+      screen.getByRole("option", { selected: true }).id,
+    );
+  });
+
+  it("lets Tab reach the esc key, keeps command completion, and ignores IME confirmation", () => {
+    const ran: string[] = [];
+    let dismissed = 0;
+    render(() => (
+      <Palette
+        registry={registry(ran)}
+        onDismiss={() => {
+          dismissed += 1;
+        }}
+      />
+    ));
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    const close = screen.getByRole("button", { name: "close go to" });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(input);
+    fireEvent.input(input, { target: { value: "/sp" } });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("/split");
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(ran).toEqual([]);
+    expect(dismissed).toBe(0);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(dismissed).toBe(1);
+    expect(ran).toEqual([]);
+  });
+
   it("filters as you type, shows bindings beside rows, and runs the selection on enter", async () => {
     const ran: string[] = [];
     let dismissed = 0;

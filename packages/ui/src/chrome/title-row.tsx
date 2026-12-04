@@ -54,6 +54,9 @@ export interface TitleRowProps {
   themeMark?: ThemeMark | undefined;
   instruments?: InstrumentTier | undefined;
   onGauge?: (() => void) | undefined;
+  onClose?: (() => void) | undefined;
+  closeChord?: string | undefined;
+  chain?: string | undefined;
 }
 
 export const focusMark = "▎";
@@ -62,6 +65,7 @@ export const quietMark = "»";
 export const pinMark = "◆";
 
 export const agentMark = "■";
+export const closeMark = "×";
 
 export function tagTitle(tag: string): string {
   return `marked ${tag}`;
@@ -103,7 +107,7 @@ export function TitleRow(props: TitleRowProps) {
     if (header !== undefined) onCleanup(keepNameReadable(header));
   });
   return (
-    <header class="kw-frame-title" data-tier={props.tier} ref={header}>
+    <header class="kw-frame-title" data-tier={props.tier} data-native-activation ref={header}>
       <Show when={props.weight === "borderless"}>
         <span class="kw-frame-lead" aria-hidden="true">
           {props.focused ? focusMark : " "}
@@ -194,6 +198,30 @@ export function TitleRow(props: TitleRowProps) {
           </Show>
         </span>
       </Show>
+      <Show when={props.chain}>
+        {(hint) => (
+          <span class="kw-frame-chain" role="status">
+            {hint()}
+          </span>
+        )}
+      </Show>
+      <Show when={props.onClose}>
+        {(close) => (
+          <button
+            type="button"
+            class="kw-frame-close"
+            aria-label={closeLabel(props.name)}
+            title={closeTitle(props.name, props.closeChord)}
+            // Solid delegates onClick to the document its bundle loaded in; a pane outside lives in another.
+            on:click={(event) => {
+              event.stopPropagation();
+              close()();
+            }}
+          >
+            {closeMark}
+          </button>
+        )}
+      </Show>
     </header>
   );
 }
@@ -274,6 +302,14 @@ function BotIdentity(props: { bot: TitleBot }) {
       {props.bot.name}
     </span>
   );
+}
+
+function closeLabel(name: string): string {
+  return `close ${name} pane`;
+}
+
+function closeTitle(name: string, chord: string | undefined): string {
+  return chord === undefined ? closeLabel(name) : `${closeLabel(name)} · ${chord}`;
 }
 
 function present(text: string | undefined): text is string {

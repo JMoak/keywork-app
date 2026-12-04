@@ -4,8 +4,10 @@ import type { PlacementsReport, SessionSummary, Setting } from "@keywork-app/pro
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
+import { companionLoop } from "../companion/testing.ts";
 import { browserHost } from "../host/browser.ts";
 import type { HostPort } from "../host/port.ts";
+import { narrowChainHint } from "../keys/chain.ts";
 import {
   type PoppedOutside,
   surfacesPerfHookName,
@@ -113,13 +115,17 @@ function quietClient(): ConsoleClient {
   return fakeClient({ sessions: async () => summaries });
 }
 
-async function openWorkspace(surfaces?: SurfacesPort): Promise<void> {
+async function openWorkspace(
+  surfaces?: SurfacesPort,
+  companion?: HostPort["companion"],
+): Promise<void> {
   const host: HostPort = {
     ...browserHost({
       server: { url: "http://127.0.0.1:4770", token: "t" },
       fetch: noServerAnswers,
     }),
     surfaces,
+    companion,
   };
   render(() => <App host={host} connect={quietClient} />);
   const input = await screen.findByLabelText("workspace");
@@ -163,6 +169,19 @@ async function sendFocusedOutside(desktop: Desktop): Promise<HTMLElement> {
 }
 
 describe("sending a pane outside the window", () => {
+  it("closes the clicked outside pane even while an inside pane has focus", async () => {
+    const desktop = standingDesktop();
+    await openWorkspace(desktop.port);
+    const frame = await sendFocusedOutside(desktop);
+    press("1", { altKey: true });
+    expect(framesInside()[0]?.hasAttribute("data-focused")).toBe(true);
+    const close = frame.querySelector<HTMLButtonElement>(".kw-frame-close");
+    expect(close?.getAttribute("aria-label")).toBe("close new session pane");
+    close?.click();
+    await waitFor(() => expect(framesOutside(desktop)).toHaveLength(0));
+    expect(namesInside()).toEqual(["sessions"]);
+    expect(savedOutside()).toBeUndefined();
+  });
   it("moves the focused pane, with what was typed in it, to a window of its own on the leader", async () => {
     const desktop = standingDesktop();
     await openWorkspace(desktop.port);
@@ -294,6 +313,27 @@ describe("every pane outside at once", () => {
     await waitFor(() =>
       expect(desktop.fake.calls.at(-1)).toBe(`focus ${desktop.shows[0]?.id as string}`),
     );
+  });
+});
+
+describe("the companion pane's chain", () => {
+  it("gives the chain the first Escape and puts the pane away only on the next Escape", async () => {
+    const desktop = standingDesktop();
+    const companion = companionLoop({ enabled: true, hidden: false });
+    await openWorkspace(desktop.port, companion.host);
+    companion.port.askForStead({ creature: undefined });
+    await waitFor(() => expect(framesOutside(desktop)).toHaveLength(1));
+    const frame = framesOutside(desktop)[0];
+    await waitFor(() => expect(desktop.shows).toHaveLength(1));
+    await waitFor(() => expect(frame?.hasAttribute("data-focused")).toBe(true));
+    const page = pageOf(frame);
+    leader("z", page);
+    expect(frame?.querySelector(".kw-frame-chain")).not.toBeNull();
+    press("Escape", {}, page);
+    expect(frame?.querySelector(".kw-frame-chain")).toBeNull();
+    expect(framesOutside(desktop)).toHaveLength(1);
+    press("Escape", {}, page);
+    await waitFor(() => expect(framesOutside(desktop)).toHaveLength(0));
   });
 });
 
@@ -523,6 +563,20 @@ describe("working between panes outside by key", () => {
     leader("l");
     await waitFor(() => expect(lastCall(desktop)).toBe(`focus ${idOf(desktop, 0)}`));
     expect(focusedInside()).toBeUndefined();
+  });
+
+  it("keeps the chain going between the console and a pane outside, and shows it on the pane", async () => {
+    const desktop = standingDesktop();
+    await openWorkspace(desktop.port);
+    const frame = await sendFocusedOutside(desktop);
+    leader("h", pageOf(frame));
+    await waitFor(() => expect(lastCall(desktop)).toBe("focus console"));
+    press("l");
+    await waitFor(() => expect(lastCall(desktop)).toBe(`focus ${idOf(desktop, 0)}`));
+    expect(frame.querySelector(".kw-frame-chain")?.textContent).toBe(narrowChainHint);
+    press("Escape", {}, pageOf(frame));
+    expect(frame.querySelector(".kw-frame-chain")).toBeNull();
+    expect(framesOutside(desktop)).toHaveLength(1);
   });
 
   it("shows a pane's ordinal on its strip outside while the modifier is held, and focuses it there by it", async () => {

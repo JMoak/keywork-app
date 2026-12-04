@@ -37,6 +37,7 @@ export const hostChannels = {
   mainFault: "host:main-fault",
   standingMainFault: "host:standing-main-fault",
   putMainFaultAway: "host:put-main-fault-away",
+  topBarChosen: "host:top-bar-chosen",
 } as const;
 
 export interface MainFault {

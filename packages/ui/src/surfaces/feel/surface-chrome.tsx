@@ -24,7 +24,7 @@ export interface SurfaceChromeProps {
   children: JSX.Element;
 }
 
-export const bringInsideWords = "bring inside";
+export const bringInsideWords = "back inside";
 
 export function SurfaceChrome(props: SurfaceChromeProps) {
   const [arrived, setArrived] = createSignal(false);
@@ -62,6 +62,7 @@ export function SurfaceChrome(props: SurfaceChromeProps) {
       <button
         type="button"
         class="kw-surface-inside"
+        data-native-activation
         title={insideTitle(props.insideHint)}
         // Solid delegates onClick to the document its bundle loaded in; this frame lives in another.
         on:click={() => props.onBringInside()}

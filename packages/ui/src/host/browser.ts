@@ -77,6 +77,7 @@ export function browserHost(options: BrowserHostOptions = {}): HostPort {
     },
     onUpdateReady: () => () => {},
     acceptUpdate: async () => {},
+    onTopBarChosen: () => () => {},
     onServerLost: (listener) => {
       lossListeners.add(listener);
       return () => lossListeners.delete(listener);

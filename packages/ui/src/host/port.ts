@@ -26,6 +26,7 @@ export interface HostPort {
   onMainFault?(listener: (fault: MainFault) => void): () => void;
   standingMainFault?(): Promise<MainFault | undefined>;
   putMainFaultAway?(): Promise<void>;
+  onTopBarChosen(listener: (mode: string) => void): () => void;
   openExternal(url: string): Promise<void>;
   openInEditor(target: EditorTarget): Promise<EditorOpened>;
   writeClipboard(text: string): Promise<void>;

@@ -1,5 +1,5 @@
 .kw-surface {
-  --kw-surface-reach: 6.5rem;
+  --kw-surface-reach: calc(var(--kw-frame-close-size) + 6rem);
   --kw-surface-arrive: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --kw-surface-settle: 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --kw-surface-fade: 720ms steps(6, jump-end);
@@ -95,6 +95,9 @@
 .kw-surface[data-focused] .kw-surface-body .kw-frame > .kw-frame-title {
   --kw-surface-lit: color-mix(in oklch, var(--kw-pane-hue) 10%, var(--kw-panel-lift));
 }
+.kw-surface-body .kw-frame > .kw-frame-title:has(> .kw-frame-chain) {
+  padding-right: var(--kw-frame-close-size);
+}
 .kw-surface-body .kw-frame-gauge {
   -webkit-app-region: no-drag;
 }
@@ -105,10 +108,10 @@
 .kw-surface-inside {
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--kw-frame-close-size);
   z-index: 3;
   box-sizing: border-box;
-  max-width: var(--kw-surface-reach);
+  max-width: calc(var(--kw-surface-reach) - var(--kw-frame-close-size));
   height: 2rem;
   padding: 0 0.375rem 0 0.5ch;
   border: 0;
@@ -133,9 +136,10 @@
 
 .kw-surface .kw-ordinal-badge {
   top: 0.375rem;
-  right: 0.5rem;
+  right: var(--kw-frame-close-size);
 }
-.kw-surface:has(> .kw-ordinal-badge) .kw-surface-inside {
+.kw-surface:has(> .kw-ordinal-badge) .kw-surface-inside,
+.kw-surface:has(.kw-frame-chain) .kw-surface-inside {
   visibility: hidden;
 }
 
