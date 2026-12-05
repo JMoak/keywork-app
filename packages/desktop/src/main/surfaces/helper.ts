@@ -1,8 +1,22 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { ScreenPoint, ScreenRect } from "./channels.ts";
+import {
+  type LeavingStyle,
+  noStagecraft,
+  type ScreenPoint,
+  type ScreenRect,
+  type SmallMoveName,
+  type Spring,
+  type Stagecraft,
+  type Via,
+} from "./channels.ts";
 
 export const helperProtocol = 1;
+
+// The protocol whose movers play a whole plan: arrivals, leavings and small moves on springs.
+export const plansProtocol = 2;
+
+export const plansArguments: readonly string[] = [`--protocol=${plansProtocol}`];
 
 export interface HelperPipes {
   write(line: string): void;
@@ -32,6 +46,52 @@ export interface Role {
 // The most windows one play line may carry; the helper refuses a longer one.
 export const mostRolesInAPlay = 32;
 
+// How a window is first shown within a plan, in screen pixels.
+export type Showing =
+  | { readonly style: "glide"; readonly from: ScreenRect; readonly fadeMs: number }
+  | { readonly style: "lift"; readonly byPx: number; readonly fadeMs: number }
+  | {
+      readonly style: "pop";
+      readonly fromScale: number;
+      readonly fadeMs: number;
+      readonly bounce: number;
+    }
+  | {
+      readonly style: "unfold";
+      readonly from: ScreenRect;
+      readonly fadeMs: number;
+      readonly bounce: number;
+    };
+
+// One window's part in a plan, in screen pixels: the frame its owner says it has, the frame the
+// real window is left in, its wait, its spring, and how it arrives, leaves or comes up to full
+// opacity when it does one of those.
+export interface PlanPart {
+  readonly window: string;
+  readonly at: ScreenRect;
+  readonly to: ScreenRect;
+  readonly afterMs: number;
+  readonly spring: Spring;
+  readonly sizeAtOnce?: boolean;
+  readonly arrive?: Showing | undefined;
+  readonly leave?: { readonly style: LeavingStyle; readonly fadeMs: number } | undefined;
+  readonly via?: Via | undefined;
+  readonly fadeInMs?: number | undefined;
+  readonly alwaysGrows?: boolean | undefined;
+}
+
+export const mostPartsInAPlan = 32;
+
+export interface Motion {
+  readonly window: string;
+  readonly name: SmallMoveName;
+  readonly toward?: ScreenPoint | undefined;
+  readonly strength?: number | undefined;
+  readonly afterMs?: number | undefined;
+}
+
+export const mostWindowsInAGesture = 64;
+
 // What a window's own frame is drawn in: a colour, nothing at all, or what the system would choose.
 export type FramePaint = { readonly colour: string } | "none" | "system";
 
@@ -40,12 +100,17 @@ export interface HelperWatcher {
   refused(window: string, reason: string): void;
   synced(): void;
   retired(): void;
+  greeted?(): void;
 }
 
 export interface PanesHelper {
   inUse(): boolean;
+  craft(): Stagecraft;
   glide(id: number, durationMs: number, journeys: readonly Journey[]): void;
   play(id: number, roles: readonly Role[]): void;
+  plan(id: number, parts: readonly PlanPart[]): void;
+  gesture(id: number, motions: readonly Motion[]): void;
+  painted(window: string, size: { readonly width: number; readonly height: number }): void;
   release(window: string): void;
   frame(window: string, paint: FramePaint): void;
   sync(): void;
@@ -54,18 +119,25 @@ export interface PanesHelper {
   close(): void;
 }
 
+// A mover that does not know the newer protocol ends, or greets with its usage, when started in
+// it; `asBefore` starts it again as it has always been started, once.
 export function panesHelper(
   pipes: HelperPipes,
   parentPid: number,
   tell: (news: string) => void = () => undefined,
+  asBefore?: () => HelperPipes,
 ): PanesHelper {
   let state: "starting" | "serving" | "over" = "starting";
   let watcher: HelperWatcher | undefined;
+  let speaking = pipes;
+  let startAgain = asBefore;
+  let craft: Stagecraft = noStagecraft;
 
   const close = (): void => {
     if (state === "over") return;
     state = "over";
-    pipes.kill();
+    craft = noStagecraft;
+    speaking.kill();
   };
 
   const retire = (why: string): void => {
@@ -78,15 +150,39 @@ export function panesHelper(
   const say = (line: string): void => {
     if (state !== "serving") return;
     try {
-      pipes.write(line);
+      speaking.write(line);
     } catch {
       retire("it could not be written to");
     }
   };
 
+  const serve = (abilities: Stagecraft): void => {
+    state = "serving";
+    craft = abilities;
+    watcher?.greeted?.();
+  };
+
   const greeted = (line: string): void => {
-    if (line === `ready ${helperProtocol} ${parentPid}`) state = "serving";
-    else retire(`it greeted with "${line}"`);
+    const abilities = abilitiesGreeted(line, parentPid);
+    if (abilities !== undefined) serve(abilities);
+    else failedToStart(`it greeted with "${line}"`);
+  };
+
+  const failedToStart = (why: string): void => {
+    const again = startAgain;
+    startAgain = undefined;
+    if (again === undefined || !startedAgain(again)) retire(why);
+  };
+
+  const startedAgain = (open: () => HelperPipes): boolean => {
+    try {
+      const before = speaking;
+      listenTo(open());
+      before.kill();
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const refused = (window = "-", reason = ""): void => {
@@ -99,19 +195,35 @@ export function panesHelper(
     if (word === "settled") watcher?.settled(Number(rest[0]));
     else if (word === "stats") watcher?.synced();
     else if (word === "refused") refused(rest[0], rest[1]);
+    else if (word === "in-place") tell(`the panes mover played ${rest[0]} in place (${rest[1]})`);
   };
 
-  pipes.onLine((line) => {
-    if (state === "starting") greeted(line.trim());
-    else if (state === "serving") heard(line.trim());
-  });
-  pipes.onClosed(() => retire("its process ended"));
+  const listenTo = (next: HelperPipes): void => {
+    speaking = next;
+    next.onLine((line) => {
+      if (speaking !== next) return;
+      if (state === "starting") greeted(line.trim());
+      else if (state === "serving") heard(line.trim());
+    });
+    next.onClosed(() => {
+      if (speaking !== next) return;
+      if (state === "starting") failedToStart("its process ended");
+      else retire("its process ended");
+    });
+  };
+  listenTo(pipes);
 
   return {
     inUse: () => state === "serving",
+    craft: () => craft,
     glide: (id, durationMs, journeys) =>
       say(`glide ${id} ${durationMs} ${journeys.map(journeyWord).join(" ")}`),
     play: (id, roles) => say(`play ${id} ${roles.map(roleWord).join(" ")}`),
+    plan: (id, parts) => say(`plan ${id} ${parts.map(partWord).join(" ")}`),
+    gesture: (id, motions) => say(`gesture ${id} ${motions.map(motionWord).join(" ")}`),
+    painted: (window, { width, height }) => {
+      if (craft.scaled) say(`painted ${window} ${Math.round(width)},${Math.round(height)}`);
+    },
     release: (window) => say(`release ${window}`),
     frame: (window, paint) => say(`border ${window} ${paintWord(paint)}`),
     sync: () => say(syncRequest),
@@ -127,8 +239,8 @@ export function frameColour(hex: unknown): string | undefined {
   return typeof hex === "string" ? hex.match(/^#?([0-9a-f]{6})$/i)?.[1]?.toLowerCase() : undefined;
 }
 
-export function helperPipes(path: string): HelperPipes {
-  const child = spawn(path, [], {
+export function helperPipes(path: string, withArguments: readonly string[] = []): HelperPipes {
+  const child = spawn(path, [...withArguments], {
     stdio: ["pipe", "pipe", "ignore"],
     env: {},
     shell: false,
@@ -156,6 +268,65 @@ const syncRequest = "stats";
 // Colouring a frame is refused where the desktop cannot do it (before Windows 11), and that
 // says nothing about whether the window can be moved.
 const unpaintedFrame = "border-failed";
+
+function abilitiesGreeted(line: string, parentPid: number): Stagecraft | undefined {
+  if (line === `ready ${helperProtocol} ${parentPid}`) return noStagecraft;
+  if (line === `ready ${plansProtocol} ${parentPid} scaled`)
+    return { wholeActs: true, scaled: true };
+  return line === `ready ${plansProtocol} ${parentPid} in-place`
+    ? { wholeActs: true, scaled: false }
+    : undefined;
+}
+
+function partWord(part: PlanPart): string {
+  const { window, at, to, afterMs, spring, sizeAtOnce, arrive, leave, via, fadeInMs } = part;
+  const fields = [
+    afterMs > 0 ? `after=${Math.round(afterMs)}` : undefined,
+    spring.durationMs > 0 ? `spring=${springWord(spring)}` : undefined,
+    sizeAtOnce === true ? "size=now" : undefined,
+    arrive === undefined ? undefined : `arrive=${showingWord(arrive)}`,
+    leave === undefined ? undefined : `leave=${leave.style},${Math.round(leave.fadeMs)}`,
+    via === undefined ? undefined : `via=${viaWord(via)}`,
+    fadeInMs === undefined ? undefined : `fade=100,${Math.round(fadeInMs)}`,
+  ].filter((field) => field !== undefined);
+  return [`${window}@${rectWord(at)}>${rectWord(to)}`, ...fields].join(";");
+}
+
+function viaWord({ at, thenMs, finishMs }: Via): string {
+  return `${rectWord(at)},${Math.round(thenMs)},${Math.round(finishMs)}`;
+}
+
+function springWord({ durationMs, bounce }: Spring): string {
+  const percent = wholePercent(bounce);
+  return percent > 0 ? `${Math.round(durationMs)},${percent}` : `${Math.round(durationMs)}`;
+}
+
+function showingWord(showing: Showing): string {
+  const fadeMs = Math.round(showing.fadeMs);
+  switch (showing.style) {
+    case "glide":
+      return fadeMs > 0
+        ? `glide,${rectWord(showing.from)},${fadeMs}`
+        : `glide,${rectWord(showing.from)}`;
+    case "lift":
+      return `lift,${Math.round(showing.byPx)},${fadeMs}`;
+    case "pop":
+      return `pop,${wholePercent(showing.fromScale)},${fadeMs},${wholePercent(showing.bounce)}`;
+    case "unfold":
+      return `unfold,${rectWord(showing.from)},${fadeMs},${wholePercent(showing.bounce)}`;
+  }
+}
+
+function motionWord({ window, name, toward, strength, afterMs }: Motion): string {
+  const point = toward === undefined ? "" : `:${Math.round(toward.x)},${Math.round(toward.y)}`;
+  const scaled = strength === undefined || strength === 1 ? "" : `*${wholePercent(strength)}`;
+  const delayed = afterMs === undefined || afterMs <= 0 ? "" : `+${Math.round(afterMs)}`;
+  return `${window}:${name}${point}${scaled}${delayed}`;
+}
+
+function wholePercent(share: number): number {
+  return Math.round(share * 100);
+}
 
 function paintWord(paint: FramePaint): string {
   if (paint === "system") return "clear";

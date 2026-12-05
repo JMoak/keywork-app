@@ -125,6 +125,7 @@ describe("a pane set out from a place in the stead", () => {
       where: "outside",
       mood: "brisk",
       place: itsBuilding,
+      placeChosen: "belongs",
     });
 
     const { sent, faced } = await setOutBySettingPanes(fromTheProject);

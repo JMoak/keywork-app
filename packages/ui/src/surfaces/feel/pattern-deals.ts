@@ -29,6 +29,11 @@ export interface Share {
   readonly height: number;
 }
 
+export interface Cut {
+  readonly columns: number;
+  readonly rows: number;
+}
+
 export const dealMetrics = {
   fewest: 8,
   most: 16,
@@ -67,6 +72,33 @@ export function evenRows(count: number): Deal {
     })),
   );
   return { name: "rows", seats };
+}
+
+export function evenCuts(count: number): Deal[] {
+  const cuts = Array.from({ length: Math.max(0, count) }, (_, at): Cut => {
+    const columns = at + 1;
+    return { columns, rows: Math.ceil(count / columns) };
+  });
+  const wastesNoColumn = (cut: Cut): boolean =>
+    !cuts.some((other) => other.rows === cut.rows && other.columns < cut.columns);
+  return cuts
+    .filter(wastesNoColumn)
+    .toSorted(squarestFirst)
+    .map((cut) => cutEvenly(count, cut));
+}
+
+export function cutEvenly(count: number, { columns, rows }: Cut): Deal {
+  const seats = Array.from({ length: count }, (_, at) => {
+    const column = at % columns;
+    const row = Math.floor(at / columns);
+    return {
+      left: { of: columns, at: column },
+      top: { of: rows, at: row },
+      right: { of: columns, at: column + 1 },
+      bottom: { of: rows, at: row + 1 },
+    };
+  });
+  return { name: "grid", seats };
 }
 
 export function turned(deal: Deal, name: string): Deal {
@@ -158,6 +190,11 @@ const sharePlaces = 9;
 
 function evened(share: number): number {
   return Number(share.toFixed(sharePlaces));
+}
+
+function squarestFirst(one: Cut, other: Cut): number {
+  const lopsided = (cut: Cut): number => Math.abs(cut.columns - cut.rows);
+  return lopsided(one) - lopsided(other) || other.columns - one.columns;
 }
 
 function shared(whole: number, parts: number): number[] {

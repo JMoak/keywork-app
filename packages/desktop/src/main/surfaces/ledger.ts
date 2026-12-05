@@ -5,6 +5,7 @@ export interface MoveLedger {
   hostPlaces(bounds: ScreenRect, place: () => void): void;
   grabbed(): void;
   released(): void;
+  inTheKeepersHand(): boolean;
   moverOf(seen: () => ScreenRect, gliding: () => boolean): SurfaceMover;
 }
 
@@ -44,6 +45,7 @@ export function moveLedger(): MoveLedger {
     released: () => {
       held = false;
     },
+    inTheKeepersHand: () => held,
     moverOf: (seen, gliding) => {
       if (placing) return "host";
       if (held) return "keeper";

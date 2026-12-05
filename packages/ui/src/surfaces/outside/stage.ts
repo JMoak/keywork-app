@@ -125,23 +125,57 @@ function stagesOn(desk: Desk): Ground[] {
 }
 
 function piecesClearOf(room: ScreenRect, standing: readonly ScreenRect[]): ScreenRect[] {
-  const { gap } = outsideMetrics;
-  const inTheWay = standing.filter((pane) => overlaps(grownBy(pane, gap), room));
+  const inTheWay = standing
+    .map((pane) => grownBy(pane, outsideMetrics.gap))
+    .filter((reach) => overlaps(reach, room));
   if (inTheWay.length === 0) return [room];
-  const held = spanning(
-    Math.min(...inTheWay.map((pane) => pane.x)),
-    Math.min(...inTheWay.map((pane) => pane.y)),
-    Math.max(...inTheWay.map(rightOf)),
-    Math.max(...inTheWay.map(bottomOf)),
-  );
-  return [
-    spanning(room.x, room.y, held.x - gap, bottomOf(room)),
-    spanning(rightOf(held) + gap, room.y, rightOf(room), bottomOf(room)),
-    spanning(room.x, room.y, rightOf(room), held.y - gap),
-    spanning(room.x, bottomOf(held) + gap, rightOf(room), bottomOf(room)),
-  ]
-    .filter((free) => free.width > 0 && free.height > 0)
+  const lefts = edgesWithin(room.x, rightOf(room), [room.x, ...inTheWay.map(rightOf)]);
+  const rights = edgesWithin(room.x, rightOf(room), [rightOf(room), ...inTheWay.map(leftOf)]);
+  return lefts
+    .flatMap((left) =>
+      rights
+        .filter((right) => right > left)
+        .flatMap((right) => clearBetween(left, right, room, inTheWay)),
+    )
     .toSorted((one, other) => other.width * other.height - one.width * one.height);
+}
+
+function clearBetween(
+  left: number,
+  right: number,
+  room: ScreenRect,
+  inTheWay: readonly ScreenRect[],
+): ScreenRect[] {
+  const across = inTheWay
+    .filter((reach) => reach.x < right && rightOf(reach) > left)
+    .toSorted((one, other) => one.y - other.y);
+  const floor = spanning(left, bottomOf(room), right, bottomOf(room));
+  const gaps = [...across, floor].flatMap((reach, at, downTheRoom) => {
+    const from = Math.max(room.y, ...downTheRoom.slice(0, at).map(bottomOf));
+    const to = Math.min(reach.y, bottomOf(room));
+    return to > from ? [spanning(left, from, right, to)] : [];
+  });
+  return gaps.filter((gap) => reachesAsFarAsItCan(gap, room, inTheWay));
+}
+
+function reachesAsFarAsItCan(
+  gap: ScreenRect,
+  room: ScreenRect,
+  inTheWay: readonly ScreenRect[],
+): boolean {
+  const beside = inTheWay.filter((reach) => reach.y < bottomOf(gap) && bottomOf(reach) > gap.y);
+  const stoppedOnTheLeft = gap.x === room.x || beside.some((reach) => rightOf(reach) === gap.x);
+  const stoppedOnTheRight =
+    rightOf(gap) === rightOf(room) || beside.some((reach) => reach.x === rightOf(gap));
+  return stoppedOnTheLeft && stoppedOnTheRight;
+}
+
+function edgesWithin(low: number, high: number, edges: readonly number[]): number[] {
+  return [...new Set(edges.filter((edge) => edge >= low && edge <= high))];
+}
+
+function leftOf(rect: ScreenRect): number {
+  return rect.x;
 }
 
 interface Span {

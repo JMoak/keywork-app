@@ -32,6 +32,22 @@ export function panelShell(shell: ShellSeams, seams: PanelShellSeams): ShellSeam
   });
 }
 
+export function shellOwning(shell: ShellSeams, settingId: string): ShellSeams {
+  return shell.shellOfSetting?.(settingId) ?? shell;
+}
+
+export interface ReadSetting {
+  readonly id: string;
+  readonly what: { readonly kind: string; readonly ref: string };
+}
+
+export function shellReading(shell: ShellSeams, setting: ReadSetting): ShellSeams {
+  const owner = shellOwning(shell, setting.id);
+  if (owner === shell || setting.what.kind !== "file") return owner;
+  const path = setting.what.ref;
+  return liesIn(path, shell.workspace) && !liesIn(path, owner.workspace) ? shell : owner;
+}
+
 export function subjectOfPane(spec: PaneSpec | PaneSpecBase): SettingSubject | undefined {
   const parsed = parsePaneSpec(spec);
   if (parsed?.kind === "file" && parsed.spill === undefined)
@@ -66,4 +82,13 @@ export async function openFrom(
 
 function overriding<Held extends object>(base: Held, own: Partial<Held>): Held {
   return Object.create(base, Object.getOwnPropertyDescriptors(own));
+}
+
+function liesIn(path: string, folder: string): boolean {
+  const absolute = /^(?:[a-z]:)?[\\/]/i.test(path);
+  return absolute && keyOf(path).startsWith(`${keyOf(folder)}/`);
+}
+
+function keyOf(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }

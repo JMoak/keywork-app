@@ -28,7 +28,29 @@ function notes(count: number, weights: readonly number[] = []): Seeking[] {
   }));
 }
 
+function files(count: number): Seeking[] {
+  return Array.from({ length: count }, (_, at) => ({
+    id: `file-${at}`,
+    kind: "file",
+    measured: undefined,
+    last: undefined,
+  }));
+}
+
 const byACreature: Taste = { asker: "creature", random: mulberry32(7) };
+
+const keepersDisplay: ScreenRect = { x: 0, y: 0, width: 1920, height: 1032 };
+
+const keepersHub = asTheHub(
+  deskOf(
+    keepersDisplay,
+    { x: 327, y: 116, width: 1267, height: 794 },
+    false,
+    outOfTheWay(keepersDisplay),
+  ),
+);
+
+const extentOf = (place: ScreenRect): number[] => [place.width, place.height];
 
 describe("the hub the console becomes", () => {
   it("stands one gap in from the nearer side edge and from top and bottom, a readable column wide", () => {
@@ -63,6 +85,18 @@ describe("the stage beside the hub", () => {
     const [first] = roomsToDealOn(hub, [leftHalf]);
     expect(first?.room).toEqual({ x: 1224, y: 12, width: 684, height: 1056 });
     expect(roomsToDealOn(hub)).toHaveLength(1);
+  });
+
+  it("finds the room between two panes in opposite corners, which one box around both would hide", () => {
+    const hub = asTheHub(windowedAt(300));
+    const topLeft: ScreenRect = { x: 528, y: 12, width: 336, height: 255 };
+    const bottomRight: ScreenRect = { x: 1572, y: 813, width: 336, height: 255 };
+    const rooms = roomsToDealOn(hub, [topLeft, bottomRight]).map((ground) => ground.room);
+    expect(rooms[0]).toEqual({ x: 528, y: 279, width: 1032, height: 789 });
+    expect(rooms).toContainEqual({ x: 876, y: 12, width: 684, height: 1056 });
+    expect(rooms.filter((room) => overlaps(room, topLeft) || overlaps(room, bottomRight))).toEqual(
+      [],
+    );
   });
 });
 
@@ -106,6 +140,34 @@ describe("a creature's panes arranged as one", () => {
     expect(places.filter((place) => overlaps(place, toTheLeft.console))).toEqual([]);
     const middle = { ...few, desk: windowedAt(560) };
     expect(troupePlaces(middle, byACreature)).toBeUndefined();
+  });
+
+  it("seat four files that arrive together two by two across the stage, not as four strips", () => {
+    const four = { desk: keepersHub, arriving: files(4), standing: [] };
+    const places = troupePlaces(four, byACreature)?.places ?? [];
+    expect(places.map(extentOf)).toEqual(Array(4).fill([684, 498]));
+    expect(new Set(places.map((place) => `${place.x},${place.y}`)).size).toBe(4);
+  });
+
+  it("give way around four notes the keeper has out: ten of twelve stand clear of them, none smaller than a card", () => {
+    const keepersNotes: ScreenRect[] = [
+      { x: 926, y: 160, width: 624, height: 160 },
+      { x: 1252, y: 800, width: 624, height: 160 },
+      { x: 958, y: 460, width: 624, height: 320 },
+      { x: 958, y: 128, width: 624, height: 320 },
+    ];
+    const seated = (count: number): readonly ScreenRect[] | undefined =>
+      troupePlaces(
+        { desk: keepersHub, arriving: files(count), standing: keepersNotes },
+        byACreature,
+      )?.places;
+    const places = seated(10) ?? [];
+    expect(seated(11)).toBeUndefined();
+    expect(places.map(extentOf)).toEqual(Array(10).fill([445, 192]));
+    expect(places.filter((place) => keepersNotes.some((note) => overlaps(place, note)))).toEqual(
+      [],
+    );
+    expect(pairs(places).filter(([one, other]) => overlaps(one, other))).toEqual([]);
   });
 
   it("hold fewer than were sent on a display too small for them all at card size", () => {

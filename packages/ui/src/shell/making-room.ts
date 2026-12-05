@@ -1,16 +1,19 @@
 import type { MotionPrefs } from "@keywork-app/habitat";
 import { type Accessor, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { z } from "zod";
+import type { ConsoleStep } from "../surfaces/feel/act.ts";
 import { travelBetween } from "../surfaces/feel/arrange.ts";
 import { glideMs, motionStyle } from "../surfaces/feel/choreography.ts";
 import { hubOutline, standsAsTheHub, standsNear } from "../surfaces/outside/hub.ts";
-import type { RoomAsked } from "../surfaces/outside/panes-outside.tsx";
-import type {
-  ConsoleMoved,
-  ConsoleStand,
-  Desk,
-  ScreenRect,
-  SurfacesPort,
+import type { ConsoleSteps, RoomAsked } from "../surfaces/outside/panes-outside.tsx";
+import {
+  type ConsoleMoved,
+  type ConsoleStand,
+  type Desk,
+  noStagecraft,
+  type ScreenRect,
+  type Stagecraft,
+  type SurfacesPort,
 } from "../surfaces/port.ts";
 
 export interface RoomMakerSeams {
@@ -25,6 +28,7 @@ export interface RoomMakerSeams {
 export interface RoomMaker {
   readonly standsAsHub: Accessor<boolean>;
   readonly thread: Accessor<string | undefined>;
+  readonly steps: ConsoleSteps;
   makeRoom(asked: RoomAsked): Promise<Desk>;
   toggle(): void;
   restored(): Promise<void>;
@@ -39,12 +43,60 @@ export const roomNotices = {
       : `the console is making room for the panes outside the window · ${insideChord} brings them inside`,
 } as const;
 
+// A host that plays whole acts carries the console in the act its panes arrive or leave in; the
+// step waits this long for one before the console makes it alone.
+export const stepWaitsForAnActMs = 1200;
+
 export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
   const { port } = seams;
   const [held, setHeld] = createSignal(rememberedBy(seams));
+  const [craft, setCraft] = createSignal<Stagecraft>(noStagecraft);
   let watchingTheKeeper = false;
   let restoring = true;
   let lastStep: Promise<unknown> = Promise.resolve();
+  let waiting:
+    | { readonly step: ConsoleStep; readonly alone: ReturnType<typeof setTimeout> }
+    | undefined;
+  let homeward: ConsoleStep | undefined;
+
+  const carriedByActs = (): boolean => craft().wholeActs && port?.enact !== undefined;
+
+  const carriedByActsNow = async (): Promise<boolean> => {
+    const answered = await port?.craft?.().catch(() => undefined);
+    if (answered !== undefined) setCraft(answered);
+    return carriedByActs();
+  };
+
+  const stepWithTheNextAct = (step: ConsoleStep): void => {
+    clearTimeout(waiting?.alone);
+    const alone = setTimeout(() => {
+      waiting = undefined;
+      void inTurn(() => moved({ bounds: step.to, maximized: step.maximized }, step.from));
+    }, stepWaitsForAnActMs);
+    waiting = { step, alone };
+  };
+
+  const takeStep = (): ConsoleStep | undefined => {
+    const step = waiting?.step;
+    clearTimeout(waiting?.alone);
+    waiting = undefined;
+    return step;
+  };
+
+  const stepHome = (): ConsoleStep | undefined => {
+    const { spell } = held();
+    const carried = carriedByActs() && homeward === undefined && waiting === undefined;
+    if (!carried || spell === undefined || spell.keepers) return undefined;
+    const { bounds, maximized } = spell.home;
+    homeward = { from: spell.stood, to: bounds, maximized, going: "home" };
+    return homeward;
+  };
+
+  const stepLanded = (step: ConsoleStep): void => {
+    if (step !== homeward) return;
+    homeward = undefined;
+    keep({ on: held().on });
+  };
 
   const keep = (next: Standing): void => {
     setHeld(next);
@@ -71,11 +123,20 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
     }
   };
 
-  const becomeTheHub = async (company: string | undefined, desk: Desk): Promise<Desk> => {
-    const outline = hubOutline(desk);
-    const standing: ConsoleStand = { bounds: desk.console, maximized: desk.consoleMaximized };
-    const spell: Spell = { home: standing, stood: outline, thread: company, keepers: false };
+  const becomeTheHub = async (
+    company: string | undefined,
+    desk: Desk,
+    home: ConsoleStand = { bounds: desk.console, maximized: desk.consoleMaximized },
+  ): Promise<Desk> => {
+    const outline = hubOutline({ ...desk, console: home.bounds });
+    const spell: Spell = { home, stood: outline, thread: company, keepers: false };
+    homeward = undefined;
     keep({ ...held(), spell });
+    if (await carriedByActsNow()) {
+      stepWithTheNextAct({ from: desk.console, to: outline, maximized: false, going: "aside" });
+      void returnWhenNoneIsOutside();
+      return { ...desk, console: outline, consoleMaximized: false };
+    }
     const move = await moved({ bounds: outline, maximized: false }, desk.console);
     if (move === undefined) {
       keep({ on: held().on });
@@ -89,6 +150,9 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
   const roomFor = async (asked: RoomAsked): Promise<Desk> => {
     const desk = (await port?.desk().catch(() => undefined)) ?? asked.desk;
     const { on: makesRoom, spell } = held();
+    if (makesRoom && spell !== undefined && homeward !== undefined) {
+      return becomeTheHub(asked.company, desk, spell.home);
+    }
     if (spell !== undefined && asked.company !== undefined) {
       keep({ ...held(), spell: { ...spell, thread: asked.company } });
     }
@@ -98,7 +162,11 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
 
   const goHome = async (): Promise<void> => {
     const { spell } = held();
-    if (spell === undefined) return;
+    if (spell === undefined || homeward !== undefined) return;
+    if (takeStep() !== undefined) {
+      keep({ on: held().on });
+      return;
+    }
     if (!spell.keepers) await moved(spell.home, spell.stood);
     keep({ on: held().on });
   };
@@ -132,7 +200,13 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
   };
 
   const stopWatching = port?.onDeskChanged(theKeeperMovedIt);
-  onCleanup(() => stopWatching?.());
+  const stopHearingOfCraft = port?.onCraftChanged?.(setCraft);
+  port?.craft?.().then(setCraft, () => undefined);
+  onCleanup(() => {
+    stopWatching?.();
+    stopHearingOfCraft?.();
+    clearTimeout(waiting?.alone);
+  });
 
   createEffect(
     on(
@@ -147,6 +221,7 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
   return {
     standsAsHub: () => held().spell !== undefined,
     thread: () => held().spell?.thread,
+    steps: { pending: () => waiting?.step, take: takeStep, home: stepHome, landed: stepLanded },
     makeRoom: (asked) => inTurn(() => roomFor(asked)),
     toggle: () => {
       const makesRoom = !held().on;

@@ -1,4 +1,6 @@
+import { arrangementShapes } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
+import { dealsShaped } from "../feel/arrangements.ts";
 import { madeSafe } from "../feel/pattern-compose.ts";
 import { type Seat, seatOn } from "../feel/pattern-deals.ts";
 import { maximised, windowed, workAreas } from "../feel/pattern-testing.ts";
@@ -47,6 +49,19 @@ describe("a seat on the stage's lattice", () => {
     const { said, back } = madeARectangle(beside, { x: 1, y: 0, w: 5, h: 12 });
     expect(said).toEqual(["seat 1 was off the grid's lines and was moved onto them"]);
     expect(back).toEqual(namedSeats["left-half"]);
+  });
+
+  it("brings twelve panes back exactly where each stood, whatever shape they stood in, once told in twelfths and written again", () => {
+    const stage: ScreenRect = { x: 12, y: 12, width: 1380, height: 1008 };
+    for (const shape of arrangementShapes) {
+      for (const deal of dealsShaped(shape, 12)) {
+        const stood = deal.seats.map((seat) => seatOn(stage, seat));
+        const told = stood.map((bounds) => shareOnTheStage(seatOnTheLattice(stage, bounds)));
+        const { deal: written, said } = madeSafe({ name: "back", seats: told });
+        const back = written.seats.map((seat) => seatOn(stage, seat));
+        expect([shape, deal.name, said, back]).toEqual([shape, deal.name, [], stood]);
+      }
+    }
   });
 
   it("widens a seat narrower than a quarter until it can be read", () => {

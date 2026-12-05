@@ -7,9 +7,15 @@ import {
   namedLikeEachShape,
   shapesToTry,
 } from "./arrangements.ts";
-import { type Deal, dealMetrics, type Seat, type Share, shareOf } from "./pattern-deals.ts";
+import { type Deal, dealMetrics, type Seat, type Share, seatOn, shareOf } from "./pattern-deals.ts";
 
 const counts = Array.from({ length: 12 }, (_, at) => at + 1);
+
+const keepersStage = { x: 12, y: 12, width: 1380, height: 1008 };
+
+function evenGrids(count: number): string[][] {
+  return Array.from({ length: count }, () => ["grid"]);
+}
 
 function shares(deal: Deal): Share[] {
   return deal.seats.map(shareOf);
@@ -63,11 +69,11 @@ describe("the pictures tried for one large pane with cards around it", () => {
       dealsToTry({ shape: "lead-and-cards", led: true }, count).map((deals) =>
         deals.map((deal) => deal.name),
       );
-    expect(names(9)).toEqual([["marquee"], ["grid"]]);
-    expect(names(8)).toEqual([["studio"], ["banner"], ["grid"]]);
-    expect(names(11)).toEqual([["marquee"], ["keystone", "lead"], ["grid"]]);
-    expect(names(2)).toEqual([["lead and cards"], ["grid"]]);
-    expect(namedLikeEachShape["lead-and-stack"]).toEqual(["tower"]);
+    expect(names(9)).toEqual([["marquee"], ...evenGrids(5)]);
+    expect(names(8)).toEqual([["studio"], ["banner"], ...evenGrids(5)]);
+    expect(names(11)).toEqual([["marquee"], ["keystone", "lead"], ...evenGrids(6)]);
+    expect(names(2)).toEqual([["lead and cards"], ...evenGrids(2)]);
+    expect(namedLikeEachShape["lead-and-stack"]).toEqual([]);
   });
 });
 
@@ -125,6 +131,21 @@ describe("the arrangements a creature may name", () => {
     expect(stack.every((seat) => seat.x >= (lead?.width ?? 1) - 1e-9)).toBe(true);
   });
 
+  it("give the lead beside a stack of twelve the large seat, twice a card each way, not a column one card wide", () => {
+    const [twelve] = dealsShaped("lead-and-stack", 12);
+    const [lead, ...stack] = (twelve as Deal).seats.map((seat) => seatOn(keepersStage, seat));
+    expect([lead?.width, lead?.height]).toEqual([684, 498]);
+    expect(new Set(stack.map((card) => card.height))).toEqual(new Set([243]));
+    for (const count of [10, 11, 12]) {
+      const [large, ...cards] = first("lead-and-stack", count);
+      const narrowest = Math.min(...cards.map((card) => card.width));
+      const shortest = Math.min(...cards.map((card) => card.height));
+      const leadsBothWays =
+        (large?.width ?? 0) >= 2 * narrowest && (large?.height ?? 0) >= 2 * shortest;
+      expect([count, leadsBothWays]).toEqual([count, true]);
+    }
+  });
+
   it("split two large panes side by side over the rest, and lay a board out in columns of cards", () => {
     for (const count of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       const [left, right, ...rest] = first("split", count);
@@ -141,8 +162,11 @@ describe("the arrangements a creature may name", () => {
     }
     expect(dealsShaped("split", 11)).toEqual([]);
     const board = first("board", 7);
-    expect(new Set(board.map((card) => card.height))).toEqual(new Set([0.25]));
+    expect(new Set(board.map((card) => card.height))).toEqual(new Set([0.333333333]));
     expect(board.map((card) => card.x)).toEqual(board.map((card) => card.x).toSorted());
+    expect(first("board", 4).map((card) => [card.width, card.height])).toEqual(
+      Array(4).fill([0.5, 0.5]),
+    );
   });
 
   it("choose a shape of fitting character when only told how the panes relate", () => {

@@ -12,12 +12,19 @@ import {
 import { trustedIpc } from "../app-page.ts";
 import { displaySessionOf, floatsNatively } from "../companion/session.ts";
 import { type DeskDisplay, type ScreenPoint, surfaceChannels } from "./channels.ts";
-import { type HelperPipes, helperPipes, type PanesHelper, panesHelper } from "./helper.ts";
+import {
+  type HelperPipes,
+  helperPipes,
+  type PanesHelper,
+  panesHelper,
+  plansArguments,
+} from "./helper.ts";
 import { framePacer, glideFrameMs, timerLatenessOn } from "./pacer.ts";
 import { type IpcPort, type ScreenPort, type SurfaceService, startSurfaces } from "./surfaces.ts";
 import {
   type ConsoleWindowLike,
   grabEvents,
+  type PixelSize,
   reframeEvents,
   releaseEvents,
   type SurfaceWindowLike,
@@ -32,7 +39,7 @@ export interface ElectronSurfaceSeams {
   waylandDisplay?: string | undefined;
   ozonePlatform?: string | undefined;
   moverPath?: string | undefined;
-  openMover?: ((path: string) => HelperPipes) | undefined;
+  openMover?: ((path: string, withArguments?: readonly string[]) => HelperPipes) | undefined;
 }
 
 export interface SurfaceDoor {
@@ -96,8 +103,13 @@ function moverHelper(seams: ElectronSurfaceSeams): PanesHelper | undefined {
   const path = seams.moverPath;
   if (seams.platform !== "win32" || path === undefined || !win32.isAbsolute(path)) return undefined;
   try {
-    const pipes = (seams.openMover ?? helperPipes)(path);
-    return panesHelper(pipes, process.pid, (news) => console.warn(news));
+    const open = seams.openMover ?? helperPipes;
+    return panesHelper(
+      open(path, plansArguments),
+      process.pid,
+      (news) => console.warn(news),
+      () => open(path),
+    );
   } catch {
     return undefined;
   }
@@ -144,6 +156,7 @@ function consoleLike(window: BrowserWindow): ConsoleWindowLike {
   const contents = window.webContents;
   return {
     id: window.id,
+    nativeHandle: () => handleOf(window),
     sourceId: () => window.getMediaSourceId(),
     bounds: () => window.getBounds(),
     contentBounds: () => window.getContentBounds(),
@@ -156,6 +169,10 @@ function consoleLike(window: BrowserWindow): ConsoleWindowLike {
     focus: () => window.focus(),
     send: (channel, payload) => {
       if (!window.isDestroyed() && !contents.isDestroyed()) contents.send(channel, payload);
+    },
+    drawnAfterResize: (since) => drawnAfterResize(contents, since),
+    showWhole: () => {
+      if (!window.isDestroyed()) window.setOpacity(1);
     },
     on: (signal, listener) => {
       if (signal === "reframed") onEach(window, reframeEvents, listener);
@@ -181,6 +198,7 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
     setTitle: (title) => window.setTitle(title),
     setZoomFactor: (factor) => contents.setZoomFactor(factor),
     ...surfaceVisibility(window, platform),
+    drawnAfterResize: (since) => drawnAfterResize(contents, since),
     focus: () => window.focus(),
     isVisible: () => window.isVisible(),
     isMaximized: () => window.isMaximized(),
@@ -198,7 +216,10 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
 function surfaceVisibility(
   window: BrowserWindow,
   platform: NodeJS.Platform,
-): Pick<SurfaceWindowLike, "show" | "showInactive" | "hide"> {
+): Pick<
+  SurfaceWindowLike,
+  "show" | "showInactive" | "hide" | "showVeiled" | "unveil" | "leaveThePointer"
+> {
   if (platform !== "win32") {
     return {
       show: () => window.show(),
@@ -217,20 +238,62 @@ function surfaceVisibility(
     park();
     window.hide();
   };
-  const show = (active: boolean): void => {
+  const showVeiled = (active: boolean): void => {
     showing = true;
     window.setFocusable(true);
     window.setSkipTaskbar(true);
     window.setIgnoreMouseEvents(false);
     if (active) window.show();
     else window.showInactive();
-    window.setOpacity(1);
+  };
+  const unveil = (): void => {
+    if (showing) window.setOpacity(1);
+  };
+  const show = (active: boolean): void => {
+    showVeiled(active);
+    unveil();
   };
   park();
   window.on("show", () => {
     if (!showing) hide();
   });
-  return { show: () => show(true), showInactive: () => show(false), hide };
+  return {
+    show: () => show(true),
+    showInactive: () => show(false),
+    showVeiled,
+    unveil,
+    leaveThePointer: () => window.setIgnoreMouseEvents(true),
+    hide,
+  };
+}
+
+// A page has drawn itself at its new size once two frames have begun since it saw the change.
+const drawnPatienceMs = 1500;
+
+// Answers at once (after two frames) when the page is already at another size than `since`, so a
+// change that came between two asks is not missed.
+const pageDrawnAfterResize = (since: PixelSize | undefined): string => `new Promise((drawn) => {
+  const size = () => [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)];
+  const report = () => requestAnimationFrame(() => requestAnimationFrame(() => drawn(size())));
+  const [width, height] = size();
+  if (${since === undefined ? "false" : `width !== ${since.width} || height !== ${since.height}`}) return report();
+  addEventListener("resize", report, { once: true });
+  setTimeout(() => drawn(null), ${drawnPatienceMs});
+})`;
+
+function drawnAfterResize(
+  contents: WebContents,
+  since?: PixelSize,
+): Promise<PixelSize | undefined> {
+  if (contents.isDestroyed()) return Promise.resolve(undefined);
+  return contents
+    .executeJavaScript(pageDrawnAfterResize(since), true)
+    .then((drawn: unknown) => {
+      if (!Array.isArray(drawn)) return undefined;
+      const [width, height] = drawn as number[];
+      return width !== undefined && height !== undefined ? { width, height } : undefined;
+    })
+    .catch(() => undefined);
 }
 
 // The helper names a window by its handle in hexadecimal; Electron hands the handle over as the

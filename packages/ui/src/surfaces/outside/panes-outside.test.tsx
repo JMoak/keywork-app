@@ -4,13 +4,29 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { arrivalFadesAfterMs } from "../../chrome/signals.ts";
 import type { LifecycleState } from "../../chrome/stamp.ts";
+import type { ConsoleStep } from "../feel/act.ts";
 import type { OutsideKind } from "../feel/arrange.ts";
 import { dealsToTry } from "../feel/arrangements.ts";
 import { gathering, typingHold } from "../feel/choreography.ts";
+import { smallMoveMetrics } from "../feel/manner.ts";
 import type { Authored } from "../feel/pattern-compose.ts";
-import type { Desk, Glide, ScreenRect, SurfaceId, SurfaceShow, SurfacesPort } from "../port.ts";
+import type {
+  Act,
+  Desk,
+  Glide,
+  ScreenRect,
+  SurfaceId,
+  SurfaceShow,
+  SurfacesPort,
+} from "../port.ts";
 import { type FakeDesktopOptions, fakeDesktop, turn } from "../runtime/testing.ts";
-import { createPanesOutside, type PanesOutsideOptions, type Tenant } from "./panes-outside.tsx";
+import {
+  type ConsoleSteps,
+  createPanesOutside,
+  type PanesOutsideOptions,
+  type RoomAsked,
+  type Tenant,
+} from "./panes-outside.tsx";
 
 const cleanups: Array<() => void> = [];
 
@@ -834,9 +850,9 @@ describe("a burst of panes arriving together", () => {
     const made = await warmed(bench({}, {}, {}, true));
     await made.outside.send(paneNamed("mine").tenant, byHand);
     await sentTogether(made, 3, byACreature, "note");
-    expect(made.stacks).toEqual([
-      [made.idOf("note-0"), made.idOf("note-1"), made.idOf("note-2"), made.idOf("mine")],
-    ]);
+    const inTheOrderTheyArrived = made.shows.slice(1).map((show) => show.id);
+    expect(inTheOrderTheyArrived).toHaveLength(3);
+    expect(made.stacks).toEqual([[...inTheOrderTheyArrived, made.idOf("mine")]]);
     expect(made.desktop.calls.filter((call) => call.startsWith("focus "))).toEqual([]);
     expect(made.outside.holdingFocus()).toBe("mine");
     expect(made.shows.slice(1).every((show) => show.focus === false)).toBe(true);
@@ -1334,10 +1350,10 @@ describe("a thread's panes set outside over a turn", () => {
       bench({ noRoom: (tenants) => turnedAway.push(...tenants.map((tenant) => tenant.key)) }),
     );
     const keys = Array.from({ length: 12 }, (_, at) => `pane-${at}`);
-    const panes = await seatedOf(made, keys, 8);
-    await shown(made, 8);
-    expect(turnedAway).toEqual(keys.slice(8));
-    expect(panes.slice(8).every((pane) => pane.log.includes("came home") && isInside(pane))).toBe(
+    const panes = await seatedOf(made, keys, 10);
+    await shown(made, 10);
+    expect(turnedAway).toEqual(keys.slice(10));
+    expect(panes.slice(10).every((pane) => pane.log.includes("came home") && isInside(pane))).toBe(
       true,
     );
     expect([...made.outside.places().values()].filter((place) => place.x < 1112)).toEqual([]);
@@ -1347,10 +1363,10 @@ describe("a thread's panes set outside over a turn", () => {
 describe("a thread's panes drilled into, arranged in part, and never shown without a seat", () => {
   const holdsACard = (place: ScreenRect): boolean => place.width >= 320 && place.height >= 160;
 
-  async function eightOut(made: ReturnType<typeof bench>): Promise<string[]> {
-    const keys = Array.from({ length: 8 }, (_, at) => `pane-${at}`);
+  async function tenOut(made: ReturnType<typeof bench>): Promise<string[]> {
+    const keys = Array.from({ length: 10 }, (_, at) => `pane-${at}`);
     for (const key of keys) void made.outside.send(paneNamed(key).tenant, ofOneThread);
-    await vi.waitFor(() => expect(made.outside.places().size).toBe(8));
+    await vi.waitFor(() => expect(made.outside.places().size).toBe(10));
     return keys;
   }
 
@@ -1371,19 +1387,19 @@ describe("a thread's panes drilled into, arranged in part, and never shown witho
         setOutAgain: (seats) => cameBack.push(seats),
       }),
     );
-    await eightOut(made);
+    await tenOut(made);
     const stood = new Map(made.outside.places());
     await joined(made, "child", { from: "pane-0", leads: true, weight: 4 });
     await vi.waitFor(() => expect(made.outside.places().has("child")).toBe(true));
-    expect(turnedAway).toEqual(["pane-7"]);
+    expect(turnedAway).toEqual(["pane-9"]);
     const drilled = made.outside.places();
-    expect(drilled.size).toBe(8);
+    expect(drilled.size).toBe(10);
     expect(overlapping([...drilled.values()])).toEqual([]);
     await made.outside.recall(["child"]);
-    expect(cameBack).toEqual([new Map([["pane-7", stood.get("pane-7")]])]);
+    expect(cameBack).toEqual([new Map([["pane-9", stood.get("pane-9")]])]);
     const after = made.outside.places();
     expect([...after.keys()].toSorted()).toEqual(
-      [...stood.keys()].filter((key) => key !== "pane-7"),
+      [...stood.keys()].filter((key) => key !== "pane-9"),
     );
     for (const [key, place] of after) expect(place, key).toEqual(stood.get(key));
   });
@@ -1419,9 +1435,12 @@ describe("a thread's panes drilled into, arranged in part, and never shown witho
   it("never shows a pane without a seat of card size: one arising into a full stage goes back instead", async () => {
     const turnedAway: string[] = [];
     const made = await warmed(
-      bench({ noRoom: (tenants) => turnedAway.push(...tenants.map((tenant) => tenant.key)) }),
+      bench({
+        random: () => 0,
+        noRoom: (tenants) => turnedAway.push(...tenants.map((tenant) => tenant.key)),
+      }),
     );
-    await eightOut(made);
+    await tenOut(made);
     const { pane, arrived } = await joined(made, "extra", { from: "pane-3" });
     expect(await arrived).toBeUndefined();
     expect(turnedAway).toEqual(["extra"]);
@@ -1445,6 +1464,7 @@ describe("a thread's panes drilled into, arranged in part, and never shown witho
     const steppedAside: string[] = [];
     const made = await warmed(
       bench({
+        random: () => 0,
         noRoom: (tenants) => turnedAway.push(...tenants.map((tenant) => tenant.key)),
         steppedAside: (tenants) => steppedAside.push(...tenants.map((tenant) => tenant.key)),
       }),
@@ -1618,6 +1638,163 @@ describe("an arrangement that names things not yet out", () => {
       instruction: { kind: "dealt", deals: asCards },
     });
     expect(again).toMatchObject({ letGo: false });
+  });
+});
+
+describe("a creature's panes played as whole acts by the mover", () => {
+  const asCards = (count: number) => dealsToTry({ shape: "grid", led: false }, count);
+  const asColumns = (count: number) => dealsToTry({ shape: "columns", led: false }, count);
+  const wide: ScreenRect = { x: 320, y: 116, width: 1280, height: 800 };
+  const midway: ScreenRect = { x: 160, y: 58, width: 892, height: 920 };
+
+  function stage(options: Partial<PanesOutsideOptions> = {}, standsOn: () => Desk = () => desk) {
+    const desktop = fakeDesktop();
+    const acts: Act[] = [];
+    const curtains: Array<() => void> = [];
+    let holdsActs = false;
+    const port: SurfacesPort = {
+      ...desktop.port,
+      desk: async () => standsOn(),
+      craft: async () => ({ wholeActs: true, scaled: true }),
+      enact: (act) => {
+        acts.push(act);
+        for (const part of act.parts) {
+          if (part.entering !== undefined) desktop.emit({ kind: "shown", id: part.id });
+        }
+        return holdsActs ? new Promise((done) => curtains.push(done)) : Promise.resolve();
+      },
+    };
+    const outside = createPanesOutside({
+      port,
+      windows: { open: desktop.open },
+      motion: () => gliding,
+      backdrop: () => "backdrop-token",
+      insideHint: () => "ctrl+k enter",
+      refused: () => undefined,
+      desktopRefused: () => undefined,
+      random: () => 0,
+      ...options,
+    });
+    cleanups.push(outside.dispose, desktop.closeEverything);
+    const idOf = (key: string): SurfaceId =>
+      acts.flatMap((act) => act.parts).find((part) => part.entering?.show.title === key)?.entering
+        ?.show.id ?? key;
+    return {
+      outside,
+      acts,
+      idOf,
+      holdActs: () => {
+        holdsActs = true;
+      },
+      raiseTheCurtains: () => {
+        holdsActs = false;
+        for (const done of curtains.splice(0)) done();
+      },
+    };
+  }
+
+  async function stagedAndWarm(...asked: Parameters<typeof stage>) {
+    const made = stage(...asked);
+    await turn();
+    await turn();
+    return made;
+  }
+
+  function steppingAside() {
+    let step: ConsoleStep | undefined;
+    let theHub = false;
+    const steps: ConsoleSteps = {
+      pending: () => step,
+      take: () => {
+        const taken = step;
+        step = undefined;
+        return taken;
+      },
+      home: () => undefined,
+      landed: () => undefined,
+    };
+    const makeRoom = async ({ desk: standing }: RoomAsked): Promise<Desk> => {
+      if (theHub) return standing;
+      theHub = true;
+      step = { from: standing.console, to: asTheHub.console, maximized: false, going: "aside" };
+      return asTheHub;
+    };
+    return { steps, makeRoom };
+  }
+
+  it("lays a second order out beside where the console is going, and glides what loses its seat into the console", async () => {
+    let consoleAt = wide;
+    const room = steppingAside();
+    const cameHome: string[] = [];
+    const made = await stagedAndWarm({ makeRoom: room.makeRoom, consoleSteps: room.steps }, () => ({
+      ...desk,
+      console: consoleAt,
+    }));
+    const keys = Array.from({ length: 8 }, (_, at) => `file-${at}`);
+    for (const key of keys) {
+      const pane = paneNamed(key, "file");
+      const tenant = { ...pane.tenant, cameHome: () => void cameHome.push(key) };
+      void made.outside.send(tenant, { ...ofOneThread, arranging: true });
+    }
+    made.holdActs();
+    const asAGrid = await made.outside.arrange({
+      keys,
+      instruction: { kind: "dealt", deals: asCards },
+    });
+    expect(asAGrid).toMatchObject({ seated: keys });
+    await vi.waitFor(() => expect(made.acts).toHaveLength(1));
+    expect(made.acts[0]?.console?.to).toEqual(asTheHub.console);
+    consoleAt = midway;
+    const asColumnsMidway = await made.outside.arrange({
+      keys,
+      instruction: { kind: "dealt", deals: asColumns },
+    });
+    made.raiseTheCurtains();
+    expect(asColumnsMidway).toMatchObject({ look: "columns", seated: keys, unseated: [] });
+    const columns = [...made.outside.places().values()];
+    expect(columns).toHaveLength(8);
+    expect(new Set(columns.map((seat) => seat.x)).size).toBe(4);
+    expect(columns.filter((seat) => seat.x < asTheHub.console.width + 12)).toEqual([]);
+    expect(overlapping(columns)).toEqual([]);
+    const before = made.acts.length;
+    await made.outside.arrange({
+      keys: ["file-0", "file-1"],
+      instruction: {
+        kind: "written",
+        seats: [
+          { key: "file-0", share: { x: 0, y: 0, width: 0.5, height: 1 } },
+          { key: "file-1", share: { x: 0.5, y: 0, width: 0.5, height: 1 } },
+        ],
+      },
+    });
+    await vi.waitFor(() => expect(cameHome.length).toBeGreaterThan(0));
+    const leavings = made.acts
+      .slice(before)
+      .flatMap((act) => act.parts)
+      .filter((part) => part.leaving !== undefined);
+    expect(leavings.map((part) => part.leaving?.style)).toEqual(cameHome.map(() => "glide"));
+    expect(leavings.map((part) => part.id).toSorted()).toEqual(cameHome.map(made.idOf).toSorted());
+  });
+
+  it("has one newcomer joining a set already out hop, or dip where the top of the screen leaves no room", async () => {
+    const made = await stagedAndWarm(makingRoom);
+    for (const key of ["plan", "notes"]) {
+      void made.outside.send(paneNamed(key).tenant, { ...ofOneThread, mood: "brisk" });
+    }
+    await vi.waitFor(() => expect(made.outside.places().size).toBe(2));
+    void made.outside.send(paneNamed("todo").tenant, { ...ofOneThread, mood: "eager" });
+    await vi.waitFor(() => expect(made.outside.places().size).toBe(3), { timeout: 2000 });
+    const joining = made.acts.find((act) =>
+      act.parts.some((part) => part.entering?.show.title === "todo"),
+    );
+    const seat = joining?.parts.find((part) => part.entering?.show.title === "todo")?.to;
+    const room = (seat?.y ?? 0) - desk.workArea.y;
+    expect(joining?.moves).toContainEqual(
+      expect.objectContaining({
+        id: made.idOf("todo"),
+        name: room >= smallMoveMetrics.hopRisesPx ? "hop" : "nod",
+      }),
+    );
   });
 });
 

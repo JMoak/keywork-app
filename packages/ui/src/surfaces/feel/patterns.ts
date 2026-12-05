@@ -2,10 +2,12 @@ import { type Extent, overlaps } from "@keywork-app/habitat";
 import type { Desk, ScreenRect, SurfaceId } from "../port.ts";
 import { orbit, outsideMetrics, type Standing, type Wanted } from "./arrange.ts";
 import { arrivalTiming, glideTiming, type Start } from "./choreography.ts";
+import { seatedForLeastTravel, type Trades } from "./least-travel.ts";
 import { dealsFor } from "./pattern-catalogue.ts";
 import {
   type Deal,
   dealMetrics,
+  evenCuts,
   flipped,
   holdsOn,
   largestFirst,
@@ -73,6 +75,7 @@ export interface Incoming {
   readonly arriving: readonly Wanted[];
   readonly standing?: readonly ScreenRect[] | undefined;
   readonly led?: boolean | undefined;
+  readonly trades?: Trades | undefined;
 }
 
 export interface Arrangement {
@@ -153,13 +156,18 @@ export function waysBeside(
   const { desk, ladder, standing, led } = burst;
   const largest = ladder[0] ?? [];
   if (largest.length === 0) return [];
+  const incoming: Incoming = { desk, arriving: largest, standing, led };
+  const withoutShrinkingToCards = (): readonly Way[] =>
+    cardWaysBeside({ ...burst, ladder: aboveTheCards(ladder) }, rooms);
   const asCards = (): readonly Way[] => cardWaysBeside(burst, rooms);
-  const asADeal = (): readonly Way[] =>
-    dealWaysOn(clear, dealsFor(largest.length), { desk, arriving: largest, standing, led });
+  const asADeal = (): readonly Way[] => dealWaysOn(clear, dealsFor(largest.length), incoming);
+  const cutToTheRoom = (): readonly Way[] =>
+    firstFound(evenCuts(largest.length), (cut) => anyOf(dealWaysOn(clear, [cut], incoming))) ?? [];
   const isACrowd = largest.length >= dealMetrics.fewest;
-  return (
-    firstFound(isACrowd ? [asADeal, asCards] : [asCards, asADeal], (ways) => anyOf(ways())) ?? []
-  );
+  const inOrderOfChoice = isACrowd
+    ? [asADeal, cutToTheRoom, asCards]
+    : [withoutShrinkingToCards, asADeal, cutToTheRoom, asCards];
+  return firstFound(inOrderOfChoice, (ways) => anyOf(ways())) ?? [];
 }
 
 export function dealWaysOn(
@@ -275,6 +283,10 @@ export function cardWaysBeside(burst: Burst, grounds: readonly Ground[]): readon
   return firstFound(attempts, (attempt) => anyOf(attempt())) ?? [];
 }
 
+function aboveTheCards(ladder: Burst["ladder"]): Burst["ladder"] {
+  return ladder.length > 1 ? ladder.slice(0, -1) : ladder;
+}
+
 function waysOnEvery(grounds: readonly Ground[], incoming: Incoming): readonly Way[] {
   return distinct(grounds.flatMap((ground) => waysOn(ground, incoming)));
 }
@@ -372,7 +384,7 @@ function dealtOnto(
   seating: Seating,
 ): Way {
   const { desk, arriving } = incoming;
-  const seated = seating(picture, arriving);
+  const seated = tradedForLeastTravel(seating(picture, arriving), canvas, picture, incoming);
   const fromTheConsole = (seat: Seat): Cell => {
     const { x, y } = shareOf(canvas.side === "left" ? reflected(seat) : seat);
     return { column: x, row: y };
@@ -392,6 +404,45 @@ function dealtOnto(
     order.flatMap((at) => seated[at]?.id ?? []),
   );
 }
+
+function tradedForLeastTravel(
+  seated: readonly Seated[],
+  canvas: Ground,
+  picture: Deal,
+  { arriving, led, trades }: Incoming,
+): Seated[] {
+  const stands = new Map(
+    arriving.flatMap((pane) =>
+      pane.stands === undefined ? [] : [[pane.id, pane.stands] as const],
+    ),
+  );
+  if (trades === undefined || stands.size < 2) return [...seated];
+  const [leadSeat] = largestFirst(picture.seats);
+  const lead = led === true ? seated.find(({ seat }) => seat === leadSeat) : undefined;
+  const dealt = seatedForLeastTravel({
+    seats: seated.map(({ id, seat }) => ({ id, bounds: seatOn(canvas.room, seat) })),
+    stands,
+    trades,
+    keeps: new Set(lead === undefined ? [] : [lead.id]),
+  });
+  const seatAt = (bounds: ScreenRect): Seat | undefined =>
+    seated.find(({ seat }) => sameRect(seatOn(canvas.room, seat), bounds))?.seat;
+  return seated.map(({ id, seat }, at) => ({
+    id,
+    seat: seatAt(dealt[at]?.bounds ?? emptyRect) ?? seat,
+  }));
+}
+
+function sameRect(one: ScreenRect, other: ScreenRect): boolean {
+  return (
+    one.x === other.x &&
+    one.y === other.y &&
+    one.width === other.width &&
+    one.height === other.height
+  );
+}
+
+const emptyRect: ScreenRect = { x: 0, y: 0, width: 0, height: 0 };
 
 function seatedByWeight(picture: Deal, arriving: readonly Wanted[]): Seated[] {
   const heaviestFirst = arriving.toSorted((one, other) => (other.weight ?? 0) - (one.weight ?? 0));

@@ -71,7 +71,7 @@ export interface YardModel {
   readonly lineage: YardLineage;
   attend(notice: AttendNotice): void;
   withdrawn(id: string): boolean;
-  shellOf(setting: YardSetting): ShellSeams;
+  shellOf(setting: Pick<YardSetting, "id">): ShellSeams;
   ownerOf(setting: YardSetting): string;
   raiseByHand(setting: YardSetting): void;
   restorePlot(plot: PlotCard): void;
@@ -113,7 +113,7 @@ export function createYardModel(seams: YardModelSeams): YardModel {
     withdrawals.note(batch);
     step();
   });
-  const shellOf = (setting: YardSetting): ShellSeams =>
+  const shellOf = (setting: Pick<YardSetting, "id">): ShellSeams =>
     home.owns(setting.id) ? (seams.home() ?? seams.shell) : seams.shell;
 
   return {

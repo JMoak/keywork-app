@@ -7,6 +7,9 @@ export const surfaceChannels = {
   close: "surfaces:close",
   glide: "surfaces:glide",
   play: "surfaces:play",
+  enact: "surfaces:enact",
+  craft: "surfaces:craft",
+  craftChanged: "surfaces:craft-changed",
   focus: "surfaces:focus",
   focusConsole: "surfaces:focus-console",
   stack: "surfaces:stack",
@@ -83,6 +86,105 @@ export interface Play {
   readonly parts: readonly PlayPart[];
 }
 
+export interface Spring {
+  readonly durationMs: number;
+  readonly bounce: number;
+}
+
+// How a pane's first showing looks. A glide starts whole at a rect and travels; a lift fades in
+// a short step below its seat; a pop and an unfold are drawn scaled, in its seat or out of a rect.
+export type Arriving =
+  | { readonly style: "glide"; readonly from: ScreenRect; readonly fadeMs: number }
+  | { readonly style: "lift"; readonly byPx: number; readonly fadeMs: number }
+  | {
+      readonly style: "pop";
+      readonly fromScale: number;
+      readonly fadeMs: number;
+      readonly bounce: number;
+    }
+  | {
+      readonly style: "unfold";
+      readonly from: ScreenRect;
+      readonly fadeMs: number;
+      readonly bounce: number;
+    };
+
+export interface Entering {
+  readonly show: SurfaceShow;
+  readonly how: Arriving;
+}
+
+export type LeavingStyle = "glide" | "sink" | "fold";
+
+export interface Leaving {
+  readonly style: LeavingStyle;
+  readonly fadeMs: number;
+}
+
+// A stop on the way: the pane travels to this rect first, and `thenMs` after setting off goes on
+// to where its part ends, over `finishMs`, keeping the speed it has.
+export interface Via {
+  readonly at: ScreenRect;
+  readonly thenMs: number;
+  readonly finishMs: number;
+}
+
+// One pane's part in an act, in screen coordinates: where it ends at its real size, when it sets
+// off after the act begins, and the spring it travels on. With `entering` it is shown as part of
+// the act; with `leaving` it is hidden when its part ends; `via` is only for a pane already out.
+export interface ActPart {
+  readonly id: SurfaceId;
+  readonly to: ScreenRect;
+  readonly atMs: number;
+  readonly spring: Spring;
+  readonly entering?: Entering | undefined;
+  readonly leaving?: Leaving | undefined;
+  readonly via?: Via | undefined;
+}
+
+export const smallMoves = [
+  "nudge",
+  "nod",
+  "shake",
+  "hop",
+  "lean",
+  "settle",
+  "breathe",
+  "recoil",
+] as const;
+
+export type SmallMoveName = (typeof smallMoves)[number];
+
+export interface SmallMove {
+  readonly id: SurfaceId;
+  readonly name: SmallMoveName;
+  readonly toward?: ScreenPoint | undefined;
+  readonly atMs?: number | undefined;
+  readonly strength?: number | undefined;
+}
+
+// A whole act, handed over at once so that none of its timing rides on the page's timers.
+export interface ConsolePart {
+  readonly to: ScreenRect;
+  readonly atMs: number;
+  readonly spring: Spring;
+  readonly maximized: boolean;
+}
+
+export interface Act {
+  readonly parts: readonly ActPart[];
+  readonly moves: readonly SmallMove[];
+  readonly console?: ConsolePart | undefined;
+}
+
+// What the host can do with an act: play it whole on its own clock, and draw a pane scaled.
+export interface Stagecraft {
+  readonly wholeActs: boolean;
+  readonly scaled: boolean;
+}
+
+export const noStagecraft: Stagecraft = { wholeActs: false, scaled: false };
+
 export interface ConsoleStand {
   readonly bounds: ScreenRect;
   readonly maximized: boolean;
@@ -107,6 +209,7 @@ export type SurfaceEvent =
       readonly bounds: ScreenRect;
       readonly by: SurfaceMover;
     }
+  | { readonly kind: "shown"; readonly id: SurfaceId }
   | { readonly kind: "focused"; readonly id: SurfaceId }
   | { readonly kind: "blurred"; readonly id: SurfaceId }
   | { readonly kind: "closed"; readonly id: SurfaceId };
@@ -119,6 +222,9 @@ export interface SurfacesPort {
   close(id: SurfaceId): Promise<void>;
   glide(glide: Glide): Promise<void>;
   play?(play: Play): Promise<void>;
+  enact?(act: Act): Promise<void>;
+  craft?(): Promise<Stagecraft>;
+  onCraftChanged?(listener: (craft: Stagecraft) => void): () => void;
   focus(id: SurfaceId): Promise<void>;
   focusConsole(): Promise<void>;
   stack?(bottomToTop: readonly SurfaceId[]): Promise<void>;

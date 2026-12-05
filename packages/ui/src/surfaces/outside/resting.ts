@@ -9,6 +9,7 @@ import { firstFound, type Ground, roomsBeside } from "../feel/pattern-ground.ts"
 import {
   cardWaysBeside,
   dealWaysOn,
+  type Incoming,
   inTurn,
   type Start,
   tidyWays,
@@ -27,6 +28,7 @@ export interface Seeking {
   readonly last: ScreenRect | undefined;
   readonly wanted?: SizeName | undefined;
   readonly weight?: number | undefined;
+  readonly stands?: ScreenRect | undefined;
 }
 
 export interface Taste extends Asking {
@@ -266,7 +268,7 @@ interface Sought {
 }
 
 function waysThatHold({ desk, clear, ladder, shapes, standing, led }: Sought): readonly Way[] {
-  const incoming = { desk, arriving: ladder[0] ?? [], standing, led };
+  const incoming: Incoming = { desk, arriving: ladder[0] ?? [], standing, led, trades: "freely" };
   const shaped = firstFound(shapes, (deals) => {
     const ways = dealWaysOn(clear, deals, incoming);
     return ways.length > 0 ? ways : undefined;
@@ -276,7 +278,7 @@ function waysThatHold({ desk, clear, ladder, shapes, standing, led }: Sought): r
 
 function waysAsWanted({ desk, clear, ladder, shapes, standing, led }: Sought): readonly Way[] {
   const wanted = ladder[0] ?? [];
-  const incoming = { desk, arriving: wanted, standing, led };
+  const incoming: Incoming = { desk, arriving: wanted, standing, led, trades: "freely" };
   const [asked] = shapes;
   if (asked !== undefined) return dealWaysOn(clear, asked, incoming);
   if (wanted.length < dealMetrics.fewest) {
@@ -310,7 +312,7 @@ function ladderFor(area: ScreenRect, seeking: readonly Seeking[], taste: Taste):
     seeking.map((pane, index) => {
       const rung = Math.min(wanted[index] ?? 0, largest - down);
       const size = presetSize(arrivalSizes[rung] ?? "card", area, pane.kind);
-      return { id: pane.id, size, weight: weights[index] };
+      return { id: pane.id, size, weight: weights[index], stands: pane.stands };
     }),
   );
 }

@@ -1,9 +1,11 @@
 import type { ArrangementRelation, ArrangementShape, ArrangementSide } from "@keywork-app/protocol";
 import { dealsFor } from "./pattern-catalogue.ts";
 import {
+  cutEvenly,
   type Deal,
   dealMetrics,
   drawn,
+  evenCuts,
   largestFirst,
   reflected,
   type Seat,
@@ -34,14 +36,15 @@ export const namedLikeEachShape: Readonly<Record<ArrangementShape, readonly stri
   columns: [],
   rows: [],
   "lead-and-cards": ["marquee", "studio", "banner", "keystone", "lead"],
-  "lead-and-stack": ["tower"],
-  split: ["pair", "gallery"],
+  "lead-and-stack": [],
+  split: ["pair"],
   board: ["ledger"],
 };
 
 export function dealsToTry(shaping: Shaping, count: number): readonly (readonly Deal[])[] {
-  const groups = shapesToTry(shaping, count).flatMap((shape) => inOrderOfChoice(shape, count));
-  return [...groups, [evenGrid(count)]]
+  const asShaped = shapesToTry(shaping, count).flatMap((shape) => inOrderOfChoice(shape, count));
+  const cutToTheRoom = evenGridsToTry(count).map((grid) => [grid]);
+  return [...asShaped, ...cutToTheRoom]
     .filter((deals) => deals.length > 0)
     .map((deals) => deals.map((deal) => facing(deal, shaping.side)));
 }
@@ -108,11 +111,7 @@ export function dealsShaped(shape: ArrangementShape, count: number): readonly De
 
 export function evenGrid(count: number): Deal {
   const columns = Math.min(dealMetrics.finestCut, Math.ceil(Math.sqrt(count)));
-  const rows = Math.ceil(count / columns);
-  const seats = Array.from({ length: count }, (_, at) =>
-    cell(columns, at % columns, rows, Math.floor(at / columns)),
-  );
-  return { name: "grid", seats };
+  return cutEvenly(count, { columns, rows: Math.ceil(count / columns) });
 }
 
 const builders: Record<ArrangementShape, (count: number) => readonly Deal[]> = {
@@ -144,9 +143,20 @@ const splits: Readonly<Record<number, readonly string[]>> = {
   6: ["aabb", "aabb", "cdef"],
   7: ["aabb", "aabb", "ccdd", "eefg"],
   8: ["aabb", "aabb", "cdef", "gghh"],
+  10: ["aabb", "aabb", "cdef", "ghij"],
 };
 
 const stackBesideTheLead = { rows: dealMetrics.finestCut, columns: 2 } as const;
+
+const leadBesideALongerStack: Readonly<Record<number, readonly string[]>> = {
+  10: ["aabc", "aade", "aafg", "hhij"],
+  11: ["aabc", "aade", "aafg", "hijk"],
+  12: ["aabc", "aade", "fghi", "jjkl"],
+};
+
+function evenGridsToTry(count: number): readonly Deal[] {
+  return distinct([evenGrid(count), ...evenCuts(count)]);
+}
 
 function pictured(name: string, picture: readonly string[] | undefined): Deal[] {
   return picture === undefined ? [] : [largestSeatFirst(drawn(name, ...picture))];
@@ -168,7 +178,7 @@ function board(count: number): Deal {
   const perColumn = count <= 3 ? 1 : Math.min(dealMetrics.finestCut, Math.ceil(Math.sqrt(count)));
   const columns = Math.ceil(count / perColumn);
   const seats = Array.from({ length: count }, (_, at) =>
-    cell(columns, Math.floor(at / perColumn), dealMetrics.finestCut, at % perColumn),
+    cell(columns, Math.floor(at / perColumn), perColumn, at % perColumn),
   );
   return { name: "board", seats };
 }
@@ -182,7 +192,7 @@ function leadBesideAStack(count: number): Deal[] {
     const stack = Array.from({ length: rest }, (_, row) => cell(3, 2, rest, row));
     return [{ name: "lead and stack", seats: [lead, ...stack] }];
   }
-  if (rest > rows * columns) return [];
+  if (rest > rows * columns) return pictured("lead and stack", leadBesideALongerStack[count]);
   const deep = Math.ceil(rest / columns);
   const lead = cell(2, 0, 1, 0);
   const stack = Array.from({ length: rest }, (_, at) =>

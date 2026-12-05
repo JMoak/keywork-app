@@ -4,6 +4,8 @@ import type {
   Arrangement,
   ArrangementAnswer,
   BusEnvelope,
+  CreatureDeliveryChange,
+  GestureName,
   KeeperShowOutcome,
   Mood,
   Setting,
@@ -82,9 +84,13 @@ export interface SettingPanes {
   restore(): Promise<void>;
 }
 
-export type Leaving = "asked" | "arranged" | "returned" | "grown" | "crowds" | "opened";
+export type Leaving = "asked" | "arranged" | "shaped" | "returned" | "grown" | "crowds" | "opened";
 
 export const replacementGraceMs = 80;
+
+export const smallMovesFreshForMs = 5_000;
+
+export const arrangementsRemembered = 64;
 
 export const sizeNamed: Readonly<Record<SettingSize, SizeName>> = {
   card: "card",
@@ -115,6 +121,8 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
   const railedFrom = new Map<PaneId, string>();
   const clients = new Map<string, PlacementsClient>();
   const sent = new Map<string, string>();
+  const setOutLastTurn = new Map<string, string[]>();
+  let carriedOut: readonly string[] = [];
   let due: ReturnType<typeof setTimeout> | undefined;
 
   const paneOf = (id: string | null | undefined): PaneId | undefined => {
@@ -125,12 +133,13 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     const pane = paneOf(id);
     return pane !== undefined && tiler.isOutside(pane);
   };
+  const goesOutside = (id: string, pane: PaneId): boolean =>
+    tiler.isOutside(pane) || opening.has(id);
   const settingOf = (id: string | undefined): YardSetting | undefined =>
     seams.settings().find((setting) => setting.id === id);
 
   const reasonToLeave = (setting: YardSetting): Leaving | undefined => {
     if (!outside.reachesOutside) return undefined;
-    if (arrangedOut().has(setting.id)) return "arranged";
     const keepers = originOf(setting) === "keeper";
     if (!keepers && setting.where === "outside") return "asked";
     if (keepers && standsOutside(fromOf(setting))) return "grown";
@@ -139,18 +148,24 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     return unfolds && untrack(seams.crowds) ? "crowds" : undefined;
   };
 
+  const whyItLeaves = (
+    setting: YardSetting,
+    held: ReadonlyMap<string, Leaving>,
+  ): Leaving | undefined => {
+    if (keptBeside().has(setting.id)) return undefined;
+    if (arrangedOut().has(setting.id) && outside.reachesOutside)
+      return leavingToBeArranged(setting);
+    return held.get(setting.id) ?? reasonToLeave(setting);
+  };
+
   const leaving = createMemo<ReadonlyMap<string, Leaving>>(
-    (held) => {
-      const stay = keptBeside();
-      return new Map(
+    (held) =>
+      new Map(
         seams.settings().flatMap((setting) => {
-          const why = stay.has(setting.id)
-            ? undefined
-            : (held.get(setting.id) ?? reasonToLeave(setting));
+          const why = whyItLeaves(setting, held);
           return why === undefined ? [] : [[setting.id, why] as const];
         }),
-      );
-    },
+      ),
     new Map(),
     { equals: sameEntries },
   );
@@ -181,36 +196,44 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
       from: parent !== undefined && tiler.isOutside(parent) ? parent : undefined,
       leads: weight === "lead",
       mood: setting.mood,
-      arranging: why === "arranged",
-      place: placeOf(setting),
+      arranging: why === "arranged" || why === "shaped",
+      fromBeside: why === "arranged",
+      place: risesFromItsPlace(setting) ? placeOf(setting) : undefined,
+      creature: setting.creature ?? undefined,
     };
   };
 
   const opened = async (
     setting: YardSetting,
-    why: Leaving,
+    asked: Leaving,
     last?: ScreenRect,
   ): Promise<PaneId | undefined> => {
     if (setting.mood !== undefined) moods.set(setting.id, setting.mood);
-    const turning = turnedToFace(setting, why);
+    const turning = turnedToFace(setting, asked);
     if (turning !== undefined) await turning;
     if (settingOf(setting.id) === undefined) {
       opening.delete(setting.id);
       return undefined;
     }
-    const sending = sendingOf(setting, why, last);
-    const pane = await outside.standOutside(settingSpecOf(setting), sending);
-    opening.delete(setting.id);
-    if (pane !== undefined) standsOutsideAgain(setting.id);
-    else setKeptBeside((held) => new Set([...held, setting.id]));
-    return pane;
+    const claimed = arrangedOut().has(setting.id) && asked !== "arranged";
+    const sending = sendingOf(setting, claimed ? leavingToBeArranged(setting) : asked, last);
+    void outside
+      .standOutside(settingSpecOf(setting), sending)
+      .then((pane) => landed(setting.id, pane));
+    return paneOf(setting.id);
+  };
+
+  const landed = (id: string, pane: PaneId | undefined): void => {
+    opening.delete(id);
+    if (pane !== undefined) standsOutsideAgain(id);
+    else setKeptBeside((held) => new Set([...held, id]));
   };
 
   const turnedToFace = (setting: YardSetting, why: Leaving): Promise<void> | undefined => {
     const { place, creature } = setting;
-    const shown = why === "asked" || why === "crowds";
+    const shown = why === "asked" || why === "shaped" || why === "crowds";
     if (!shown || originOf(setting) !== "creature" || place === undefined) return undefined;
-    return seams.facing?.(place, creature);
+    return risesFromItsPlace(setting) ? seams.facing?.(place, creature) : undefined;
   };
 
   const standsOutsideAgain = (id: string): void => {
@@ -291,12 +314,18 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     }
   };
 
+  const setOff = (id: string): void => {
+    const setting = settingOf(id);
+    const why = leaving().get(id);
+    if (setting === undefined || why === undefined || dismissed().has(id)) return;
+    void standOutside(setting, why);
+  };
+
   createEffect(() => {
     const claimed = leaving();
     for (const setting of seams.settings()) {
-      const why = claimed.get(setting.id);
-      if (why === undefined || dismissed().has(setting.id)) continue;
-      if (paneOf(setting.id) === undefined) queueMicrotask(() => void standOutside(setting, why));
+      if (!claimed.has(setting.id) || dismissed().has(setting.id)) continue;
+      if (paneOf(setting.id) === undefined) queueMicrotask(() => setOff(setting.id));
     }
   });
 
@@ -328,11 +357,17 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     clearTimeout(leavingSoon);
     departing.delete(earlier);
     tiler.bind(pane, settingSpecOf(setting));
+    outside.happened(pane, { what: "pointed-at" });
   };
 
   const changed = (setting: Setting): void => {
     const pane = paneOf(setting.id);
-    if (pane !== undefined) tiler.bind(pane, settingSpecOf(setting));
+    if (pane === undefined) return;
+    const markedBefore = settingShownBy(tiler.spec(pane))?.mark;
+    tiler.bind(pane, settingSpecOf(setting));
+    if (setting.mark !== undefined && setting.mark !== markedBefore) {
+      outside.happened(pane, { what: "marked", tone: setting.markTone });
+    }
   };
 
   const instructionOf = (
@@ -407,20 +442,35 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     );
   };
 
-  const arrange = async (arrangement: Arrangement): Promise<void> => {
+  const movesAskedIn = ({ gestures = [] }: Arrangement): Map<PaneId, GestureName> =>
+    new Map(
+      gestures.flatMap(({ id, name }) => {
+        const pane = paneOf(id);
+        return pane === undefined ? [] : [[pane, name] as const];
+      }),
+    );
+
+  const arrange = async (arrangement: Arrangement, playsItsMoves: boolean): Promise<void> => {
     await Promise.resolve();
     if (!outside.reachesOutside) return;
+    const moves = playsItsMoves ? movesAskedIn(arrangement) : new Map<PaneId, GestureName>();
+    if (arrangement.panes.length === 0) {
+      for (const [pane, name] of moves) outside.gesture(pane, name);
+      return;
+    }
     await stepBackTheRest(arrangement);
     const named = arrangement.panes.flatMap((id) => settingOf(id) ?? []);
-    const stillBeside = named.filter((setting) => paneOf(setting.id) === undefined);
-    setArrangedOut((held) => new Set([...held, ...stillBeside.map((setting) => setting.id)]));
-    for (const setting of stillBeside) void standOutside(setting, "arranged");
+    await Promise.all(
+      named
+        .filter((setting) => paneOf(setting.id) === undefined)
+        .map((setting) => standOutside(setting, leaving().get(setting.id) ?? "arranged")),
+    );
     const standing = named.flatMap((setting) => {
       const pane = paneOf(setting.id);
       return pane === undefined ? [] : [{ setting, pane }];
     });
-    const out = standing.filter(({ pane }) => tiler.isOutside(pane));
-    const inside = standing.filter(({ pane }) => !tiler.isOutside(pane));
+    const out = standing.filter(({ setting, pane }) => goesOutside(setting.id, pane));
+    const inside = standing.filter(({ setting, pane }) => !goesOutside(setting.id, pane));
     const keyOf = (id: string | undefined): PaneId | undefined =>
       out.find(({ setting }) => setting.id === id)?.pane;
     const titles = titlesOfThePanesOut(arrangement.sessionId);
@@ -430,6 +480,9 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
       lead: keyOf(arrangement.lead),
       over: arrangement.over,
       mood: arrangement.mood,
+      relation: arrangement.relation,
+      shape: arrangement.shape,
+      gestures: moves,
     });
     const desk = await outside.desk();
     const said = saidOf(
@@ -442,17 +495,52 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     await report(arrangement.sessionId, desk, { id: arrangement.id, said });
   };
 
+  // The server sends an arrangement again, unmarked, when its stream is resumed from before it.
+  // One already carried out is dropped, and one that comes late still seats its panes but no
+  // longer plays its small moves. A show's own shape comes in the same moment as the settings it
+  // sets out, so those are held for it before they open and land straight in its seats.
+  const arranged = (envelope: BusEnvelope<"show.arranged">): void => {
+    const { arrangement, replay } = envelope.payload;
+    if (replay === true || carriedOut.includes(arrangement.id)) return;
+    carriedOut = [...carriedOut, arrangement.id].slice(-arrangementsRemembered);
+    const notYetOut = arrangement.panes.filter((id) => paneOf(id) === undefined);
+    if (notYetOut.length > 0) setArrangedOut((held) => new Set([...held, ...notYetOut]));
+    const age = Date.now() - Date.parse(envelope.ts);
+    void arrange(arrangement, !(age > smallMovesFreshForMs));
+  };
+
+  // A delivery is not set out itself, so what settles is what the turn that delivered set out,
+  // once it has taken its seats. A chore's delivery is told after its turn has ended, so what a
+  // session's latest turn set out is kept until its next turn begins.
+  const delivered = async ({ change, delivery }: CreatureDeliveryChange): Promise<void> => {
+    const { session } = delivery;
+    if (change !== "delivered" || session === null) return;
+    const setOut = setOutLastTurn.get(session) ?? [];
+    setOutLastTurn.delete(session);
+    await outside.settle(session);
+    for (const id of setOut) {
+      const pane = paneOf(id);
+      if (pane !== undefined) outside.happened(pane, { what: "delivery-landed" });
+    }
+  };
+
+  const proposed = (setting: Setting): void => {
+    replaced(setting);
+    setOutLastTurn.get(setting.sessionId)?.push(setting.id);
+  };
+
   const heard = (batch: readonly BusEnvelope[]): void => {
     for (const envelope of batch) {
-      if (envelope.type === "show.proposed") replaced(envelope.payload.setting);
+      if (envelope.type === "show.proposed") proposed(envelope.payload.setting);
       else if (envelope.type === "show.changed") changed(envelope.payload.setting);
       else if (envelope.type === "show.settled") {
         const { id, outcome, mood } = envelope.payload;
         if (mood !== undefined) moods.set(id, mood);
         if (outcome !== "pinned") departs(id);
-      } else if (envelope.type === "show.arranged" && envelope.payload.replay !== true) {
-        void arrange(envelope.payload.arrangement);
-      } else if (envelope.type === "turn.completed" || envelope.type === "turn.interrupted") {
+      } else if (envelope.type === "show.arranged") arranged(envelope);
+      else if (envelope.type === "turn.started") setOutLastTurn.set(envelope.sessionId, []);
+      else if (envelope.type === "creature.deliveries") void delivered(envelope.payload);
+      else if (envelope.type === "turn.completed" || envelope.type === "turn.interrupted") {
         void outside.settle(envelope.sessionId);
       }
     }
@@ -495,7 +583,7 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
       const where = leaving().has(id) ? "outside" : "beside";
       return { id, where, by: keepers ? "keeper" : "console", note };
     }
-    if (!tiler.isOutside(pane)) return { id, where: "inside", by: "keeper" };
+    if (!goesOutside(id, pane)) return { id, where: "inside", by: "keeper" };
     const placed = standings.get(pane);
     return { id, where: "outside", by: placed?.by ?? "console", bounds: placed?.bounds };
   };
@@ -611,6 +699,16 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
 }
 
 const noStandings: ReadonlyMap<PaneId, Placed> = new Map();
+
+function risesFromItsPlace({ placeChosen }: Pick<Setting, "placeChosen">): boolean {
+  return placeChosen !== undefined;
+}
+
+// What its own show set outside comes out as that show's mood says; what stood beside the
+// conversation comes out of the console.
+function leavingToBeArranged(setting: YardSetting): Leaving {
+  return originOf(setting) === "creature" && setting.where === "outside" ? "shaped" : "arranged";
+}
 
 function idOf(setting: Pick<Setting, "id">): string {
   return setting.id;

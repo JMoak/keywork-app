@@ -1,7 +1,9 @@
 import type { Cue, Plan } from "../feel/choreography.ts";
-import type { Glide, PlayPart, SurfaceId, SurfaceShow, SurfacesPort } from "../port.ts";
+import type { Act, Glide, PlayPart, SurfaceId, SurfaceShow, SurfacesPort } from "../port.ts";
 
 export type PlanPort = Pick<SurfacesPort, "show" | "glide" | "hide" | "play">;
+
+export type ActPort = Pick<SurfacesPort, "enact">;
 
 export interface Performance {
   readonly finished: Promise<void>;
@@ -59,6 +61,22 @@ export function perform(plan: Plan, port: PlanPort, stagehand: Stagehand = {}): 
       }
       waiting.clear();
     },
+  };
+}
+
+// An act goes to the host whole and at once: its arrivals, its travel, its leavings and its
+// small moves are timed there, and nothing here waits on a timer of the page.
+export function enact(act: Act, port: ActPort, stagehand: Stagehand = {}): Performance {
+  const wanted = (id: SurfaceId): boolean => stagehand.skips?.(id) !== true;
+  const parts = act.parts.filter((part) => wanted(part.id));
+  const moves = act.moves.filter((move) => wanted(move.id));
+  const nothingToPlay = parts.length === 0 && moves.length === 0 && act.console === undefined;
+  return {
+    finished:
+      nothingToPlay || port.enact === undefined
+        ? Promise.resolve()
+        : port.enact({ ...act, parts, moves }),
+    cancel: () => undefined,
   };
 }
 

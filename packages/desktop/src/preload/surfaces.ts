@@ -2,6 +2,7 @@ import type { IpcRenderer } from "electron";
 import {
   type ConsoleMoved,
   type Desk,
+  type Stagecraft,
   type SurfaceEvent,
   type SurfacesPort,
   surfaceChannels,
@@ -30,6 +31,9 @@ export function surfacesPort(ipc: SurfacesIpc): SurfacesPort {
     close: (id) => ipc.invoke(surfaceChannels.close, id) as Promise<void>,
     glide: (glide) => ipc.invoke(surfaceChannels.glide, glide) as Promise<void>,
     play: (play) => ipc.invoke(surfaceChannels.play, play) as Promise<void>,
+    enact: (act) => ipc.invoke(surfaceChannels.enact, act) as Promise<void>,
+    craft: () => ipc.invoke(surfaceChannels.craft) as Promise<Stagecraft>,
+    onCraftChanged: subscribe<Stagecraft>(surfaceChannels.craftChanged),
     focus: (id) => ipc.invoke(surfaceChannels.focus, id) as Promise<void>,
     focusConsole: () => ipc.invoke(surfaceChannels.focusConsole) as Promise<void>,
     stack: (bottomToTop) => ipc.invoke(surfaceChannels.stack, bottomToTop) as Promise<void>,

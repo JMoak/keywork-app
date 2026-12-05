@@ -619,6 +619,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       const from = yard.settings().find((setting) => setting.id === settingId);
       if (from !== undefined) yard.open(from, what);
     },
+    shellOfSetting: (settingId) => yard.shellOf({ id: settingId }),
     openInEditor: async (path, line) => {
       try {
         say(await openInEditorWith(props.host, props.workspace, path, line));
@@ -852,6 +853,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     act: actBesideTheHub,
     placesChanged: (what) => settingPanes.placesChanged(what),
     makeRoom: room.makeRoom,
+    consoleSteps: room.steps,
     backOnTheRail: (pane, why) => settingPanes.backOnTheRail(pane, why),
     putAway: (pane) => settingPanes.putAway(pane),
     setOutAgain: (seats) => settingPanes.setOutAgain(seats),

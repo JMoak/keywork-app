@@ -3,7 +3,7 @@
   "info": {
     "title": "keywork",
     "version": "fixture",
-    "x-keywork-contract": "1.42",
+    "x-keywork-contract": "1.43",
     "description": "The keywork workspace server: the in-process event bus over HTTP and SSE. Bound to 127.0.0.1 with a per-launch bearer token."
   },
   "servers": [

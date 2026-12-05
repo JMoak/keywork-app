@@ -13,6 +13,7 @@ import {
   panesSpreadActionId,
 } from "../surfaces/actions.ts";
 import type { OutsideKind } from "../surfaces/feel/arrange.ts";
+import type { Happening, SmallMoveName } from "../surfaces/feel/manner.ts";
 import type { Mood } from "../surfaces/feel/pace.ts";
 import type { PoppedOutside } from "../surfaces/feel/perf-hook.ts";
 import { nearestAcross, pageOnDesk } from "../surfaces/outside/across.ts";
@@ -21,6 +22,7 @@ import {
   type Arranging,
   type Arrived,
   type CameHome,
+  type ConsoleSteps,
   createPanesOutside,
   type DealtAs,
   type PaneFacts,
@@ -54,6 +56,7 @@ export interface OutsidePanesSeams {
   act(verdict: Verdict): void;
   placesChanged?(what: PlacesChange): void;
   readonly makeRoom?: ((asked: RoomAsked) => Promise<Desk>) | undefined;
+  readonly consoleSteps?: ConsoleSteps | undefined;
   backOnTheRail?(pane: PaneId, why: CameHome): boolean;
   putAway?(pane: PaneId): boolean;
   setOutAgain?(seats: ReadonlyMap<PaneId, ScreenRect>): void;
@@ -69,6 +72,8 @@ export interface OutsidePanes extends OutsideHandlers {
   leave(pane: PaneId, mood?: Mood, intoPlace?: boolean): Promise<void>;
   arrange(asked: Arranging): Promise<Arranged | "desktop-refused">;
   settle(company?: string): Promise<void>;
+  happened(pane: PaneId, happening: Happening): void;
+  gesture(pane: PaneId, name: SmallMoveName): void;
   standings(): ReadonlyMap<PaneId, Placed>;
   desk(): Promise<Desk | undefined>;
   paneAt(node: Node): PaneId | undefined;
@@ -137,6 +142,7 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     desktopRefused,
     changed: (what) => seams.placesChanged?.(what),
     makeRoom: seams.makeRoom,
+    consoleSteps: seams.consoleSteps,
     noRoom: (tenants) => seams.say(outsideNotices.noRoomOutside(tenants.length)),
     steppedAside: (tenants) => seams.say(outsideNotices.steppedAside(tenants.length)),
     setOutAgain: (seats) => seams.setOutAgain?.(seats),
@@ -318,6 +324,8 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     },
     arrange: outside.arrange,
     settle: outside.settle,
+    happened: outside.happened,
+    gesture: outside.gesture,
     standings: outside.standings,
     desk: outside.desk,
     togglePaneOutside: () => {
@@ -389,6 +397,8 @@ function panesKeptInside(seams: OutsidePanesSeams): OutsidePanes {
     leave: () => Promise.resolve(),
     arrange: () => Promise.resolve("desktop-refused"),
     settle: () => Promise.resolve(),
+    happened: () => undefined,
+    gesture: () => undefined,
     standings: () => new Map(),
     desk: () => Promise.resolve(undefined),
     togglePaneOutside: refuse,

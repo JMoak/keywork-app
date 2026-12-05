@@ -60,6 +60,15 @@ export interface SurfaceWindowLike {
   setZoomFactor(factor: number): void;
   show(): void;
   showInactive(): void;
+  // Shown without being seen yet, for a mover that brings a window's opacity up itself; then
+  // told once it stands opaque, and told when it should stop taking the pointer as it leaves.
+  showVeiled?(active: boolean): void;
+  unveil?(): void;
+  leaveThePointer?(): void;
+  // Once its page has drawn itself after the next change of the window's size (at once, when it
+  // already stands at another size than `since`): the client size in pixels it drew itself at,
+  // or nothing when no change comes soon.
+  drawnAfterResize?(since?: PixelSize): Promise<PixelSize | undefined>;
   hide(): void;
   focus(): void;
   isVisible(): boolean;
@@ -72,8 +81,14 @@ export interface SurfaceWindowLike {
 
 export type ConsoleSignal = "reframed" | "grabbed" | "unloaded" | "closed";
 
+export interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface ConsoleWindowLike {
   readonly id: number;
+  nativeHandle?(): string;
   sourceId(): string;
   bounds(): ScreenRect;
   contentBounds(): ScreenRect;
@@ -85,6 +100,12 @@ export interface ConsoleWindowLike {
   zoomFactor(): number;
   focus(): void;
   send(channel: string, payload: unknown): void;
+  // Once its page has drawn itself after the next change of the window's size (at once, when it
+  // already stands at another size than `since`): the client size in pixels it drew itself at,
+  // or nothing when no change comes soon.
+  drawnAfterResize?(since?: PixelSize): Promise<PixelSize | undefined>;
+  // Fully opaque again, after a mover that had hidden it under its picture stopped mid-move.
+  showWhole?(): void;
   on(signal: ConsoleSignal, listener: () => void): void;
 }
 

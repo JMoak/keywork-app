@@ -7,6 +7,7 @@ export interface Wanted {
   readonly id: SurfaceId;
   readonly size: Extent;
   readonly weight?: number | undefined;
+  readonly stands?: ScreenRect | undefined;
 }
 
 export interface Standing {

@@ -11,7 +11,7 @@ import { sessionName } from "../../chrome/session-name.ts";
 import type { OutsideKind } from "../../surfaces/feel/arrange.ts";
 import { yardRailActionId } from "../../yard/actions.ts";
 import { agentMarkLabel, setOutLine } from "../../yard/copy.ts";
-import { linkOpened, panelShell } from "../../yard/openings.ts";
+import { linkOpened, panelShell, shellOwning, shellReading } from "../../yard/openings.ts";
 import { panelTitleOf, satelliteOf } from "../../yard/satellites.ts";
 import { SettingBody } from "../../yard/setting-body.tsx";
 import { EmptyState } from "../empty-state.tsx";
@@ -68,21 +68,22 @@ export const settingPane = definePane<SettingSpec>({
     spec: async (shell) => settingSpecOf(newestOf(await stillOut(shell))),
   },
   subject: (spec) => spec.setting?.id,
-  adornments: ({ setting }, shell) =>
-    setting === undefined
-      ? {}
-      : {
-          hueRank: arcHueRank(
-            shell.store.summary(setting.sessionId),
-            shell.store.surfaces.state.ordinals,
-          ),
-          ribbon: setOutLine(setting, ownerOf(setting, shell)),
-          agent: setting.agent === undefined ? undefined : agentMarkLabel(setting.agent),
-          agentColor: setting.agent?.color,
-          tag: setting.mark,
-          signal: setting.signal,
-          signalWhy: setting.signal === undefined ? undefined : setting.why,
-        },
+  adornments: ({ setting }, host) => {
+    if (setting === undefined) return {};
+    const shell = shellOwning(host, setting.id);
+    return {
+      hueRank: arcHueRank(
+        shell.store.summary(setting.sessionId),
+        shell.store.surfaces.state.ordinals,
+      ),
+      ribbon: setOutLine(setting, ownerOf(setting, shell)),
+      agent: setting.agent === undefined ? undefined : agentMarkLabel(setting.agent),
+      agentColor: setting.agent?.color,
+      tag: setting.mark,
+      signal: setting.signal,
+      signalWhy: setting.signal === undefined ? undefined : setting.why,
+    };
+  },
 });
 
 export function settingSpecOf(setting: SetOut | undefined): SettingSpec {
@@ -145,8 +146,13 @@ function SetOutPane(props: PaneProps<SettingSpec> & { setting: SetOut }) {
     if (openBeside !== undefined) openBeside(props.setting.id, what);
     else if (what.kind === "url") void props.shell.host.openExternal(what.ref);
   };
+  const reading = createMemo(() => shellReading(props.shell, props.setting));
   const shell = createMemo(() =>
-    panelShell(props.shell, { paneId: props.id, open, rebind: setNavigated }),
+    panelShell(reading(), {
+      paneId: props.id,
+      open,
+      rebind: setNavigated,
+    }),
   );
   const openLink = (event: MouseEvent): void => {
     const what = linkOpened(event);

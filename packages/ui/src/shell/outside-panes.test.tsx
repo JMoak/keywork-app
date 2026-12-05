@@ -14,6 +14,7 @@ import {
   surfacesPerfRequest,
 } from "../surfaces/feel/perf-hook.ts";
 import type {
+  Act,
   ConsoleMove,
   Desk,
   Glide,
@@ -101,6 +102,21 @@ function standingDesktop(manner: DesktopManner = {}): Desktop {
     }),
   };
   return { fake, port, shows, glides, stacks, windows };
+}
+
+function playingWholeActs(desktop: Desktop): { desktop: Desktop; acts: Act[] } {
+  const acts: Act[] = [];
+  const port: SurfacesPort = {
+    ...desktop.port,
+    craft: async () => ({ wholeActs: true, scaled: true }),
+    enact: async (act) => {
+      acts.push(act);
+      for (const part of act.parts) {
+        if (part.entering !== undefined) desktop.fake.emit({ kind: "shown", id: part.id });
+      }
+    },
+  };
+  return { desktop: { ...desktop, port }, acts };
 }
 
 function restingPlaceOf(desktop: Desktop, show: SurfaceShow | undefined): ScreenRect | undefined {
@@ -851,11 +867,12 @@ describe("nine things a creature sets outside in one turn", () => {
     "Two",
   ];
 
-  async function steadWith(desktop: Desktop, makesRoom = true) {
+  async function steadWith(desktop: Desktop, makesRoom = true, actsCarryTheConsole = false) {
     const feed = eventFeed();
     const reports: PlacementsReport[] = [];
     const moves: ConsoleMove[] = [];
     let stands = inTheMiddle;
+    const { enact } = desktop.port;
     const surfaces: SurfacesPort = {
       ...desktop.port,
       desk: async () => ({ ...desk, console: stands }),
@@ -867,6 +884,13 @@ describe("nine things a creature sets outside in one turn", () => {
           return { from, to: { bounds: stands, maximized: false } };
         },
       }),
+      ...(actsCarryTheConsole &&
+        enact !== undefined && {
+          enact: (act: Act) => {
+            if (act.console !== undefined) stands = act.console.to;
+            return enact(act);
+          },
+        }),
     };
     const client = fakeClient({
       workspace: async () => reading(),
@@ -1047,6 +1071,109 @@ describe("nine things a creature sets outside in one turn", () => {
     });
   });
 
+  it("land straight in the seats of a shape asked with show, in one act, arriving as their mood says", async () => {
+    const { desktop, acts } = playingWholeActs(standingDesktop());
+    const { feed, reports } = await steadWith(desktop);
+    const four = setOutside.slice(0, 4);
+    feed.emit([
+      ...four,
+      {
+        id: 20,
+        ts: new Date().toISOString(),
+        sessionId: conversationId,
+        type: "show.arranged",
+        payload: {
+          arrangement: {
+            id: "arr-1",
+            creature: "wren",
+            sessionId: conversationId,
+            at: new Date().toISOString(),
+            panes: four.map((_, at) => `set-${at}`),
+            shape: "grid",
+            mood: "brisk",
+          },
+        },
+      },
+    ]);
+    await waitFor(() => expect(reports.at(-1)?.arrangement?.id).toBe("arr-1"), { timeout: 4000 });
+    expect(reports.at(-1)?.arrangement?.said).toBe(
+      "4 panes now stand beside the console as an even grid.",
+    );
+    const parts = acts.flatMap((act) => act.parts);
+    const arriving = acts.filter((act) => act.parts.some((part) => part.entering !== undefined));
+    expect(arriving).toHaveLength(1);
+    expect(arriving[0]?.parts.filter((part) => part.entering !== undefined)).toHaveLength(4);
+    expect(new Set(parts.map((part) => part.id)).size).toBe(parts.length);
+    const seats = parts.map((part) => part.to);
+    expect(new Set(seats.map((seat) => seat.x)).size).toBe(2);
+    expect(new Set(seats.map((seat) => seat.y)).size).toBe(2);
+    expect(overlappingPairs(seats)).toBe(0);
+    expect(parts.filter((part) => part.entering?.how.style === "glide")).toEqual([]);
+  });
+
+  it("settle as the work a turn delivers lands, though the delivery is told after the turn ends", async () => {
+    const { desktop, acts } = playingWholeActs(standingDesktop());
+    const { feed } = await steadWith(desktop);
+    const chore = "chore-session";
+    const at = new Date().toISOString();
+    feed.emit([
+      { id: 50, ts: at, sessionId: chore, type: "turn.started", payload: { userText: "sweep" } },
+      proposed(
+        51,
+        aSetting({
+          id: "swept",
+          sessionId: chore,
+          what: { kind: "note", ref: "Swept in a few lines", title: "Swept" },
+          where: "outside",
+        }),
+      ),
+    ]);
+    await waitFor(() => expect(acts.some((act) => act.parts.length > 0)).toBe(true), {
+      timeout: 4000,
+    });
+    const swept = acts.flatMap((act) => act.parts).find((part) => part.entering)?.id;
+    feed.emit([
+      {
+        id: 52,
+        ts: at,
+        sessionId: chore,
+        type: "turn.completed",
+        payload: {
+          message: { role: "assistant", parts: [{ type: "text", text: "Swept." }] },
+          usage: { inputTokens: 1, outputTokens: 1 },
+        },
+      },
+      {
+        id: 53,
+        ts: at,
+        sessionId: "",
+        type: "creature.deliveries",
+        payload: {
+          change: "delivered",
+          folded: 0,
+          delivery: {
+            id: "delivery-1",
+            creature: "wren",
+            line: "Swept.",
+            title: "Sweep",
+            files: [],
+            at,
+            directory: homePath,
+            session: chore,
+            project: null,
+            about: { kind: "chore", routineId: "sweep", runId: "run-1" },
+            openedAt: null,
+          },
+        },
+      },
+    ]);
+    await waitFor(() =>
+      expect(acts.flatMap((act) => act.moves)).toContainEqual(
+        expect.objectContaining({ id: swept, name: "settle" }),
+      ),
+    );
+  });
+
   it("are told back as beside the conversation, with a note, where the console cannot make room for them", async () => {
     const desktop = standingDesktop();
     const { feed, reports, moves } = await steadWith(desktop, false);
@@ -1071,6 +1198,65 @@ describe("nine things a creature sets outside in one turn", () => {
     );
     await waitFor(() => expect(desktop.shows).toHaveLength(outside.length));
     expect(document.querySelectorAll(".kw-setting")).toHaveLength(0);
+  });
+
+  it("find room again when a set comes while the last one is still leaving and the console is on its way home", async () => {
+    const playing = playingWholeActs(standingDesktop());
+    const { acts } = playing;
+    const leavings: Array<() => void> = [];
+    const desktop: Desktop = {
+      ...playing.desktop,
+      port: {
+        ...playing.desktop.port,
+        enact: async (act) => {
+          await playing.desktop.port.enact?.(act);
+          if (act.parts.some((part) => part.leaving !== undefined)) {
+            await new Promise<void>((landed) => leavings.push(landed));
+          }
+        },
+      },
+    };
+    const { feed, reports } = await steadWith(desktop, true, true);
+    const toldOf = (ids: readonly string[]) =>
+      reports.at(-1)?.placements.filter((placement) => ids.includes(placement.id)) ?? [];
+    const first = setOutside.slice(0, 8);
+    feed.emit(first);
+    const firstIds = first.map((_, at) => `set-${at}`);
+    await waitFor(() => expect(toldOf(firstIds).filter((told) => told.seat)).toHaveLength(8), {
+      timeout: 4000,
+    });
+    feed.emit(
+      firstIds.map((id, at) => ({
+        id: 100 + at,
+        ts: new Date().toISOString(),
+        sessionId: conversationId,
+        type: "show.settled",
+        payload: { id, outcome: "withdrawn", by: "creature" },
+      })),
+    );
+    await waitFor(() => expect(leavings).toHaveLength(1), { timeout: 4000 });
+    expect(acts.at(-1)?.console?.to).toEqual(inTheMiddle);
+    const again = titles.slice(0, 8).map((title, at) =>
+      proposed(
+        200 + at,
+        aSetting({
+          id: `again-${at}`,
+          sessionId: conversationId,
+          what: { kind: "note", ref: `${title} again`, title },
+          where: "outside",
+        }),
+      ),
+    );
+    feed.emit(again);
+    const againIds = again.map((_, at) => `again-${at}`);
+    await waitFor(() => expect(toldOf(againIds).filter(isTold)).toHaveLength(8), {
+      timeout: 4000,
+    });
+    for (const landed of leavings) landed();
+    expect(toldOf(againIds).map((told) => [told.where, told.note])).toEqual(
+      againIds.map(() => ["outside", undefined]),
+    );
+    expect(acts.at(-1)?.console?.to).toEqual(asTheHub);
   });
 });
 

@@ -141,10 +141,17 @@ export interface Setting {
   // engine sends none; the engine's own default is the creature's workshop, or the porch for a
   // conversation that belongs to no creature.
   place?: SteadPlace | undefined;
+  // Since contract 1.43: why `place` is that place. `named`: the session named it; `belongs`: the
+  // engine found the thing's own place. Absent: `place` is only the default.
+  placeChosen?: PlaceChosen | undefined;
   // Since contract 1.38: the tone the mark is drawn in, only ever present with a mark; absent
   // means neutral.
   markTone?: MarkTone | undefined;
 }
+
+export const placeChoices = ["named", "belongs"] as const;
+
+export type PlaceChosen = (typeof placeChoices)[number];
 
 export const markTones = ["good", "caution", "bad"] as const;
 
@@ -204,6 +211,23 @@ export const arrangementRelations = ["sequence", "alternatives", "tasks", "notes
 
 export type ArrangementRelation = (typeof arrangementRelations)[number];
 
+export const arrangementGestures = [
+  "nudge",
+  "nod",
+  "shake",
+  "hop",
+  "lean",
+  "settle",
+  "breathe",
+] as const;
+
+export type GestureName = (typeof arrangementGestures)[number];
+
+export interface PaneGesture {
+  readonly id: string;
+  readonly name: GestureName;
+}
+
 export type ArrangementReach = "room" | "display";
 
 export type ArrangementSide = "left" | "right" | "top" | "bottom";
@@ -218,6 +242,7 @@ export interface Arrangement {
   readonly creature: string | null;
   readonly sessionId: string;
   readonly at: string;
+  // Empty, since contract 1.43, in an arrangement that only asks for small moves.
   readonly panes: readonly string[];
   readonly shape?: ArrangementShape | undefined;
   readonly relation?: ArrangementRelation | undefined;
@@ -227,6 +252,9 @@ export interface Arrangement {
   readonly side?: ArrangementSide | undefined;
   readonly over?: ArrangementReach | undefined;
   readonly mood?: Mood | undefined;
+  // Since contract 1.43: small moves the session asked for by name, each on a setting it has out;
+  // absent when it asked for none.
+  readonly gestures?: readonly PaneGesture[] | undefined;
   // Present when the session's other panes outside should step back beside the conversation.
   readonly rest?: "beside" | undefined;
 }

@@ -188,6 +188,7 @@ export interface ShellSeams {
   keysToTheStead?(): void;
   readonly steadPlaces?: SteadPlaceBoard | undefined;
   openFromSetting?(settingId: string, what: SettingSubject): void;
+  shellOfSetting?(settingId: string): ShellSeams;
   closePane?(paneId: PaneId): void;
   openInEditor?(path: string, line?: number): Promise<void>;
   server?(): ServerStanding;

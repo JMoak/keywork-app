@@ -1,5 +1,5 @@
 import type { MotionPrefs } from "@keywork-app/habitat";
-import { createEffect, createMemo, createSignal, type JSX, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, on, Show } from "solid-js";
 import { hueStop } from "../../chrome/pane-frame.tsx";
 import { type PaneEdge, type PaneSignal, signalWords } from "../../chrome/signals.ts";
 import type { LifecycleState } from "../../chrome/stamp.ts";
@@ -14,6 +14,8 @@ export interface SurfaceChromeProps {
   shown: boolean;
   motion: MotionPrefs;
   landing?: number | undefined;
+  hostArrives?: boolean | undefined;
+  pulses?: number | undefined;
   state?: LifecycleState | undefined;
   edge?: PaneEdge | undefined;
   signal?: PaneSignal | undefined;
@@ -30,10 +32,25 @@ export function SurfaceChrome(props: SurfaceChromeProps) {
   const [arrived, setArrived] = createSignal(false);
   const outlined = createMemo<PaneSignal | undefined>((last) => props.signal ?? last);
   let body: HTMLDivElement | undefined;
+  let outline: HTMLSpanElement | undefined;
   createEffect(() => {
     if (props.shown && body !== undefined) settleStyles(body);
     setArrived(props.shown);
   });
+  createEffect(() => {
+    const waitsOnTheKeeper = props.shown && props.signal === "needs-you";
+    if (waitsOnTheKeeper && props.hostArrives && motionStyle(props.motion) === "glide")
+      breathe(outline);
+  });
+  createEffect(
+    on(
+      () => props.pulses ?? 0,
+      (pulses) => {
+        if (pulses > 0) pulse(outline);
+      },
+      { defer: true },
+    ),
+  );
   return (
     <section
       class="kw-surface"
@@ -45,6 +62,7 @@ export function SurfaceChrome(props: SurfaceChromeProps) {
       data-outline={outlined()}
       data-motion={motionStyle(props.motion)}
       data-arrival={arrived() ? "arrived" : "waiting"}
+      data-arrives={props.hostArrives ? "host" : undefined}
       data-landing={landingOf(props) === undefined ? undefined : ""}
       style={{
         "--kw-pane-hue": `var(--kw-ramp-${hueStop(props.hueRank)})`,
@@ -72,7 +90,7 @@ export function SurfaceChrome(props: SurfaceChromeProps) {
       <div class="kw-surface-body" ref={body}>
         {props.children}
       </div>
-      <span class="kw-surface-outline" aria-hidden="true" />
+      <span class="kw-surface-outline" aria-hidden="true" ref={outline} />
     </section>
   );
 }
@@ -85,6 +103,22 @@ function surfaceLabel(title: string, signal: PaneSignal | undefined): string {
 function landingOf(props: Pick<SurfaceChromeProps, "motion" | "landing">): number | undefined {
   const landing = motionStyle(props.motion) === "glide" ? (props.landing ?? 1) : 1;
   return landing === 1 ? undefined : landing;
+}
+
+export const outlineMetrics = { breathMs: 1200, breaths: 3, dimmest: 0.35, pulseMs: 240 } as const;
+
+// The outline breathes a counted number of times and then stays, so nothing here runs on.
+function breathe(outline: HTMLElement | undefined): void {
+  const { breathMs, breaths, dimmest } = outlineMetrics;
+  outline?.animate?.([{ opacity: 1 }, { opacity: dimmest }, { opacity: 1 }], {
+    duration: breathMs,
+    iterations: breaths,
+    easing: "ease-in-out",
+  });
+}
+
+function pulse(outline: HTMLElement | undefined): void {
+  outline?.animate?.([{ opacity: 1, offset: 0.5 }], { duration: outlineMetrics.pulseMs });
 }
 
 function insideTitle(hint: string | undefined): string {

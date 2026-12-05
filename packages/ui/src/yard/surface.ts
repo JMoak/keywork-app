@@ -60,7 +60,7 @@ export interface YardSurface {
   card(): YardCard;
   withdrawn(id: string): boolean;
   ownerOf(setting: YardSetting): string;
-  shellOf(setting: YardSetting): ShellSeams;
+  shellOf(setting: Pick<YardSetting, "id">): ShellSeams;
   enter(setting: YardSetting, way: PanelWay): void;
   answer(setting: YardSetting, outcome: KeeperShowOutcome): void;
   clearSignal(setting: YardSetting): void;

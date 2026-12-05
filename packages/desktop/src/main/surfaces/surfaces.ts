@@ -1,14 +1,20 @@
 import type { Clock } from "../companion/companion.ts";
 import {
+  type Act,
+  type ActPart,
   type ConsoleMove,
   type ConsoleMoved,
+  type ConsolePart,
   type ConsoleStand,
   type Desk,
   type Glide,
+  noStagecraft,
   type Play,
   type PlayPart,
   type ScreenPoint,
   type ScreenRect,
+  type SmallMove,
+  type Stagecraft,
   type SurfaceEvent,
   type SurfaceId,
   type SurfaceMover,
@@ -38,9 +44,9 @@ import {
 } from "./glide.ts";
 import { frameColour, type PanesHelper } from "./helper.ts";
 import { type MoveLedger, moveLedger } from "./ledger.ts";
-import { helpedGlider } from "./mover.ts";
+import { helpedGlider, type StageMove, type Stager, type StageTrack } from "./mover.ts";
 import type { EveryFrame } from "./pacer.ts";
-import type { CloseRequest, ConsoleWindowLike, SurfaceWindowLike } from "./window.ts";
+import type { CloseRequest, ConsoleWindowLike, PixelSize, SurfaceWindowLike } from "./window.ts";
 
 export interface SenderLike {
   readonly id: number;
@@ -80,6 +86,9 @@ export interface SurfaceService {
 
 export const newsEveryMs = 50;
 
+// A pane still coming up to full opacity when a new order reaches it finishes doing so on the way.
+export const unveilFadeMs = 80;
+
 export function startSurfaces(ports: SurfacePorts): SurfaceService {
   const host = new SurfaceHost(ports);
   host.registerIpc();
@@ -113,6 +122,12 @@ interface Reframing {
   readonly frame?: unknown;
 }
 
+const drawingReportsAtMost = 90;
+const notYetDrawn: PixelSize = { width: 0, height: 0 };
+
+// What the mover may carry: a pane, or a console stepping aside within an act.
+type Mobile = Surface | Owner;
+
 interface Surface {
   readonly id: SurfaceId;
   readonly window: SurfaceWindowLike;
@@ -121,35 +136,57 @@ interface Surface {
   follows: boolean;
   leaving: boolean;
   framed: boolean;
+  veiled: boolean;
   placed: ScreenRect | undefined;
 }
 
 class SurfaceHost {
   readonly ports: SurfacePorts;
   readonly owners = new Map<number, Owner>();
-  readonly glides: Glider<Surface>;
+  readonly glides: Glider<Mobile>;
+  readonly mover: Stager<Mobile> | undefined;
   readonly frames: GlideClock;
   backdrop: string | undefined;
+  readonly pagesWatched = new Set<string>();
   stopWatchingScreen: (() => void) | undefined;
   disposed = false;
 
   constructor(ports: SurfacePorts) {
     this.ports = ports;
     this.frames = { now: () => ports.clock.now(), everyFrame: ports.everyFrame };
-    this.glides = this.helped(glider(this.frames));
+    const unaided = glider<Mobile>(this.frames);
+    this.mover = this.helped(unaided);
+    this.glides = this.mover ?? unaided;
   }
 
-  helped(unaided: Glider<Surface>): Glider<Surface> {
+  helped(unaided: Glider<Mobile>): Stager<Mobile> | undefined {
     const { helper, clock, screen } = this.ports;
-    if (helper === undefined) return unaided;
-    return helpedGlider({
+    if (helper === undefined) return undefined;
+    return helpedGlider<Mobile>({
       helper,
       unaided,
       clock,
-      windowOf: (surface) => surface.window.nativeHandle(),
+      windowOf: (body) =>
+        isAConsole(body) ? (body.console.nativeHandle?.() ?? "") : body.window.nativeHandle(),
       pixelsOf: (point) => screen.pixelsOf(point),
-      letGo: (surface) => this.holdPlace(surface),
+      letGo: (body) => {
+        if (!isAConsole(body)) this.holdPlace(body);
+      },
+      stillThere: (body) =>
+        isAConsole(body) ? this.attends(body) : this.keeps(body) && !body.window.isDestroyed(),
+      craftChanged: () => this.tellCraft(),
     });
+  }
+
+  craft(): Stagecraft {
+    return this.mover?.craft() ?? noStagecraft;
+  }
+
+  tellCraft(): void {
+    if (this.disposed) return;
+    for (const owner of this.owners.values()) {
+      owner.console.send(surfaceChannels.craftChanged, this.craft());
+    }
   }
 
   registerIpc(): void {
@@ -179,6 +216,14 @@ class SurfaceHost {
     ipc.handle(
       surfaceChannels.play,
       asked((owner, play: Play) => this.play(owner, play)),
+    );
+    ipc.handle(
+      surfaceChannels.enact,
+      asked((owner, act: Act) => this.enact(owner, act)),
+    );
+    ipc.handle(
+      surfaceChannels.craft,
+      asked(() => this.craft()),
     );
     ipc.handle(
       surfaceChannels.focus,
@@ -219,6 +264,7 @@ class SurfaceHost {
       follows: false,
       leaving: false,
       framed: false,
+      veiled: false,
       placed: undefined,
     };
     owner.surfaces.set(id, surface);
@@ -250,6 +296,7 @@ class SurfaceHost {
     this.place(surface, wholeRect(request.bounds));
     surface.follows = request.follows;
     this.paint(surface, request.frame);
+    surface.veiled = false;
     if (keeperWantsFocus(request)) this.showFocused(surface);
     else surface.window.showInactive();
   }
@@ -264,6 +311,7 @@ class SurfaceHost {
     if (surface === undefined) return;
     this.takeFromGlide(surface);
     this.unpaint(surface);
+    surface.veiled = false;
     if (this.reusable(surface)) surface.window.hide();
     else this.retire(surface);
   }
@@ -296,6 +344,7 @@ class SurfaceHost {
   }
 
   trackOf(surface: Surface, to: ScreenRect): GlideTrack<Surface> {
+    this.unveil(surface);
     this.place(surface, { ...to, ...originOf(surface.window.getBounds()) });
     surface.ledger.hostSends(to);
     return {
@@ -321,6 +370,7 @@ class SurfaceHost {
 
   partOf(surface: Surface, part: PlayPart): PlayTrack<Surface> {
     const to = wholeRect(part.bounds);
+    this.unveil(surface);
     surface.ledger.hostSends(to);
     return {
       key: surface,
@@ -334,6 +384,208 @@ class SurfaceHost {
         reshape: (frame) => this.place(surface, frame),
       },
     };
+  }
+
+  // An act is handed over whole. A mover that plays plans times every part of it; without one
+  // each arrival stands in its seat at once, each leaving is over at once, and a pane already
+  // out travels as in a play.
+  enact(owner: Owner, act: Act): Promise<void> {
+    const { mover } = this;
+    if (mover === undefined) return this.enactUnaided(owner, act);
+    for (const part of act.parts) if (part.entering !== undefined) this.named(owner, part.id);
+    const parts = act.parts.flatMap((part) => this.stagedPartOf(owner, part));
+    const moves = act.moves.flatMap((move) => this.stagedMoveOf(owner, move));
+    const console = act.console === undefined ? [] : this.consoleTrackOf(owner, act.console);
+    return mover.stage([...parts, ...console], moves);
+  }
+
+  // The console steps aside within the act, on the mover's clock, as one more body of the plan.
+  // Until it lands its moves are the act's, so nothing that follows it is carried and the desk is
+  // told only once it stands.
+  consoleTrackOf(owner: Owner, part: ConsolePart): StageTrack<Mobile>[] {
+    const { console } = owner;
+    if (console.nativeHandle === undefined) {
+      void this.moveConsoleAlone(owner, part);
+      return [];
+    }
+    this.landConsole(owner);
+    owner.flight = { from: this.restoredStand(owner), settled: () => undefined, glide: undefined };
+    const to = boundsShowing(console, this.ports.screen, wholeRect(part.to));
+    this.watchDrawing(console, console.nativeHandle(), console.bounds(), to);
+    return [
+      {
+        key: owner,
+        to,
+        delayMs: Math.max(0, part.atMs),
+        spring: { durationMs: Math.max(0, part.spring.durationMs), bounce: part.spring.bounce },
+        alwaysGrows: true,
+        uncover: () => console.showWhole?.(),
+        body: {
+          position: () => originOf(console.bounds()),
+          moveTo: (point) => console.setBounds({ ...to, ...point }),
+          frame: () => console.bounds(),
+          reshape: (frame) => console.setBounds(frame),
+        },
+        landed: () => this.consoleLanded(owner, part),
+      },
+    ];
+  }
+
+  consoleLanded(owner: Owner, part: ConsolePart): void {
+    if (!this.attends(owner) || owner.flight?.glide !== undefined) return;
+    if (part.maximized) owner.console.maximize();
+    this.landConsole(owner);
+  }
+
+  moveConsoleAlone(owner: Owner, part: ConsolePart): Promise<ConsoleMoved> {
+    const { to, maximized, spring } = part;
+    return this.moveConsole(owner, { bounds: to, maximized, durationMs: spring.durationMs });
+  }
+
+  enactUnaided(owner: Owner, act: Act): Promise<void> {
+    if (act.console !== undefined) void this.moveConsoleAlone(owner, act.console);
+    const tracks = act.parts.flatMap((part) => {
+      const { id, to, atMs, spring, via, entering, leaving } = part;
+      if (entering !== undefined) this.showInItsSeat(owner, { ...entering.show, bounds: to });
+      if (leaving !== undefined) this.hide(owner, id);
+      const surface = owner.surfaces.get(id);
+      const travels = entering === undefined && leaving === undefined && surface !== undefined;
+      if (!travels || surface.window.isMaximized()) return [];
+      const durationMs = via === undefined ? spring.durationMs : via.thenMs + via.finishMs;
+      return [this.partOf(surface, { id, bounds: to, atMs, durationMs })];
+    });
+    return this.glides.play(tracks);
+  }
+
+  showInItsSeat(owner: Owner, show: SurfaceShow): void {
+    this.show(owner, show);
+    this.emit(owner, { kind: "shown", id: show.id });
+  }
+
+  stagedPartOf(owner: Owner, part: ActPart): StageTrack<Surface>[] {
+    const { entering, leaving } = part;
+    const surface = owner.surfaces.get(part.id);
+    if (surface === undefined) return [];
+    const to = wholeRect(part.to);
+    if (surface.window.isMaximized()) return this.withoutTheMover(owner, part, to);
+    const travels = entering === undefined && leaving === undefined;
+    if (travels && surface.ledger.inTheKeepersHand()) return [];
+    if (travels)
+      this.watchDrawing(
+        surface.window,
+        surface.window.nativeHandle(),
+        surface.window.getBounds(),
+        to,
+      );
+    if (entering !== undefined) this.showVeiled(surface, { ...entering.show, bounds: to });
+    if (leaving !== undefined) surface.window.leaveThePointer?.();
+    surface.ledger.hostSends(to);
+    const stillComingUp = surface.veiled && entering === undefined && leaving === undefined;
+    return [
+      {
+        key: surface,
+        to,
+        delayMs: Math.max(0, part.atMs),
+        spring: { durationMs: Math.max(0, part.spring.durationMs), bounce: part.spring.bounce },
+        arrive: surface.veiled ? entering?.how : undefined,
+        leave: leaving,
+        via: part.via === undefined ? undefined : { ...part.via, at: wholeRect(part.via.at) },
+        fadeInMs: stillComingUp ? unveilFadeMs : undefined,
+        uncover: () => {
+          if (leaving === undefined) surface.window.unveil?.();
+        },
+        body: {
+          position: () => originOf(surface.window.getBounds()),
+          moveTo: (point) => this.slide(surface, { ...to, ...point }),
+          frame: () => surface.window.getBounds(),
+          reshape: (frame) => this.place(surface, frame),
+        },
+        landed: () => this.landed(surface, part),
+      },
+    ];
+  }
+
+  // A maximised window ignores every placement, so it is shown or hidden and never travels.
+  withoutTheMover(owner: Owner, { id, entering, leaving }: ActPart, to: ScreenRect): [] {
+    if (entering !== undefined) this.showInItsSeat(owner, { ...entering.show, bounds: to });
+    if (leaving !== undefined) this.hide(owner, id);
+    return [];
+  }
+
+  // The mover brings an arriving pane's opacity up itself, so the pane is put in its seat at its
+  // size and shown without being seen. Where a window cannot be shown that way it is simply shown.
+  showVeiled(surface: Surface, show: SurfaceShow): void {
+    const { window, owner } = surface;
+    if (!holdsAPane(show.bounds)) throw new Error("a pane outside needs a place to stand");
+    if (window.showVeiled === undefined) {
+      this.showInItsSeat(owner, show);
+      return;
+    }
+    this.takeFromGlide(surface);
+    this.backdrop = show.backdrop;
+    window.setBackgroundColor(show.backdrop);
+    window.setTitle(show.title);
+    window.setZoomFactor(owner.console.zoomFactor());
+    this.place(surface, show.bounds);
+    surface.follows = show.follows;
+    this.paint(surface, show.frame);
+    surface.veiled = true;
+    window.showVeiled(keeperWantsFocus(show));
+    this.watchFirstPaint(window, window.nativeHandle());
+    if (keeperWantsFocus(show)) window.focus();
+    this.emit(owner, { kind: "shown", id: surface.id });
+  }
+
+  landed(surface: Surface, part: ActPart): void {
+    if (!this.keeps(surface)) return;
+    if (part.leaving === undefined) this.unveil(surface);
+    else this.hide(surface.owner, surface.id);
+  }
+
+  unveil(surface: Surface): void {
+    if (!surface.veiled) return;
+    surface.veiled = false;
+    surface.window.unveil?.();
+  }
+
+  // A mover that draws a window travelling as its picture sizes the window along with the
+  // picture, unseen, and shows the window's page only as far as it has drawn itself; it is told
+  // each time the page has, until the window has stood still for a while.
+  watchDrawing(window: DrawsItself, handle: string, from: ScreenRect, to: ScreenRect): void {
+    const { helper } = this.ports;
+    if (helper === undefined || !this.craft().scaled) return;
+    if (from.width === to.width && from.height === to.height) return;
+    if (window.drawnAfterResize === undefined || this.pagesWatched.has(handle)) return;
+    this.pagesWatched.add(handle);
+    const watch = async (): Promise<void> => {
+      let since: PixelSize | undefined;
+      for (let told = 0; told < drawingReportsAtMost; told += 1) {
+        const drawn = await window.drawnAfterResize?.(since);
+        if (drawn === undefined) return;
+        helper.painted(handle, drawn);
+        since = drawn;
+      }
+    };
+    void watch().finally(() => this.pagesWatched.delete(handle));
+  }
+
+  // A mover that plays an arrival holds it until the window's page has drawn itself, so a pane
+  // is never seen before it has anything to show.
+  watchFirstPaint(window: DrawsItself, handle: string): void {
+    const { helper } = this.ports;
+    if (helper === undefined || !this.craft().scaled) return;
+    void window.drawnAfterResize?.(notYetDrawn).then((drawn) => {
+      if (drawn !== undefined) helper.painted(handle, drawn);
+    });
+  }
+
+  // A small move is laid over a pane that is out and that the keeper does not have hold of.
+  stagedMoveOf(owner: Owner, move: SmallMove): StageMove<Surface>[] {
+    const surface = owner.surfaces.get(move.id);
+    if (surface === undefined || surface.leaving || surface.ledger.inTheKeepersHand()) return [];
+    if (!surface.window.isVisible() || surface.window.isMaximized()) return [];
+    const { name, toward, strength, atMs } = move;
+    return [{ key: surface, name, toward, strength, delayMs: atMs }];
   }
 
   moveConsole(owner: Owner, move: ConsoleMove): Promise<ConsoleMoved> {
@@ -367,6 +619,7 @@ class SurfaceHost {
     if (flight === undefined) return;
     owner.flight = undefined;
     flight.glide?.halt();
+    if (flight.glide === undefined) this.mover?.drop(owner);
     owner.frame = consoleOutline(console, this.ports.screen);
     this.deskChanged(owner);
     this.tellNews(owner);
@@ -427,6 +680,7 @@ class SurfaceHost {
 
   holdPlace(surface: Surface): void {
     const { placed, window } = surface;
+    if (this.keeps(surface) && !surface.leaving) this.unveil(surface);
     if (placed === undefined || !this.keeps(surface) || window.isMaximized()) return;
     this.place(surface, placed);
   }
@@ -648,6 +902,12 @@ class SurfaceHost {
   everySurface(): Surface[] {
     return [...this.owners.values()].flatMap((owner) => [...owner.surfaces.values()]);
   }
+}
+
+type DrawsItself = Pick<SurfaceWindowLike, "drawnAfterResize">;
+
+function isAConsole(body: Mobile): body is Owner {
+  return "surfaces" in body;
 }
 
 function holdsAPane(bounds: ScreenRect): boolean {

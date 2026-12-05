@@ -196,6 +196,12 @@
   transform: translateY(0.5rem);
 }
 
+.kw-surface[data-arrives="host"] .kw-surface-body {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
 .kw-surface[data-landing] .kw-surface-body {
   transition-duration: calc(160ms * var(--kw-surface-landing));
 }

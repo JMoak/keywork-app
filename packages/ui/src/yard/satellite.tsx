@@ -6,7 +6,7 @@ import type { Rect } from "../layout/index.ts";
 import type { PaneSpec, ShellSeams } from "../panes/index.ts";
 import { watchInteractions } from "./attention.ts";
 import { agentMarkLabel } from "./copy.ts";
-import { linkOpened, panelShell } from "./openings.ts";
+import { linkOpened, panelShell, shellReading } from "./openings.ts";
 import { followFocusOut, type YardPanels } from "./panels.ts";
 import { railEntryId, rectStyle } from "./rail.tsx";
 import { panelTitleOf, satelliteOf, satellitePaneId } from "./satellites.ts";
@@ -41,8 +41,9 @@ export function SatelliteSlot(props: SatelliteSlotProps) {
     undefined,
     { equals: sameValue },
   );
+  const reading = createMemo(() => shellReading(props.shell, props.setting));
   const shell = createMemo(() =>
-    panelShell(props.shell, {
+    panelShell(reading(), {
       paneId: paneId(),
       open: (what) => props.onOpen(what),
       rebind: setNavigated,
