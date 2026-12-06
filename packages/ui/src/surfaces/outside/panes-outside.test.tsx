@@ -1,4 +1,4 @@
-import type { MotionPrefs } from "@keywork-app/habitat";
+import { type MotionPrefs, overlaps } from "@keywork-app/habitat";
 import type { SettingSignal } from "@keywork-app/protocol";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1795,6 +1795,84 @@ describe("a creature's panes played as whole acts by the mover", () => {
         name: room >= smallMoveMetrics.hopRisesPx ? "hop" : "nod",
       }),
     );
+  });
+
+  it("rises a pane the keeper set out from a building on screen, not out of the console's edge", async () => {
+    const porch: ScreenRect = { x: 480, y: 420, width: 96, height: 80 };
+    const made = await stagedAndWarm({ placeOnDesk: () => porch });
+    void made.outside.send(paneNamed("asks").tenant, {
+      ...byHand,
+      focus: false,
+      place: { kind: "porch" },
+    });
+    await vi.waitFor(() => expect(made.acts).toHaveLength(1));
+    expect(made.acts[0]?.parts[0]?.entering?.how).toMatchObject({ style: "unfold", from: porch });
+  });
+
+  describe("a set the keeper pressed while the stead stands behind", () => {
+    const companion: ScreenRect = { x: 1660, y: 800, width: 240, height: 220 };
+    const item: ScreenRect = { x: 1680, y: 900, width: 200, height: 48 };
+    const pressed = { rect: item };
+    const keys = ["talk", "changes", "notes"];
+
+    async function setOut() {
+      let roomAsked = 0;
+      const made = await stagedAndWarm(
+        {
+          makeRoom: async ({ desk: standing }) => {
+            roomAsked += 1;
+            return standing;
+          },
+        },
+        () => ({ ...desk, behind: { keepFree: [companion] } }),
+      );
+      for (const key of keys) {
+        void made.outside.send(paneNamed(key).tenant, {
+          origin: "keeper",
+          focus: false,
+          follows: true,
+          by: "creature",
+          company: "thread-1",
+          mood: "eager",
+          arranging: true,
+          pressed,
+          onTop: true,
+        });
+      }
+      const arranged = await made.outside.arrange({
+        keys,
+        instruction: { kind: "dealt", deals: asCards },
+        mood: "eager",
+        pressed,
+        onTop: true,
+      });
+      await vi.waitFor(() => expect(made.acts).toHaveLength(1));
+      return { made, arranged, roomAsked: () => roomAsked };
+    }
+
+    it("unfolds every window out of the press, above every other window, clear of the companion", async () => {
+      const { made, arranged, roomAsked } = await setOut();
+      expect(arranged).toMatchObject({ seated: keys, unseated: [] });
+      const [act] = made.acts;
+      expect(act?.console).toBeUndefined();
+      expect(roomAsked()).toBe(0);
+      expect(act?.parts).toHaveLength(3);
+      for (const part of act?.parts ?? []) {
+        expect(part.entering?.how).toMatchObject({ style: "unfold", from: item });
+        expect(part.entering?.show.onTop).toBe(true);
+        expect(overlaps(part.to, companion)).toBe(false);
+      }
+    });
+
+    it("takes the set back into the press as one act, every pane folding home", async () => {
+      const { made } = await setOut();
+      const home = await made.outside.takeIn(keys, pressed, "brisk");
+      expect([...home].toSorted()).toEqual([...keys].toSorted());
+      const leaving = made.acts.at(-1)?.parts ?? [];
+      expect(leaving.map((part) => part.leaving?.style)).toEqual(["fold", "fold", "fold"]);
+      expect(leaving.map((part) => part.to)).toEqual([item, item, item]);
+      expect(made.outside.places().size).toBe(0);
+    });
   });
 });
 

@@ -9,6 +9,8 @@ export const hostChannels = {
   servingOf: "host:serving-of",
   stopServing: "host:stop-serving",
   closeWorkspace: "host:close-workspace",
+  visitWorkspace: "host:visit-workspace",
+  leaveWorkspace: "host:leave-workspace",
   listOpenWorkspaces: "host:list-open-workspaces",
   switchWorkspace: "host:switch-workspace",
   openWorkspacesChanged: "host:open-workspaces-changed",
@@ -34,6 +36,10 @@ export const hostChannels = {
   saveAs: "host:save-as",
   surroundings: "host:surroundings",
   surroundingsChanged: "host:surroundings-changed",
+  stance: "host:stance",
+  stanceChanged: "host:stance-changed",
+  idleSeconds: "host:idle-seconds",
+  foregroundMoved: "host:foreground-moved",
   mainFault: "host:main-fault",
   standingMainFault: "host:standing-main-fault",
   putMainFaultAway: "host:put-main-fault-away",
@@ -51,6 +57,20 @@ export interface Surroundings {
   fullscreen: boolean;
   fullscreenElsewhere: boolean;
   displayShared: boolean;
+}
+
+export type SteadStands = "in-front" | "behind";
+
+// The system's foreground window changed; `ours` says only whether it is one of this app's.
+export interface ForegroundMoved {
+  readonly ours: boolean;
+}
+
+// Whether the stead is in front of the keeper or behind his other work, and whether a console
+// window is shown at all: a page that is never throttled always reports itself visible.
+export interface Stance {
+  readonly stands: SteadStands;
+  readonly consoleShown: boolean;
 }
 
 export interface KeybindingsWatch {

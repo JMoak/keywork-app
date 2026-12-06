@@ -79,6 +79,8 @@ export function fakeSurfaceWindow(id: number): FakeSurfaceWindow {
     nativeHandle: whileAlive(() => (0x1000 + id).toString(16)),
     sourceId: whileAlive(() => `window:${id}:0`),
     moveAbove: whileAlive((sourceId: string) => void window.calls.push(`moveAbove:${sourceId}`)),
+    moveTop: whileAlive(() => void window.calls.push("moveTop")),
+    setAlwaysOnTop: whileAlive((on: boolean) => void window.calls.push(`setAlwaysOnTop:${on}`)),
     getBounds: whileAlive(() => bounds),
     setBounds: whileAlive((next: ScreenRect) => {
       window.calls.push(`setBounds:${next.x},${next.y},${next.width}x${next.height}`);
@@ -114,6 +116,7 @@ export function fakeSurfaceWindow(id: number): FakeSurfaceWindow {
       window.focused = true;
       window.emit("focus");
     }),
+    isFocused: whileAlive(() => window.focused),
     isVisible: whileAlive(() => window.visible),
     isMaximized: whileAlive(() => window.maximized),
     isDestroyed: () => window.destroyed,
@@ -171,6 +174,8 @@ export interface FakeConsoleWindow extends ConsoleWindowLike {
   calls: string[];
   maximized: boolean;
   minimized: boolean;
+  hidden: boolean;
+  focused: boolean;
   closed: boolean;
   zoom: number;
   events(): SurfaceEvent[];
@@ -232,6 +237,8 @@ export function fakeConsoleWindow(id: number): FakeConsoleWindow {
     calls: [],
     maximized: false,
     minimized: false,
+    hidden: false,
+    focused: false,
     closed: false,
     zoom: 1,
     sourceId: whileOpen(() => `window:${id}:0`),
@@ -239,6 +246,8 @@ export function fakeConsoleWindow(id: number): FakeConsoleWindow {
     contentBounds: whileOpen(() => bounds),
     isMaximized: whileOpen(() => window.maximized),
     isMinimized: whileOpen(() => window.minimized),
+    isVisible: whileOpen(() => !window.hidden && !window.minimized),
+    isFocused: whileOpen(() => window.focused),
     setBounds: (outer) => {
       bounds = pageWithin(outer);
       emit("reframed");
@@ -252,7 +261,11 @@ export function fakeConsoleWindow(id: number): FakeConsoleWindow {
       emit("reframed");
     },
     zoomFactor: whileOpen(() => window.zoom),
-    focus: whileOpen(() => void window.calls.push("focus")),
+    focus: whileOpen(() => {
+      window.calls.push("focus");
+      window.focused = true;
+      emit("focused");
+    }),
     send: (channel, payload) => void window.sent.push([channel, payload]),
     on: (signal, listener) => {
       listeners.set(signal, [...(listeners.get(signal) ?? []), listener]);

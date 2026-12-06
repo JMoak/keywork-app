@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
-import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
-import type { MenuItemModel } from "./menu.ts";
+import { displayNameOf, keyworkProfile, type ProductProfile } from "@keywork-app/product";
+import { type MenuItemModel, quitLabel } from "./menu.ts";
 import type { OpenWorkspace } from "./windows.ts";
 
 export interface TrayModel {
@@ -15,10 +15,12 @@ export function trayModel(
   profile: ProductProfile = keyworkProfile,
 ): TrayModel {
   const waiting = open.reduce((sum, entry) => sum + entry.needsYou, 0);
+  const livesInTheTray = profile.closing === "hides";
   return {
     tooltip: waiting === 0 ? profile.name : `${profile.name} · ${needsYouPhrase(waiting)}`,
     badge: waiting === 0 ? undefined : needsYouPhrase(waiting),
     menu: [
+      ...(livesInTheTray ? showItems(profile) : []),
       { kind: "action", label: "Open Folder…", action: "open-folder" },
       ...(open.length === 0 ? [] : [{ kind: "separator" } as const]),
       ...open.map(
@@ -31,9 +33,16 @@ export function trayModel(
       ),
       ...stopSharingItems(sharing.length),
       { kind: "separator" },
-      { kind: "action", label: "Quit", action: "quit" },
+      { kind: "action", label: quitLabel(profile), action: "quit" },
     ],
   };
+}
+
+function showItems(profile: ProductProfile): MenuItemModel[] {
+  return [
+    { kind: "action", label: `Show ${displayNameOf(profile)}`, action: "show-console" },
+    { kind: "separator" },
+  ];
 }
 
 export function stopSharingLabel(sessions: number): string {

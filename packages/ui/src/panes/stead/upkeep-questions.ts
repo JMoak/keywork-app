@@ -89,16 +89,23 @@ export function createUpkeepQuestions(
         .flatMap((slug) => byCreature()[slug] ?? [])
         .sort((a, b) => a.since.localeCompare(b.since)),
     ),
-    answer: async (question, answer) => {
-      const outcome = await answered(() =>
-        seams.client.answerCreatureQuestion(question.creature, question.id, answer),
-      );
-      if (outcome === undefined) return { ok: false, reason: unanswered };
-      if (isServedRefusal(outcome)) return { ok: false, reason: outcome.detail };
-      keep(outcome.promises);
-      return { ok: true, done: outcome.done };
-    },
+    answer: (question, answer) =>
+      answerUpkeepQuestion(seams.client, question.creature, question.id, answer, keep),
   };
+}
+
+export async function answerUpkeepQuestion(
+  client: Pick<PromisesClient, "answerCreatureQuestion">,
+  creature: string,
+  questionId: string,
+  answer: PromiseAnswer,
+  keep?: (promises: CreaturePromises) => void,
+): Promise<UpkeepAnswered> {
+  const outcome = await answered(() => client.answerCreatureQuestion(creature, questionId, answer));
+  if (outcome === undefined) return { ok: false, reason: unanswered };
+  if (isServedRefusal(outcome)) return { ok: false, reason: outcome.detail };
+  keep?.(outcome.promises);
+  return { ok: true, done: outcome.done };
 }
 
 export function choreQuestion(

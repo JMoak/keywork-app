@@ -1,0 +1,450 @@
+import type { TickScheduler } from "@keywork-app/client";
+import type { FeedItem } from "@keywork-app/protocol";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
+import { chordsOfKey, formatChord } from "../keys/chord.ts";
+import type { Rect } from "../layout/index.ts";
+import { askingWhy, stopAskingWhy } from "../page/ask-card-why.ts";
+import { frameTick } from "../shell/frame-tick.ts";
+import { pageOnDesk } from "../surfaces/outside/across.ts";
+import type { ScreenRect } from "../surfaces/port.ts";
+import { isNode, observeSize, windowOf } from "../surfaces/runtime/realm.ts";
+import { type FeedKeys, feedFocusActionId, feedNeedsActionId } from "./actions.ts";
+import type { FeedActed } from "./acts.ts";
+import type { FeedCast } from "./cast.ts";
+import type { Entered, FeedView } from "./entering.ts";
+import type { FeedItems } from "./index.ts";
+import { FeedItemView } from "./item.tsx";
+import {
+  type AnswerKey,
+  answeredByKey,
+  answerKeysOf,
+  type FeedForm,
+  feedLook,
+  foldLabel,
+  historyLine,
+  spokenOf,
+} from "./look.ts";
+import { needsHim } from "./order.ts";
+import { watchWhatHeSees } from "./seen.ts";
+import { createFeedStage, type PagePoint } from "./stage.ts";
+
+export interface FeedFold {
+  readonly count: number;
+  readonly open: boolean;
+  onToggle(): void;
+}
+
+export interface FeedListProps {
+  feed: FeedItems;
+  view: FeedView;
+  items: readonly FeedItem[];
+  history?: readonly FeedItem[] | undefined;
+  fold?: FeedFold | undefined;
+  form: FeedForm;
+  cast: FeedCast;
+  keys?: FeedKeys | undefined;
+  label: string;
+  looked: boolean;
+  reducedMotion: boolean;
+  say(words: string): void;
+  chordsOf?: ((action: string) => readonly string[]) | undefined;
+  onScreen?: ((onPage: Rect, row: HTMLElement) => ScreenRect | undefined) | undefined;
+  comesFrom?: ((item: FeedItem) => PagePoint | undefined) | undefined;
+  standsOut?: ((settingId: string) => boolean) | undefined;
+  tick?: TickScheduler | undefined;
+  now?: (() => number) | undefined;
+}
+
+export const feedFoldId = "kw-feed-fold";
+
+export const nothingNeedsHim = "nothing on the feed needs you";
+
+// A list of feed items in one form, with its motion, its keys and its pointer ways. The surface
+// it stands in says which items it shows and tells the view when the pointer is over it.
+export function FeedList(props: FeedListProps) {
+  let root: HTMLDivElement | undefined;
+  let ghosts: HTMLDivElement | undefined;
+  const acts = props.feed.acts;
+  const [cursor, setCursor] = createSignal<string>();
+  const [width, setWidth] = createSignal(0);
+  const [clock, setClock] = createSignal(Date.now());
+  const [polite, setPolite] = createSignal("");
+  const [assertive, setAssertive] = createSignal("");
+  const ticking = setInterval(() => setClock(Date.now()), feedLook.clockEveryMs);
+  onCleanup(() => clearInterval(ticking));
+
+  const shown = createMemo(() => [
+    ...props.items,
+    ...(props.fold?.open === true ? (props.history ?? []) : []),
+  ]);
+  const byId = createMemo(() => new Map(shown().map((item) => [item.id, item] as const)));
+  const liveIds = createMemo(() => props.items.map((item) => item.id), [], { equals: sameIds });
+  const historyIds = createMemo(
+    () => (props.fold?.open === true ? (props.history ?? []).map((item) => item.id) : []),
+    [],
+    { equals: sameIds },
+  );
+  const walked = createMemo(() => [
+    ...liveIds(),
+    ...(props.fold === undefined ? [] : [feedFoldId]),
+    ...historyIds(),
+  ]);
+  const active = (): boolean => props.keys?.active() === true;
+  const placeOfCursor = createMemo<{ place: number } | undefined>((held) => {
+    const at = walked().indexOf(cursor() ?? "");
+    return at === -1 ? held : { place: at };
+  });
+  const current = (): string | undefined => {
+    const order = walked();
+    const at = cursor();
+    if (at !== undefined && order.includes(at)) return at;
+    return order[Math.min(placeOfCursor()?.place ?? 0, order.length - 1)];
+  };
+  const currentItem = (): FeedItem | undefined => byId().get(current() ?? "");
+
+  let flyers: HTMLDivElement | undefined;
+  const flyerLayer = (): HTMLElement | undefined => {
+    const page = root?.ownerDocument;
+    if (page === undefined || flyers?.ownerDocument === page) return flyers;
+    flyers?.remove();
+    flyers = page.createElement("div");
+    flyers.className = "kw-feed-list kw-feed-flyers";
+    flyers.dataset.form = props.form;
+    flyers.setAttribute("aria-hidden", "true");
+    page.body.append(flyers);
+    return flyers;
+  };
+  onCleanup(() => flyers?.remove());
+  const stage = createFeedStage(
+    { list: () => root, ghosts: () => ghosts, flyers: flyerLayer },
+    {
+      tick: props.tick ?? frameTick(),
+      now: props.now ?? (() => performance.now()),
+      reducedMotion: () => props.reducedMotion,
+      moodOf: (item) => props.cast.who(item.creature)?.mood ?? "brisk",
+      comesFrom: (item) => props.comesFrom?.(item),
+    },
+  );
+  onCleanup(stage.dispose);
+  onCleanup(
+    props.view.onEnter((entered) => {
+      stage.entered(entered);
+      announce(entered);
+      props.cast.reread(entered.map(({ item }) => item.creature));
+    }),
+  );
+  onCleanup(props.view.onLeave((left) => stage.left(left)));
+  createEffect(on([liveIds, historyIds], () => stage.laidOut(), { defer: true }));
+
+  const seeing = watchWhatHeSees({
+    looked: () => props.looked,
+    itemOf: (id) => byId().get(id),
+    seen: (item) => acts.seen(item),
+  });
+  createEffect(() => {
+    shown();
+    seeing.settle();
+  });
+
+  const announce = (entered: readonly Entered[]): void => {
+    const told = entered.filter(({ why }) => why !== "line");
+    const spoken = (items: readonly Entered[]): string =>
+      items.map(({ item }) => spokenOf(item, props.cast.who(item.creature)?.name)).join(" ");
+    const needing = told.filter(({ item }) => needsHim(item));
+    const rest = told.filter(({ item }) => !needsHim(item));
+    if (needing.length > 0) setAssertive(spoken(needing));
+    if (rest.length > 0) setPolite(spoken(rest));
+  };
+
+  const said = (acted: FeedActed): void => {
+    if (!acted.ok) props.say(acted.said);
+  };
+  const onScreen = (row: HTMLElement): ScreenRect => {
+    const onPage = atRestOnPage(row);
+    return props.onScreen?.(onPage, row) ?? onItsOwnWindow(onPage, row);
+  };
+  const press = (item: FeedItem, row: HTMLElement): void => {
+    props.view.touched();
+    const from = { rect: onScreen(row), on: windowOf(row) };
+    void acts.press(item, from).then(said);
+  };
+  const answer = (item: FeedItem, key: AnswerKey, by: "key" | "pointer"): void => {
+    props.view.touched();
+    if (key.gives === "back") {
+      if (item.needs?.kind === "ask") stopAskingWhy(item.needs.callId);
+      return;
+    }
+    void acts.answer(item, key.gives, by).then((words) => {
+      if (words !== undefined) props.say(words);
+    });
+  };
+  const quiet = (item: FeedItem): void => {
+    props.view.touched();
+    void (item.quietedAt === null ? acts.quiet(item) : acts.unquiet(item)).then(said);
+  };
+  const putAway = (item: FeedItem): void => {
+    props.view.touched();
+    void acts.putAway(item).then(said);
+  };
+  const undo = (): void => {
+    props.view.touched();
+    void acts.undoTakeIn().then(said);
+  };
+  const keysOf = (item: FeedItem): readonly AnswerKey[] => answerKeysOf(item, whyAsked(item));
+  const whyAsked = (item: FeedItem): boolean =>
+    item.needs?.kind === "ask" && askingWhy(item.needs.callId);
+  const isHistory = (id: string): boolean => historyIds().includes(id);
+
+  const rowOf = (id: string): HTMLElement | undefined =>
+    root?.querySelector<HTMLElement>(`[data-item="${cssEscaped(id)}"]:not([data-ghost])`) ??
+    undefined;
+  const standOn = (id: string | undefined): void => {
+    if (id === undefined) return;
+    setCursor(id);
+    const row = id === feedFoldId ? root?.querySelector<HTMLElement>(`#${feedFoldId}`) : rowOf(id);
+    row?.scrollIntoView?.({ block: "nearest" });
+  };
+  const step = (by: number): void => {
+    const order = walked();
+    const at = order.indexOf(current() ?? "");
+    standOn(order[Math.min(Math.max(0, at + by), order.length - 1)]);
+  };
+  const enter = (): void => {
+    const at = current();
+    if (at === feedFoldId) {
+      props.fold?.onToggle();
+      return;
+    }
+    const item = currentItem();
+    const row = item === undefined ? undefined : rowOf(item.id);
+    if (item === undefined || row === undefined) return;
+    stage.gives(item.id);
+    press(item, row);
+  };
+  const onCurrent = (act: (item: FeedItem) => void) => (): void => {
+    const item = currentItem();
+    if (item !== undefined && !isHistory(item.id)) act(item);
+  };
+  const goToNeedingHim = (): void => {
+    const item = acts.goToNeedingHim();
+    if (item === undefined) props.say(nothingNeedsHim);
+  };
+  const keyed: Readonly<Record<string, () => void>> = {
+    j: () => step(1),
+    ArrowDown: () => step(1),
+    k: () => step(-1),
+    ArrowUp: () => step(-1),
+    Home: () => standOn(walked()[0]),
+    End: () => standOn(walked().at(-1)),
+    Enter: enter,
+    q: onCurrent(quiet),
+    x: onCurrent(putAway),
+    Delete: onCurrent(putAway),
+    u: undo,
+    Escape: () => props.keys?.leave(),
+  };
+  const chordIs = (event: KeyboardEvent, action: string): boolean => {
+    const bound = props.chordsOf?.(action) ?? [];
+    return chordsOfKey(event).some((chord) => bound.includes(formatChord(chord)));
+  };
+  const actFor = (event: KeyboardEvent): (() => void) | undefined => {
+    if (chordIs(event, feedNeedsActionId)) return goToNeedingHim;
+    if (chordIs(event, feedFocusActionId)) return () => props.keys?.leave();
+    if (event.ctrlKey || event.altKey || event.metaKey) return undefined;
+    const item = currentItem();
+    const answered =
+      item === undefined || isHistory(item.id) ? undefined : answeredByKey(keysOf(item), event.key);
+    if (item !== undefined && answered !== undefined) return () => answer(item, answered, "key");
+    return keyed[event.key];
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing) return;
+    const claim = (act: () => void): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      props.view.touched();
+      act();
+    };
+    const act = actFor(event);
+    if (act !== undefined) claim(act);
+  };
+
+  createEffect(
+    on(active, (now) => {
+      if (!now || root === undefined) return;
+      standOn(props.keys?.at() ?? current());
+      if (!root.contains(root.ownerDocument.activeElement)) root.focus({ preventScroll: true });
+    }),
+  );
+  createEffect(
+    on(
+      () => props.keys?.at(),
+      (at) => {
+        if (active() && at !== undefined) standOn(at);
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      acts.wentTo,
+      (id) => {
+        if (id !== undefined && byId().has(id)) props.keys?.enter(id);
+      },
+      { defer: true },
+    ),
+  );
+  onMount(() => {
+    if (root === undefined) return;
+    const list = root;
+    setWidth(list.clientWidth);
+    onCleanup(
+      observeSize(list, () => {
+        setWidth(list.clientWidth);
+        stage.laidOut();
+      }),
+    );
+  });
+
+  const row = (id: string, history: boolean): JSX.Element => {
+    const item = createMemo<FeedItem | undefined>((held) => byId().get(id) ?? held);
+    let release: (() => void) | undefined;
+    onCleanup(() => release?.());
+    return (
+      <Show when={item()}>
+        {(held) => (
+          <FeedItemView
+            item={held()}
+            form={history ? "row" : props.form}
+            who={props.cast.who(held().creature)}
+            now={clock()}
+            optionId={optionIdOf(id)}
+            cursor={active() && current() === id}
+            undoable={acts.undoable()?.item === id}
+            askingWhy={whyAsked(held())}
+            shortChip={width() < feedLook.shortChipBelowPx}
+            history={history}
+            standsOut={props.standsOut}
+            held={(element) => {
+              const letGo = stage.hold(id, element);
+              const unwatch = seeing.watch(id, element);
+              release = () => {
+                letGo();
+                unwatch();
+              };
+            }}
+            onPressing={(down) => (down ? stage.pressed(id) : stage.released(id))}
+            onPress={(element) => press(held(), element)}
+            onAnswer={(key) => answer(held(), key, "pointer")}
+            onUndo={undo}
+            onQuiet={() => quiet(held())}
+            onPutAway={() => putAway(held())}
+          />
+        )}
+      </Show>
+    );
+  };
+
+  return (
+    <div
+      class="kw-feed-list"
+      data-form={props.form}
+      data-active={active() ? "" : undefined}
+      style={{ "--kw-feed-row-gap": `${feedLook.rowGapPx}px` }}
+    >
+      <div
+        ref={root}
+        class="kw-feed-items"
+        role="listbox"
+        tabIndex={-1}
+        aria-label={props.label}
+        aria-activedescendant={
+          active() && current() !== undefined ? optionIdOf(current() ?? "") : undefined
+        }
+        data-keys-owned
+        onKeyDown={onKeyDown}
+        onPointerDown={() => props.view.touched()}
+        onWheel={() => props.view.touched()}
+        onMouseDown={(event) => event.preventDefault()}
+        onFocusOut={(event) => {
+          const next = event.relatedTarget;
+          if (active() && !(isNode(next) && event.currentTarget.contains(next))) {
+            props.keys?.leftFor(next);
+          }
+        }}
+      >
+        <For each={liveIds()}>{(id) => row(id, false)}</For>
+        <Show when={props.fold}>
+          {(fold) => (
+            <button
+              type="button"
+              tabIndex={-1}
+              id={feedFoldId}
+              class="kw-feed-fold"
+              role="option"
+              aria-selected={active() && current() === feedFoldId}
+              aria-label={foldLabel(fold().count, fold().open)}
+              data-cursor={active() && current() === feedFoldId ? "" : undefined}
+              onClick={() => fold().onToggle()}
+            >
+              {historyLine(fold().count)}
+            </button>
+          )}
+        </Show>
+        <For each={historyIds()}>{(id) => row(id, true)}</For>
+      </div>
+      <div ref={ghosts} class="kw-feed-ghosts" aria-hidden="true" />
+      <p class="kw-feed-spoken" aria-live="polite">
+        {polite()}
+      </p>
+      <p class="kw-feed-spoken" aria-live="assertive">
+        {assertive()}
+      </p>
+    </div>
+  );
+}
+
+export function optionIdOf(id: string): string {
+  return id === feedFoldId ? feedFoldId : `kw-feed-item-${id.replace(/[^\w-]/g, "_")}`;
+}
+
+// Where the row rests on its page, whatever small move or give it is drawn in at this moment.
+function atRestOnPage(row: HTMLElement): Rect {
+  const drawn = row.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = row;
+  return {
+    x: drawn.left + (drawn.width - width) / 2,
+    y: drawn.top + (drawn.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+function onItsOwnWindow(onPage: Rect, row: HTMLElement): ScreenRect {
+  const realm = windowOf(row);
+  const frame = {
+    x: realm.screenX,
+    y: realm.screenY,
+    width: realm.outerWidth,
+    height: realm.outerHeight,
+  };
+  return pageOnDesk(frame, { width: realm.innerWidth, height: realm.innerHeight }, onPage);
+}
+
+function cssEscaped(id: string): string {
+  return id.replace(/["\\]/g, "\\$&");
+}
+
+function sameIds(one: readonly string[], other: readonly string[]): boolean {
+  return one.length === other.length && one.every((id, at) => id === other[at]);
+}

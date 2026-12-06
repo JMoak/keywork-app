@@ -52,6 +52,7 @@ import {
   type SelfTestReading,
 } from "./self-test.ts";
 import { displaySessionOf, floatsNatively, type SessionSignals } from "./session.ts";
+import type { ShortcutPort } from "./shortcut.ts";
 import type { ThermalState } from "./tiers.ts";
 import type { CompanionWindowLike } from "./window.ts";
 
@@ -66,6 +67,7 @@ export interface ElectronCompanionSeams {
   waylandDisplay?: string | undefined;
   ozonePlatform?: string | undefined;
   foreground?: ForegroundFeed | undefined;
+  shortcuts?: ShortcutPort | undefined;
 }
 
 export function startForegroundFeed(platform: NodeJS.Platform): ForegroundFeed | undefined {
@@ -196,7 +198,7 @@ export function electronCompanionPorts(seams: ElectronCompanionSeams): Companion
       },
     },
     foreground: seams.platform === "win32" ? windowsForegroundProbe(spawnLines) : noForegroundProbe,
-    shortcuts: {
+    shortcuts: seams.shortcuts ?? {
       register: (accelerator, handler) => globalShortcut.register(accelerator, handler),
       unregister: (accelerator) => globalShortcut.unregister(accelerator),
     },

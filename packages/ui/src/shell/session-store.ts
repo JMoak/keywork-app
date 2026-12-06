@@ -33,6 +33,7 @@ import type {
   AskVerdict,
   BusEnvelope,
   ChangedFileReading,
+  ChangesReading,
   DenyReason,
   DiscardTrashedOutcome,
   ForkOutcome,
@@ -95,7 +96,8 @@ export interface SessionStore {
   moveLeaf(id: string, entryId: string | null): Promise<LeafOutcome>;
   changes(id: string | undefined): ChangesState;
   openChanges(id: string, options?: RefetchOptions): Promise<void>;
-  changedFile(id: string, path: string): Promise<ChangedFileReading>;
+  changedFile(id: string, path: string, delivery?: string): Promise<ChangedFileReading>;
+  deliveryChanges(id: string, delivery: string): Promise<ChangesReading>;
   readonly memory: MemoryStore;
   readonly surfaces: SurfacesStore;
   readonly controls: ControlsStore;
@@ -429,7 +431,8 @@ export function createSessionStore(client: KeyworkClient, feed: ServerFeed): Ses
     changes: (id) =>
       id === undefined ? emptyChangesState : (state.changes[id] ?? emptyChangesState),
     openChanges,
-    changedFile: (id, path) => client.changedFile(id, path),
+    changedFile: (id, path, delivery) => client.changedFile(id, path, delivery),
+    deliveryChanges: (id, delivery) => client.changes(id, delivery),
     memory,
     surfaces,
     controls,

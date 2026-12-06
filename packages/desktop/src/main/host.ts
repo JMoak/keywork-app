@@ -157,11 +157,17 @@ export function registerHostHandlers(
   const ipc = trustedIpc();
   const homeReaders = new Set<number>();
   const relays = new Map<number, ServerRelay>();
+  const reachedBeside = new Map<number, Set<string>>();
+  const reachBeside = (sender: WebContents, workspace: string): void => {
+    const reached = reachedBeside.get(sender.id) ?? new Set<string>();
+    reached.add(workspace);
+    reachedBeside.set(sender.id, reached);
+  };
   const serves = (sender: WebContents, workspace: string): boolean => {
     const window = BrowserWindow.fromWebContents(sender);
     const project = window !== null && desktop.windows.workspaceOf(window.id) === workspace;
     const home = workspace === managedHomePath && homeReaders.has(sender.id);
-    return project || home;
+    return project || home || reachedBeside.get(sender.id)?.has(workspace) === true;
   };
   const relayFor = (sender: WebContents): ServerRelay => {
     const present = relays.get(sender.id);
@@ -177,6 +183,7 @@ export function registerHostHandlers(
       relay.abortAll();
       relays.delete(sender.id);
       homeReaders.delete(sender.id);
+      reachedBeside.delete(sender.id);
     });
     return relay;
   };
@@ -238,6 +245,19 @@ export function registerHostHandlers(
     if (window !== null && desktop.windows.workspaceOf(window.id) === path) {
       await desktop.unbindWindow(window.id);
     }
+  });
+  ipc.handle(hostChannels.visitWorkspace, async (event, path: string) => {
+    const result = await workspaces.open(path);
+    if (!result.ok) return { ok: false, failure: publicFailure(result.failure, profile) };
+    reachBeside(event.sender, result.opened.workspace);
+    relayFor(event.sender);
+    return { ok: true, opened: publicView(result.opened) };
+  });
+  ipc.handle(hostChannels.leaveWorkspace, (event, path: string) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (window === null || desktop.windows.workspaceOf(window.id) !== path) return;
+    reachBeside(event.sender, path);
+    desktop.windows.unbind(window.id);
   });
   ipc.handle(hostChannels.listOpenWorkspaces, () => desktop.windows.list());
   ipc.handle(hostChannels.switchWorkspace, (_event, path: string) => desktop.openPath(path));

@@ -68,7 +68,11 @@ export interface StageMove<Key> {
 
 export interface Stager<Key> extends Glider<Key> {
   craft(): Stagecraft;
-  stage(parts: readonly StageTrack<Key>[], moves: readonly StageMove<Key>[]): Promise<void>;
+  stage(
+    parts: readonly StageTrack<Key>[],
+    moves: readonly StageMove<Key>[],
+    above?: boolean,
+  ): Promise<void>;
 }
 
 export interface HelpedSeams<Key> {
@@ -96,7 +100,7 @@ export function helpedGlider<Key>(seams: HelpedSeams<Key>): Stager<Key> {
   // meanwhile, so silence counts only once it has outlasted a second wait.
   const overdue = (afterMs: number): (() => void) => {
     let timer = clock.setTimeout(() => {
-      timer = clock.setTimeout(() => helper.retire("it stopped answering"), helperPatienceMs);
+      timer = clock.setTimeout(() => helper.lose("it stopped answering"), helperPatienceMs);
     }, afterMs + helperPatienceMs);
     return () => clock.clearTimeout(timer);
   };
@@ -208,13 +212,13 @@ export function helpedGlider<Key>(seams: HelpedSeams<Key>): Stager<Key> {
     return unaided.play([part]).then(() => track.landed?.());
   };
 
-  const planned = (tracks: readonly StageTrack<Key>[]): Promise<void> => {
+  const planned = (tracks: readonly StageTrack<Key>[], above: boolean): Promise<void> => {
     if (tracks.length === 0) return Promise.resolve();
     const legs = new Map(tracks.map((track) => [track.key, stageLegOf(track, seams)] as const));
     const planned = [...legs.values()].flatMap((leg) => leg.planned ?? []);
     const parts = helper.craft().scaled ? planned : plannedForTheirNumber(planned);
     const lastsMs = Math.max(...tracks.map(longestOf));
-    return takeOff(legs, lastsMs, (id) => helper.plan(id, parts));
+    return takeOff(legs, lastsMs, (id) => helper.plan(id, parts, above));
   };
 
   const gestured = (moves: readonly StageMove<Key>[]): Promise<void> => {
@@ -237,6 +241,7 @@ export function helpedGlider<Key>(seams: HelpedSeams<Key>): Stager<Key> {
   const stageWhole = (
     tracks: readonly StageTrack<Key>[],
     moves: readonly StageMove<Key>[],
+    above = false,
   ): Promise<void> => {
     if (!helper.inUse() || !helper.craft().wholeActs) {
       return Promise.all(tracks.map((track) => unaidedPart(track))).then(() => undefined);
@@ -246,7 +251,7 @@ export function helpedGlider<Key>(seams: HelpedSeams<Key>): Stager<Key> {
     const theirs = latest.filter((track) => lettingGo.has(track.key));
     const free = moves.filter((move) => !lettingGo.has(move.key));
     return Promise.all([
-      ...inLinesOf(mostPartsInAPlan, ours).map(planned),
+      ...inLinesOf(mostPartsInAPlan, ours).map((line) => planned(line, above)),
       ...inLinesOf(mostWindowsInAGesture, free).map(gestured),
       ...theirs.map((track) => unaidedPart(track)),
     ]).then(() => undefined);

@@ -7,6 +7,7 @@ import {
 } from "@keywork-app/habitat/block";
 import type { CreatureScene, SceneSetOut, SessionRow, SteadPlace } from "@keywork-app/protocol";
 import { isServedRefusal } from "@keywork-app/protocol";
+import type { FeedActed } from "../../../feed/index.ts";
 import type { ConversationSpec } from "../../conversation/index.tsx";
 import { sceneSetOutLine } from "../../creature/scenes.tsx";
 import type { DiffSpec } from "../../diff/index.tsx";
@@ -36,6 +37,9 @@ export interface ProjectPressSeams {
 export type ProjectPress = (place: ProjectPlace, site: ProjectSite | undefined) => Promise<void>;
 
 export type ProjectOpener = (pressed: Pressed, otherwise: () => void) => boolean;
+
+// The latest work there as the feed has it, set out from the building; nothing when there is none.
+export type LatestThere = (place: ProjectPlace) => Promise<FeedActed | undefined>;
 
 export type BoundProjectPress = (
   place: ProjectPlace,
@@ -98,10 +102,11 @@ export function createProjectOpener(
   shell: ShellSeams,
   say: (line: string | undefined) => void,
   sites: () => ProjectSites,
+  latest?: LatestThere,
 ): ProjectOpener {
   const seams = projectPressSeamsOf(shell, say);
   const press = seams === undefined ? undefined : createProjectPress(seams);
-  const pressBound = createBoundProjectPress(shell, say);
+  const pressBound = createBoundProjectPress(shell, say, latest);
   const scenesOnly = shell.setOut === undefined ? sceneSeamsOf(shell, say) : undefined;
   return ({ place, face }, otherwise) => {
     if (place.kind !== "project" || face !== undefined) return false;
@@ -120,6 +125,7 @@ export function createProjectOpener(
 export function createBoundProjectPress(
   home: Pick<ShellSeams, "client" | "steadHome">,
   say: (line: string | undefined) => void,
+  latest?: LatestThere,
 ): BoundProjectPress {
   const scenes = sceneSeamsOf(home, say);
   const threadsThere = new Map<string, ReadonlySet<string>>();
@@ -147,6 +153,8 @@ export function createBoundProjectPress(
   };
 
   return async (place, site, bound) => {
+    const acted = await latest?.(place);
+    if (acted !== undefined) return say(acted.ok ? undefined : acted.said);
     const scope = home.steadHome;
     const open = scope?.activeProject();
     if (scope === undefined) return say(openToSeeIt(lastPart(bound.root)));

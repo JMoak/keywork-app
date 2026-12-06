@@ -1,6 +1,7 @@
 import type { ProductId } from "@keywork-app/product";
 import type { CompanionHost } from "../companion/port.ts";
 import type { ScreenPort } from "../panes/screen/port.ts";
+import type { SmallSteadPort } from "../small-stead/port.ts";
 import type { SurfacesPort } from "../surfaces/port.ts";
 
 export interface HostPort {
@@ -15,6 +16,11 @@ export interface HostPort {
   servingOf?(path: string): Promise<"node" | "console" | undefined>;
   stopServing?(path: string): Promise<WorkspaceOpen>;
   closeWorkspace(path: string): Promise<void>;
+  // A project's server reached by this window without the window becoming that project's: a
+  // bound project visited for a feed item's windows.
+  visitWorkspace?(path: string): Promise<WorkspaceOpen>;
+  // This window shows home again; the project it showed keeps serving, so work there runs on.
+  leaveWorkspace?(path: string): Promise<void>;
   listOpenWorkspaces(): Promise<readonly OpenWorkspaceEntry[]>;
   switchWorkspace(path: string): Promise<void>;
   onOpenWorkspacesChanged(listener: (open: readonly OpenWorkspaceEntry[]) => void): () => void;
@@ -48,12 +54,43 @@ export interface HostPort {
   readonly companion?: CompanionHost | undefined;
   readonly screen?: ScreenPort | undefined;
   readonly surroundings?: SurroundingsPort | undefined;
+  readonly stance?: StancePort | undefined;
+  readonly pauses?: PausesPort | undefined;
   readonly surfaces?: SurfacesPort | undefined;
+  readonly smallStead?: SmallSteadPort | undefined;
 }
 
 export interface SurroundingsPort {
   read(): Promise<Surroundings>;
   onChange(listener: (surroundings: Surroundings) => void): () => void;
+}
+
+export interface StancePort {
+  read(): Promise<Stance>;
+  onChange(listener: (stance: Stance) => void): () => void;
+}
+
+export type SteadStands = "in-front" | "behind";
+
+// The keeper's pauses and where he has been, and nothing of what he types or presses: how many
+// seconds the system has gone without input, and that the foreground window changed, saying only
+// whether it is one of this app's windows.
+export interface PausesPort {
+  idleSeconds(): Promise<number>;
+  onForegroundMoved(listener: (moved: ForegroundMoved) => void): () => void;
+}
+
+export interface ForegroundMoved {
+  readonly ours: boolean;
+}
+
+// In front while a console is shown and the keeper is in it or in one of its panes outside;
+// behind while every console is hidden or minimised or he is in another app. Whether a console is
+// shown at all is said apart, since the console's page is never throttled and so always reports
+// itself visible.
+export interface Stance {
+  readonly stands: SteadStands;
+  readonly consoleShown: boolean;
 }
 
 export interface Surroundings {

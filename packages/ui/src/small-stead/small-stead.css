@@ -1,0 +1,170 @@
+.kw-small-stead {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--kw-panel);
+  color: var(--kw-text);
+  user-select: none;
+  cursor: default;
+}
+
+.kw-small-stead::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kw-text) 15%, transparent);
+  pointer-events: none;
+}
+
+.kw-small-stead-town {
+  position: relative;
+  display: flex;
+}
+
+.kw-small-stead-town[data-dragging] {
+  cursor: grabbing;
+}
+
+.kw-small-stead-town .kw-stead-block {
+  --kw-stead-place-room: 0px;
+  min-height: 0;
+}
+
+.kw-small-stead-town .kw-stead-site {
+  display: none;
+}
+
+.kw-small-stead-selected {
+  position: absolute;
+  border: 2px solid var(--kw-border-focus);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.kw-small-stead-rows {
+  --kw-feed-host-plate: var(--kw-panel);
+  --kw-feed-host-line: color-mix(in oklch, var(--kw-text-dim) 50%, transparent);
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 5px 8px 0;
+  background: var(--kw-panel);
+  font-family: var(--kw-font-prose);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.kw-small-stead-rows::before {
+  content: "";
+  position: absolute;
+  inset: -16px 0 auto 0;
+  height: 16px;
+  background: linear-gradient(to bottom, transparent, var(--kw-panel));
+  pointer-events: none;
+}
+
+.kw-small-stead-rows * {
+  box-sizing: border-box;
+}
+
+.kw-small-stead-count {
+  display: block;
+  height: 15px;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--kw-text-dim);
+  font-family: var(--kw-font-mono);
+  font-size: 11px;
+  line-height: 13px;
+  cursor: pointer;
+}
+
+.kw-small-stead-count:hover {
+  color: var(--kw-text);
+}
+
+.kw-small-stead-forward {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--kw-panel) 86%, transparent);
+  color: var(--kw-text-mid);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+
+.kw-small-stead[data-over] .kw-small-stead-forward,
+.kw-small-stead[data-keys] .kw-small-stead-forward {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.kw-small-stead-forward svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kw-small-stead-forward:hover {
+  background: var(--kw-panel);
+  color: var(--kw-text);
+}
+
+.kw-small-stead-forward[data-selected] {
+  color: var(--kw-text);
+  box-shadow: 0 0 0 2px var(--kw-border-focus);
+}
+
+.kw-small-stead-wash {
+  position: absolute;
+  inset: 0;
+  background: var(--kw-background);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 400ms linear;
+}
+
+.kw-small-stead[data-dimmed] .kw-small-stead-wash {
+  opacity: var(--kw-small-stead-wash);
+}
+
+.kw-small-stead:not([data-dimmed]) .kw-small-stead-wash {
+  transition-duration: 120ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kw-small-stead-wash,
+  .kw-small-stead-forward {
+    transition-duration: 0ms;
+  }
+}
+
+.kw-small-stead-not-sent {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--kw-background);
+  color: var(--kw-text);
+  box-shadow: 0 0 0 1px var(--kw-error);
+  font-family: var(--kw-font-prose);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  pointer-events: none;
+}

@@ -2,10 +2,13 @@ import type { IpcRenderer } from "electron";
 import {
   type AnswerRequest,
   type CompanionSnapshot,
+  type CreaturePress,
   companionChannels,
+  type ItemPress,
   type Presence,
   type SteadAsk,
   type SteadRequest,
+  type Summoned,
 } from "../main/companion/channels.ts";
 import type { CompanionPreferences, PreferencePatch } from "../main/companion/preferences.ts";
 
@@ -29,6 +32,12 @@ export interface CompanionHost {
   onChooseRequested(listener: (creature: string) => void): () => void;
   onHatchRequested(listener: () => void): () => void;
   onSteadRequested(listener: (request: SteadRequest) => void): () => void;
+  onItemPressed(listener: (press: ItemPress) => void): () => void;
+  onSummoned(listener: (summoned: Summoned) => void): () => void;
+  summonAsBefore(focused: boolean): void;
+  onCreaturePressed(listener: (press: CreaturePress) => void): () => void;
+  talkLine(): void;
+  onSayRequested(listener: (text: string) => void): () => void;
 }
 
 export function companionHostPort(ipc: CompanionIpc): CompanionHost {
@@ -58,5 +67,11 @@ export function companionHostPort(ipc: CompanionIpc): CompanionHost {
     onChooseRequested: subscribe<string>(companionChannels.chooseRequested),
     onHatchRequested: subscribe<void>(companionChannels.hatchRequested),
     onSteadRequested: subscribe<SteadRequest>(companionChannels.steadRequested),
+    onItemPressed: subscribe<ItemPress>(companionChannels.itemPressed),
+    onSummoned: subscribe<Summoned>(companionChannels.summoned),
+    summonAsBefore: (focused) => ipc.send(companionChannels.summonAsBefore, focused),
+    onCreaturePressed: subscribe<CreaturePress>(companionChannels.creaturePressed),
+    talkLine: () => ipc.send(companionChannels.talkLine),
+    onSayRequested: subscribe<string>(companionChannels.sayRequested),
   };
 }

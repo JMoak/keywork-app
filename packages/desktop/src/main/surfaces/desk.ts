@@ -55,7 +55,13 @@ export function boundsShowing(
 }
 
 export function deskLayoutKey(desk: Desk): string {
-  return JSON.stringify([desk.console, desk.consoleMaximized, desk.workArea, desk.displays]);
+  return JSON.stringify([
+    desk.console,
+    desk.consoleMaximized,
+    desk.workArea,
+    desk.displays,
+    desk.behind,
+  ]);
 }
 
 export function translationBetween(before: ScreenRect, after: ScreenRect): ScreenPoint | undefined {

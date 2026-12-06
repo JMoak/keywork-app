@@ -27,6 +27,7 @@ export const answerLabels = pickLabels;
 
 export interface NeedsYouBubbleProps {
   placement?: Extract<BubblePlacement, "companion" | "porch"> | undefined;
+  label?: string | undefined;
   bubble: Bubble;
   keys: AskChords;
   run?: ToolRun | undefined;
@@ -48,7 +49,8 @@ export function NeedsYouBubble(props: NeedsYouBubbleProps) {
       class={`${prefix()}-bubble`}
       data-placement={placement()}
       data-hit={placement() === "companion" ? "" : undefined}
-      aria-label="needs you"
+      data-needs={props.label === undefined ? "" : undefined}
+      aria-label={props.label ?? "needs you"}
     >
       <button type="button" class={`${prefix()}-bubble-open`} onClick={() => props.onOpen()}>
         <span class={`${prefix()}-bubble-title`}>{props.bubble.title}</span>

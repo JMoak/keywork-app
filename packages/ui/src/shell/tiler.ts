@@ -71,6 +71,7 @@ export interface Tiler {
   open(spec: PaneSpec, screen: Screen): Verdict;
   openOutside(spec: PaneSpec, screen: Screen): PaneId | undefined;
   summon(spec: PaneSpec, screen: Screen, argument?: string): Verdict;
+  summons(spec: PaneSpec, argument?: string): PaneId | undefined;
   crowds(spec: PaneSpec, screen: Screen, argument?: string): boolean;
   bind(id: PaneId, spec: PaneSpec): void;
   close(id: PaneId): Verdict;
@@ -306,6 +307,10 @@ export function createTiler(
       if (named || retargets(definitions(spec.kind), specs.get(existing), spec))
         bind(existing, spec);
       return touched(layout.focus(existing));
+    },
+    summons: (spec, argument) => {
+      version();
+      return summoned(spec, argument);
     },
     crowds: (spec, screen, argument) => {
       version();

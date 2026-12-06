@@ -9,7 +9,7 @@ export function creatureHomeShell(shell: ShellSeams): ShellSeams | undefined {
   const scope = shell.steadHome;
   if (scope === undefined) return shell.prepareSteadHome === undefined ? shell : undefined;
   if (scope.shell.workspace === shell.workspace) return shell;
-  return { ...shellForStead(shell, scope), rebind: shell.rebind };
+  return shellForStead(shell, scope, { rebind: shell.rebind });
 }
 
 export function InCreatureHome(props: {

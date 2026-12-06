@@ -20,6 +20,12 @@ export interface PlacePanesSeams {
   motion(): MotionPrefs;
   act(verdict: Verdict): void;
   nextFrame?(): Promise<void>;
+  // Sets out what a press on a place brings out of it as one set, seated as a set pressed on a
+  // feed item is; undefined where this console does not, and each goes out on its own.
+  setOutSet?(
+    things: readonly PaneSpec[],
+    place: SteadPlace,
+  ): Promise<readonly PaneId[]> | undefined;
 }
 
 export interface PlacePanes {
@@ -134,11 +140,18 @@ export function createPlacePanes(seams: PlacePanesSeams): PlacePanes {
   return {
     setOut,
     setOutTogether: (specs, place) => {
-      for (const spec of specs) {
+      const fresh = specs.filter((spec) => {
         const standing = standingAs(spec);
-        if (standing === undefined) setOut(spec, place);
-        else risenFrom.set(standing, place);
-      }
+        if (standing !== undefined) risenFrom.set(standing, place);
+        return standing === undefined;
+      });
+      const going = fresh.filter((spec) => outside.reachesOutside && !seams.keptInside(spec));
+      const asOne = going.length > 1 ? seams.setOutSet?.(going, place) : undefined;
+      for (const spec of fresh)
+        if (asOne === undefined || !going.includes(spec)) setOut(spec, place);
+      void asOne?.then((panes) => {
+        for (const pane of panes) risenFrom.set(pane, place);
+      });
     },
     bringForward,
     returning,

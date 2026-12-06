@@ -52,6 +52,7 @@ export {
 export { mixHex, overHex } from "./colour.ts";
 export {
   type Affine,
+  type ArtOffset,
   cellOrder,
   type DrawList,
   type DrawUnit,
@@ -68,6 +69,8 @@ export {
   pivotOf,
   projectorOf,
   type Quad,
+  type TownExtent,
+  townExtent,
   townMargin,
   type View,
   viewOf,

@@ -167,9 +167,11 @@ export const leavingMetrics = {
   reducedFadeMs: 120,
 } as const;
 
-export type Origin = "console" | "pane" | "building" | "nowhere";
+// Where a window comes from. The thing the keeper pressed to set it out is looked for before any
+// other, and the window unfolds from it and folds back into it.
+export type Origin = "pressed" | "console" | "pane" | "building" | "nowhere";
 
-export type StartsFrom = "console" | "pane" | "building" | "creature" | "seat";
+export type StartsFrom = "pressed" | "console" | "pane" | "building" | "creature" | "seat";
 
 export interface Arrival {
   readonly style: ArrivalStyle;
@@ -319,6 +321,7 @@ const movesByTone: Readonly<Record<MarkTone, SmallMoveName | undefined>> = {
 
 const fromSomewhere: Readonly<Record<Exclude<Origin, "nowhere">, Pick<Arrival, "style" | "from">>> =
   {
+    pressed: { style: "unfold", from: "pressed" },
     console: { style: "glide", from: "console" },
     pane: { style: "unfold", from: "pane" },
     building: { style: "unfold", from: "building" },

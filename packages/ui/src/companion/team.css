@@ -67,6 +67,34 @@
 .kw-team-row::-webkit-scrollbar {
   display: none;
 }
+.kw-team-row[data-no-egg] {
+  overflow-x: hidden;
+}
+
+.kw-companion[data-calm] .kw-team-figure[data-first]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(2px * var(--kw-companion-scale));
+  width: calc(6px * var(--kw-companion-scale));
+  height: calc(6px * var(--kw-companion-scale));
+  margin-left: calc(-3px * var(--kw-companion-scale));
+  border-radius: 50%;
+  background: var(--kw-terminal-yellow);
+}
+.kw-companion[data-calm] .kw-companion-team {
+  animation: kw-companion-comes 160ms ease-out;
+}
+@keyframes kw-companion-comes {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kw-companion[data-calm] .kw-companion-team {
+    animation: none;
+  }
+}
 .kw-team-row[data-more-before] {
   mask-image: linear-gradient(to right, transparent, currentColor 16px);
 }

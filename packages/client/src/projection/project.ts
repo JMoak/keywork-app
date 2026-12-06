@@ -154,6 +154,8 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "show.changed":
     case "show.settled":
     case "show.arranged":
+    case "show.ready":
+    case "feed.item":
     case "notifications.notice":
     case "notifications.quiet":
     case "notifications.digest":

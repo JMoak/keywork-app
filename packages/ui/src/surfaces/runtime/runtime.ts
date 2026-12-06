@@ -1,6 +1,7 @@
 import { paneIdOf } from "../../shell/keyboard-claim.ts";
 import type { SurfaceId, SurfacesPort } from "../port.ts";
 import { shareDelegatedEvents } from "./delegation.ts";
+import { admitPanePage, gateFocusIn } from "./focus-gate.ts";
 import { mirrorDocument } from "./mirror.ts";
 import { createWindowPool, type PooledWindow, type Prepared } from "./pool.ts";
 import { type Detach, documentOf, isElement, type Realm, settleRealms } from "./realm.ts";
@@ -50,6 +51,7 @@ export function createSurfaceRuntime(
   const outside = new Map<HTMLElement, Outside>();
   const wanted = new Set<HTMLElement>();
   const arrivals = new Map<HTMLElement, Detach>();
+  gateFocusIn(window);
 
   const move = (body: HTMLElement, place: Place, into: Realm): void => {
     arrivals.get(body)?.();
@@ -179,7 +181,12 @@ const anchors = new WeakMap<Document, Node>();
 
 function prepareWindow(child: Realm): Prepared {
   const mirror = mirrorDocument(document, child.document);
-  const stops = [mirror.dispose, shareDelegatedEvents(child.document), admitWindow(child)];
+  const stops = [
+    mirror.dispose,
+    shareDelegatedEvents(child.document),
+    admitWindow(child),
+    admitPanePage({ page: child.document }),
+  ];
   return {
     settled: mirror.settled,
     dispose: () => {

@@ -64,3 +64,66 @@
 .kw-trust-enables {
   overflow-wrap: anywhere;
 }
+
+.kw-feed-scroll > .kw-trust,
+.kw-ground-rows > .kw-trust {
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 9px 11px 10px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 2px var(--kw-terminal-yellow);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+.kw-feed-scroll > .kw-trust .kw-trust-ask,
+.kw-ground-rows > .kw-trust .kw-trust-ask {
+  font-weight: 600;
+}
+.kw-feed-scroll > .kw-trust :is(.kw-trust-enables, .kw-trust-restarting),
+.kw-ground-rows > .kw-trust :is(.kw-trust-enables, .kw-trust-restarting) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-family: var(--kw-font-prose);
+  font-size: 0.9375rem;
+}
+.kw-feed-scroll > .kw-trust .kw-trust-enables + .kw-trust-enables,
+.kw-ground-rows > .kw-trust .kw-trust-enables + .kw-trust-enables {
+  display: none;
+}
+.kw-feed-scroll > .kw-trust:is(:hover, :focus-within) :is(.kw-trust-enables, .kw-trust-restarting),
+.kw-ground-rows > .kw-trust:is(:hover, :focus-within) :is(.kw-trust-enables, .kw-trust-restarting) {
+  display: block;
+}
+.kw-feed-scroll > .kw-trust .kw-trust-keys,
+.kw-ground-rows > .kw-trust .kw-trust-keys {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin-top: 5px;
+  font-size: 0.75rem;
+}
+.kw-feed-scroll > .kw-trust :is(.kw-trust-accept, .kw-trust-later),
+.kw-ground-rows > .kw-trust :is(.kw-trust-accept, .kw-trust-later) {
+  height: 1.7em;
+  padding: 0 0.575em;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--kw-text);
+  background: none;
+}
+.kw-feed-scroll > .kw-trust .kw-trust-accept,
+.kw-ground-rows > .kw-trust .kw-trust-accept {
+  border-color: var(--kw-terminal-yellow);
+}
+.kw-feed-scroll > .kw-trust .kw-trust-accept:hover,
+.kw-ground-rows > .kw-trust .kw-trust-accept:hover {
+  background: color-mix(in srgb, var(--kw-terminal-yellow) 20%, transparent);
+}
+.kw-feed-scroll > .kw-trust .kw-trust-later,
+.kw-ground-rows > .kw-trust .kw-trust-later {
+  color: var(--kw-text-mid);
+}

@@ -2,7 +2,7 @@ import type { ConsoleClient } from "@keywork-app/client";
 import { steadProfile } from "@keywork-app/product";
 import type { PlacementsReport, SessionSummary, Setting } from "@keywork-app/protocol";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { App } from "../app.tsx";
 import { companionLoop } from "../companion/testing.ts";
 import { browserHost } from "../host/browser.ts";
@@ -13,6 +13,7 @@ import {
   surfacesPerfHookName,
   surfacesPerfRequest,
 } from "../surfaces/feel/perf-hook.ts";
+import { pageOnDesk } from "../surfaces/outside/across.ts";
 import type {
   Act,
   ConsoleMove,
@@ -27,6 +28,7 @@ import { type FakeDesktop, fakeDesktop } from "../surfaces/runtime/testing.ts";
 import { conversation, conversationId, homePath, reading, wren } from "../yard/app-testing.tsx";
 import { aSetting, eventFeed, proposed } from "../yard/testing.ts";
 import { fakeClient, noServerAnswers } from "./client-testing.ts";
+import { frontStorageKey } from "./front.ts";
 import { outsideNotices } from "./outside-panes.ts";
 
 const restores: Array<() => void> = [];
@@ -853,6 +855,8 @@ describe("what a creature set outside, when the window opens again", () => {
 });
 
 describe("nine things a creature sets outside in one turn", () => {
+  beforeEach(() => localStorage.setItem(frontStorageKey(steadProfile), "tiles"));
+
   const inTheMiddle: ScreenRect = { x: 560, y: 100, width: 761, height: 800 };
   const asTheHub: ScreenRect = { x: 12, y: 12, width: 504, height: 1016 };
   const titles = [
@@ -1257,6 +1261,120 @@ describe("nine things a creature sets outside in one turn", () => {
       againIds.map(() => ["outside", undefined]),
     );
     expect(acts.at(-1)?.console?.to).toEqual(asTheHub);
+  });
+});
+
+describe("things set out while the town is the ground", () => {
+  const stands: ScreenRect = { x: 560, y: 100, width: 761, height: 800 };
+
+  async function onTheGround(surfaces: SurfacesPort | undefined) {
+    const feed = eventFeed();
+    const moves: ConsoleMove[] = [];
+    const client = fakeClient({
+      workspace: async () => reading(),
+      sessions: async () => [conversation],
+      session: async (id) =>
+        id === conversationId
+          ? { ...conversation, cwd: homePath, asOf: 0, live: true, messages: [] }
+          : undefined,
+      creatures: async () => [wren],
+      routines: async () => [],
+      listCreatureProjects: async () => ({ projects: [] }),
+      bots: async () => [{ name: "wren", sigil: "W", source: "project", sessions: 1 }],
+      settings: async () => [],
+      events: feed.events,
+    } as Partial<ConsoleClient>);
+    const host: HostPort = {
+      ...browserHost({
+        server: { url: "http://127.0.0.1:4770", token: "t" },
+        fetch: noServerAnswers,
+      }),
+      surfaces:
+        surfaces === undefined
+          ? undefined
+          : {
+              ...surfaces,
+              desk: async () => ({ ...desk, console: stands }),
+              moveConsole: async (move: ConsoleMove) => {
+                moves.push(move);
+                const still = { bounds: stands, maximized: false };
+                return { from: still, to: still };
+              },
+            },
+      openHome: async () => ({
+        ok: true,
+        opened: {
+          workspace: homePath,
+          serverLabel: "localhost",
+          attached: true,
+          version: "test",
+          binary: undefined,
+        },
+      }),
+    };
+    render(() => <App profile={steadProfile} host={host} connect={() => client} />);
+    await waitFor(() => expect(seated("conversation")).toBeDefined());
+    return { feed, moves };
+  }
+
+  const seated = (seat: string): HTMLElement | undefined =>
+    document.querySelector<HTMLElement>(`.kw-slot[data-seat="${seat}"]`) ?? undefined;
+
+  const onTheDesk = (slot: HTMLElement | undefined): ScreenRect => {
+    const onPage = {
+      x: Number.parseFloat(slot?.style.left ?? "0"),
+      y: Number.parseFloat(slot?.style.top ?? "0"),
+      width: Number.parseFloat(slot?.style.width ?? "0"),
+      height: Number.parseFloat(slot?.style.height ?? "0"),
+    };
+    return pageOnDesk(stands, { width: window.innerWidth, height: window.innerHeight }, onPage);
+  };
+
+  const setOutside = ["Plan", "Parts", "Morning", "Afternoon", "Sunday", "Risks"].map((title, at) =>
+    proposed(
+      at + 1,
+      aSetting({
+        id: `ground-${at}`,
+        sessionId: conversationId,
+        what: { kind: "note", ref: `${title} in a few lines`, title },
+        where: "outside",
+      }),
+    ),
+  );
+
+  it("stand over the town while the console stays where it is, never over the conversation", async () => {
+    const desktop = standingDesktop();
+    const { feed, moves } = await onTheGround(desktop.port);
+    const talk = onTheDesk(seated("conversation"));
+    feed.emit(setOutside);
+    await waitFor(() => expect(desktop.shows.length).toBeGreaterThan(0), { timeout: 4000 });
+    await waitFor(() => {
+      const places = desktop.shows.map((show) => restingPlaceOf(desktop, show) as ScreenRect);
+      expect(places.filter((place) => place.x + place.width > talk.x)).toEqual([]);
+      expect(overlappingPairs(places)).toBe(0);
+    });
+    expect(moves).toEqual([]);
+    expect(seated("conversation")).toBeDefined();
+    expect(document.querySelector(".kw-workspace")?.getAttribute("data-front")).toBe("ground");
+  });
+
+  it("set out what he summons as a window where they can, and keep inside what has to stay", async () => {
+    const desktop = standingDesktop();
+    await onTheGround(desktop.port);
+    leader("t");
+    await waitFor(() => expect(desktop.shows).toHaveLength(1), { timeout: 4000 });
+    expect(desktop.shows[0]).toMatchObject({ origin: "keeper", focus: true });
+    await waitFor(() => expect(framesOutside(desktop)).toHaveLength(1));
+    leader("T", document, { shiftKey: true });
+    await waitFor(() => expect(seated("beside")).toBeDefined());
+    expect(seated("beside")?.dataset.kind).toBe("terminal");
+    expect(desktop.shows).toHaveLength(1);
+  });
+
+  it("keep what he summons inside, beside the conversation, where there is no reach outside", async () => {
+    await onTheGround(undefined);
+    leader("t");
+    await waitFor(() => expect(seated("beside")?.dataset.kind).toBe("tree"));
   });
 });
 

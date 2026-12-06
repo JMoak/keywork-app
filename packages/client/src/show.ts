@@ -4,6 +4,7 @@ import type {
   ServedRefusal,
   Setting,
   ShowAnswer,
+  ShowFront,
   ShowListing,
   ShowOpened,
   ShowOpening,
@@ -16,6 +17,7 @@ export interface ShowClient {
   clearSignal(id: string): Promise<ServedRefusal | undefined>;
   openSetting(opening: ShowOpening): Promise<Setting | ServedRefusal>;
   reportPlacements(sessionId: string, report: PlacementsReport): Promise<ServedRefusal | undefined>;
+  reportFront(front: boolean): Promise<ServedRefusal | undefined>;
 }
 
 export const showOperations = {
@@ -24,6 +26,7 @@ export const showOperations = {
   clearSignal: "clearSignal",
   openSetting: "openSetting",
   reportPlacements: "reportPlacements",
+  reportFront: "reportFront",
 } as const satisfies Record<keyof ShowClient, string>;
 
 export function showRoutes(request: RanchRequest): ShowClient {
@@ -52,5 +55,9 @@ export function showRoutes(request: RanchRequest): ShowClient {
           report,
         ),
       ),
+    reportFront: async (front) => {
+      const said: ShowFront = { front };
+      return servedRefusalOf(await request("PUT", "/show/front", said));
+    },
   };
 }

@@ -3,6 +3,7 @@ import type { CampaignsClient } from "./campaigns.ts";
 import type { ConsoleClient } from "./client.ts";
 import { creatureProjectOperations } from "./creature-projects.ts";
 import { deliveryOperations } from "./deliveries.ts";
+import { feedItemOperations } from "./feed-items.ts";
 import { honourOperations } from "./honours.ts";
 import { modelWaitOperations } from "./model-waits.ts";
 import { notificationOperations } from "./notifications.ts";
@@ -34,6 +35,7 @@ export const operationOfMethod = {
   ...notificationOperations,
   ...promiseOperations,
   ...deliveryOperations,
+  ...feedItemOperations,
   document: "getDocument",
   events: "streamEvents",
   sessions: "listSessions",

@@ -53,6 +53,14 @@ export interface View {
   readonly depth: number;
   readonly slab: number;
   readonly corners?: boolean | undefined;
+  readonly offset?: ArtOffset | undefined;
+}
+
+// How far the town is drawn from the middle of the view, in art units, for a view that shows
+// only part of it.
+export interface ArtOffset {
+  readonly x: number;
+  readonly y: number;
 }
 
 export interface Framing {
@@ -60,6 +68,8 @@ export interface Framing {
   readonly slab?: number | undefined;
   readonly corners?: boolean | undefined;
   readonly margin?: number | undefined;
+  readonly scale?: number | undefined;
+  readonly offset?: ArtOffset | undefined;
 }
 
 export const townMargin = 10;
@@ -95,6 +105,25 @@ export function viewOf(
   eye: number,
   framing: Framing = {},
 ): View {
+  const { width, height, depth, slab } = townExtent(world, eye, framing);
+  const fits = Math.floor(Math.min(deviceWidth / width, deviceHeight / height));
+  const scale = Math.max(1, framing.scale ?? fits);
+  const corners = framing.corners === true;
+  const offset = framing.offset;
+  return { scale, width: deviceWidth, height: deviceHeight, depth, slab, corners, offset };
+}
+
+export interface TownExtent {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  readonly slab: number;
+  readonly tall: number;
+}
+
+// The device pixels the whole town takes at one pixel per art unit, its margins included, and how
+// tall it stands from its highest point to the foot of its slab.
+export function townExtent(world: BlockWorld, eye: number, framing: Framing = {}): TownExtent {
   const { minX, maxX, minZ, maxZ, slab } = world.bounds;
   const across = maxX - minX;
   const deep = maxZ - minZ;
@@ -105,11 +134,7 @@ export function viewOf(
   const corners = framing.corners === true;
   const tall = riseOf(world.bounds, depth, eye, corners) + floor + (depth / 2) * eye;
   const margin = framing.margin ?? townMargin;
-  const scale = Math.max(
-    1,
-    Math.floor(Math.min(deviceWidth / (wide + 12), deviceHeight / (tall + margin))),
-  );
-  return { scale, width: deviceWidth, height: deviceHeight, depth, slab: floor, corners };
+  return { width: wide + 12, height: tall + margin, depth, slab: floor, tall };
 }
 
 export function riseOf(bounds: WorldBounds, depth: number, eye: number, corners = false): number {
@@ -126,8 +151,8 @@ export function pivotOf(world: BlockWorld, camera: Camera, view: View): Pivot {
   const rest = (c === 0 || s === 0) && (k === 0 || k === 0.5);
   const top = -riseOf(world.bounds, view.depth, k, view.corners);
   const bottom = view.slab + (view.depth / 2) * k;
-  const x = view.width / view.scale / 2;
-  const y = view.height / view.scale / 2 - (top + bottom) / 2;
+  const x = view.width / view.scale / 2 + (view.offset?.x ?? 0);
+  const y = view.height / view.scale / 2 - (top + bottom) / 2 + (view.offset?.y ?? 0);
   return rest ? { x: Math.round(x), y: Math.round(y), rest } : { x, y, rest };
 }
 

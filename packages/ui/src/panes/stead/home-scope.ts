@@ -70,16 +70,31 @@ export interface CreatureProjectsPort {
   ): Promise<SteadSessionReference>;
 }
 
-export function shellForStead(host: ShellSeams, scope: SteadHomeScope): ShellSeams {
+// The home's shell, as a console whose own workspace is a project uses it for the stead. What the
+// console holds live for every workspace, the feed and the notifications, is read from the console
+// each time, so it is never a copy taken before it was ready. Spreading the result would take such
+// a copy again; what a caller adds goes in `also`.
+export function shellForStead(
+  host: ShellSeams,
+  scope: SteadHomeScope,
+  also: Partial<ShellSeams> = {},
+): ShellSeams {
   const onboarding = scope.shell.onboarding ?? host.onboarding;
   return {
     ...scope.shell,
+    ...also,
     steadHome: scope,
     keys: host.keys,
     ...(onboarding !== undefined && { onboarding }),
     sessions: {
       ...scope.shell.sessions,
       openSession: (session) => scope.openSession({ workspace: scope.workspace, session }),
+    },
+    get feedItems() {
+      return host.feedItems;
+    },
+    get notifications() {
+      return host.notifications ?? scope.shell.notifications;
     },
   };
 }

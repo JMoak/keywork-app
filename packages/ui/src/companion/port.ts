@@ -25,6 +25,40 @@ export interface NeedsYouBubble {
   overturn?: OverturnOffer | undefined;
 }
 
+// The feed's newest item about any creature, as the companion's bubble shows it: what needs him
+// stays until answered; anything else passes. `arrival` changes each time it arrives again, and
+// `arrivedAt` says when, by this machine's clock, so a companion that comes back later does not
+// pass it again.
+export interface CompanionItem {
+  id: string;
+  arrival: string;
+  arrivedAt?: number | undefined;
+  title: string;
+  line: string;
+  needsYou: boolean;
+  callId: string | undefined;
+  answers: readonly AnswerPick[];
+  accept?: ChoreAccept | undefined;
+}
+
+// A press on the companion's item: its windows come out of the companion, where it stands.
+export interface ItemPress {
+  id: string;
+  from: { x: number; y: number; width: number; height: number };
+}
+
+// A press on the companion's creature: its latest work comes out of the companion, where it stands.
+export interface CreaturePress {
+  from: { x: number; y: number; width: number; height: number };
+}
+
+// The global key, pressed while the companion holds it and is showing. `focused`: whether the
+// companion had the keyboard when it was pressed.
+export interface Summoned {
+  from: { x: number; y: number; width: number; height: number };
+  focused: boolean;
+}
+
 export interface ChoreAccept {
   creature: string;
   routineId: string;
@@ -109,6 +143,8 @@ export interface CompanionSnapshot {
   waiting?: number | undefined;
   team?: TeamSnapshot | undefined;
   steadOut?: boolean | undefined;
+  // Where the feed drives the bubble: its item, or null with nothing to show.
+  item?: CompanionItem | null | undefined;
 }
 
 export interface CompanionConditions {
@@ -158,6 +194,7 @@ export type AnswerReason = "unsafe" | "not-now" | "other";
 export interface AnswerRequest {
   callId: string;
   pick: AnswerPick;
+  item?: string | undefined;
   reason?: AnswerReason | undefined;
   note?: string | undefined;
   accept?: ChoreAccept | undefined;
@@ -188,6 +225,16 @@ export interface CompanionPort {
   askForStead(ask: SteadAsk): void;
   release(): void;
   onSteadKey(listener: () => void): () => void;
+  pressItem?(id: string): void;
+  // A press or Enter on the creature, where the feed drives the companion: its latest work comes
+  // out of it, or, with nothing ready, the line to talk to it opens.
+  pressCreature?(): void;
+  // The line to talk to the creature showing: asked for by its key, opened once the window has
+  // the keyboard, closed when he leaves it, and what he sent on it.
+  talk?(): void;
+  onTalk?(listener: () => void): () => void;
+  talkClosed?(): void;
+  say?(text: string): void;
 }
 
 export interface CompanionPreferences {
@@ -227,6 +274,12 @@ export interface CompanionHost {
   onChooseRequested(listener: (creature: string) => void): () => void;
   onHatchRequested(listener: () => void): () => void;
   onSteadRequested(listener: (request: SteadRequest) => void): () => void;
+  onItemPressed?(listener: (press: ItemPress) => void): () => void;
+  onSummoned?(listener: (summoned: Summoned) => void): () => void;
+  summonAsBefore?(focused: boolean): void;
+  onCreaturePressed?(listener: (press: CreaturePress) => void): () => void;
+  talkLine?(): void;
+  onSayRequested?(listener: (text: string) => void): () => void;
 }
 
 export const companionGlobal = "companionPort";

@@ -110,6 +110,7 @@ import type {
 } from "@keywork-app/protocol";
 import { type CreatureProjectsClient, creatureProjectClient } from "./creature-projects.ts";
 import { type DeliveriesClient, deliveryRoutes } from "./deliveries.ts";
+import { type FeedItemsClient, feedItemRoutes } from "./feed-items.ts";
 import { type HonoursClient, honourRoutes } from "./honours.ts";
 import { type ModelWaitsClient, modelWaitRoutes } from "./model-waits.ts";
 import { type NotificationsClient, notificationRoutes } from "./notifications.ts";
@@ -142,8 +143,9 @@ export interface KeyworkClient {
   fork(id: string, entryId: string): Promise<ForkOutcome>;
   labelEntry(id: string, entryId: string, label: string | null): Promise<LabelOutcome>;
   moveLeaf(id: string, entryId: string | null): Promise<LeafOutcome>;
-  changes(id: string): Promise<ChangesReading>;
-  changedFile(id: string, path: string): Promise<ChangedFileReading>;
+  // Since contract 1.44 `delivery` narrows either reading to what one delivery changed.
+  changes(id: string, delivery?: string): Promise<ChangesReading>;
+  changedFile(id: string, path: string, delivery?: string): Promise<ChangedFileReading>;
   hunkVerdicts(id: string): Promise<VerdictsReading>;
   recordHunkVerdict(id: string, verdict: ReviewVerdict): Promise<VerdictRecording>;
   removeSession(id: string): Promise<RemoveOutcome>;
@@ -243,7 +245,8 @@ export type ConsoleClient = KeyworkClient &
   ModelWaitsClient &
   NotificationsClient &
   PromisesClient &
-  DeliveriesClient;
+  DeliveriesClient &
+  FeedItemsClient;
 
 export interface ServerDocument {
   version: string;
@@ -402,14 +405,15 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
       if (response.status === 409) return "busy";
       return json<{ leafId: string | null }>(response);
     },
-    changes: async (id) => {
-      const response = await request("GET", `/sessions/${encodeURIComponent(id)}/changes`);
+    changes: async (id, delivery) => {
+      const query = delivery === undefined ? "" : `?${new URLSearchParams({ delivery })}`;
+      const response = await request("GET", `/sessions/${encodeURIComponent(id)}/changes${query}`);
       if (response.status === 404) return "missing";
       if (response.status === 409) return "no-baseline";
       return json<ChangesReading>(response);
     },
-    changedFile: async (id, path) => {
-      const query = new URLSearchParams({ path });
+    changedFile: async (id, path, delivery) => {
+      const query = new URLSearchParams(delivery === undefined ? { path } : { path, delivery });
       const response = await request(
         "GET",
         `/sessions/${encodeURIComponent(id)}/changes/file?${query}`,
@@ -475,6 +479,7 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
     ...notificationRoutes(request),
     ...promiseRoutes(request),
     ...deliveryRoutes(request),
+    ...feedItemRoutes(request),
     events: (options = {}) =>
       resumingEvents(
         options,

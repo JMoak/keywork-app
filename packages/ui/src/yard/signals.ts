@@ -1,6 +1,7 @@
 import type { Quiet } from "@keywork-app/protocol";
 import { type Accessor, createEffect, createSignal, on, onCleanup } from "solid-js";
-import type { Surroundings, SurroundingsPort } from "../host/port.ts";
+import type { StancePort, Surroundings, SurroundingsPort } from "../host/port.ts";
+import { followStance } from "../host/stance.ts";
 import type { DraftLedger } from "../shell/drafts.ts";
 import { listenInEveryDocument, openWindows } from "../surfaces/runtime/windows.ts";
 
@@ -23,6 +24,7 @@ export interface KeeperSignalSeams {
   readonly drafts: Pick<DraftLedger, "open"> | undefined;
   streaming(sessionId: string): boolean;
   readonly surroundings: SurroundingsPort | undefined;
+  readonly stance?: StancePort | undefined;
   readonly quiet?: Accessor<Quiet | null> | undefined;
   readonly page?: KeeperPage | undefined;
   now(): number;
@@ -41,7 +43,8 @@ export const unseenSurroundings: Surroundings = {
 };
 
 export function createKeeperSignals(seams: KeeperSignalSeams): Accessor<KeeperSignals> {
-  const page = seams.page ?? browserPage();
+  const stance = followStance(seams.stance);
+  const page = seams.page ?? browserPage(() => stance().consoleShown);
   const [visible, setVisible] = createSignal(!page.hidden());
   const [pageFullscreen, setPageFullscreen] = createSignal(page.fullscreen());
   onCleanup(
@@ -49,6 +52,13 @@ export function createKeeperSignals(seams: KeeperSignalSeams): Accessor<KeeperSi
       setVisible(!page.hidden());
       setPageFullscreen(page.fullscreen());
     }),
+  );
+  createEffect(
+    on(
+      () => stance().consoleShown,
+      () => setVisible(!page.hidden()),
+      { defer: true },
+    ),
   );
   const surroundings = followSurroundings(seams.surroundings);
   const returnedAt = returnsFromAway(() => !visible(), seams.now);
@@ -100,14 +110,18 @@ function returnsFromAway(away: Accessor<boolean>, now: () => number): Accessor<n
   return returnedAt;
 }
 
-function browserPage(): KeeperPage {
+// A console that is never throttled reports its page visible while its window is hidden or
+// minimised, so the host's word on whether a console is shown counts for the console's own page.
+function browserPage(consoleShown: Accessor<boolean>): KeeperPage {
   if (typeof document === "undefined") {
     return { hidden: () => false, fullscreen: () => false, watch: () => () => undefined };
   }
   const events = ["visibilitychange", "fullscreenchange"] as const;
   const pages = (): Document[] => openWindows().map((realm) => realm.document);
+  const unseen = (page: Document): boolean =>
+    page.visibilityState === "hidden" || (page === document && !consoleShown());
   return {
-    hidden: () => pages().every((page) => page.visibilityState === "hidden"),
+    hidden: () => pages().every(unseen),
     fullscreen: () => pages().some((page) => page.fullscreenElement != null),
     watch: (changed) => {
       const stops = events.map((event) => listenInEveryDocument(event, changed));

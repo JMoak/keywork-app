@@ -17,6 +17,7 @@ import type { Happening, SmallMoveName } from "../surfaces/feel/manner.ts";
 import type { Mood } from "../surfaces/feel/pace.ts";
 import type { PoppedOutside } from "../surfaces/feel/perf-hook.ts";
 import { nearestAcross, pageOnDesk } from "../surfaces/outside/across.ts";
+import { consoleWindowOf, type GroundKept } from "../surfaces/outside/ground.ts";
 import {
   type Arranged,
   type Arranging,
@@ -29,6 +30,7 @@ import {
   type PanesOutside,
   type Placed,
   type PlacesChange,
+  type Pressed,
   type Reshaped,
   type RoomAsked,
   type Sending,
@@ -37,6 +39,7 @@ import {
 import { leastRecentFirst } from "../surfaces/outside/stacking.ts";
 import type { Desk, ScreenRect, SurfacesPort } from "../surfaces/port.ts";
 import type { SurfaceRuntimeOptions } from "../surfaces/runtime/index.ts";
+import { yardRailActionId } from "../yard/actions.ts";
 import { type OutsideEntry, refusalNotices, type Tiler } from "./tiler.ts";
 
 export interface OutsidePanesSeams {
@@ -61,6 +64,7 @@ export interface OutsidePanesSeams {
   putAway?(pane: PaneId): boolean;
   setOutAgain?(seats: ReadonlyMap<PaneId, ScreenRect>): void;
   placeOnPage?(place: SteadPlace): Rect | undefined;
+  groundOnPage?(): GroundKept | undefined;
 }
 
 export interface OutsidePanes extends OutsideHandlers {
@@ -69,7 +73,9 @@ export interface OutsidePanes extends OutsideHandlers {
   restore(which?: (spec: PaneSpec) => boolean): void;
   popOutside(): Promise<PoppedOutside>;
   standOutside(spec: PaneSpec, sending: Sending): Promise<PaneId | undefined>;
+  stepOutside(pane: PaneId, sending: Sending): void;
   leave(pane: PaneId, mood?: Mood, intoPlace?: boolean): Promise<void>;
+  takeIn(panes: readonly PaneId[], into: Pressed, mood?: Mood): Promise<void>;
   arrange(asked: Arranging): Promise<Arranged | "desktop-refused">;
   settle(company?: string): Promise<void>;
   happened(pane: PaneId, happening: Happening): void;
@@ -79,6 +85,7 @@ export interface OutsidePanes extends OutsideHandlers {
   paneAt(node: Node): PaneId | undefined;
   focus(pane: PaneId): void;
   raise(pane: PaneId): void;
+  lift(panes: readonly PaneId[]): void;
   focusConsole(): void;
   focusAcross(direction: Direction, otherwise: () => void): void;
   stepFocused(direction: Direction): boolean;
@@ -115,6 +122,10 @@ export const outsideNotices = {
     count === 1
       ? "no room outside the window for one more pane · it waits as a card on the rail"
       : `no room outside the window for ${count} more panes · they wait as cards on the rail`,
+  noRoomOverTheTown: (count: number, railChord: string | undefined) =>
+    count === 1
+      ? withChord("one more pane did not fit over the town", railChord, "shows it")
+      : withChord(`${count} more panes did not fit over the town`, railChord, "shows them"),
   steppedAside: (count: number) =>
     count === 1
       ? "one pane stepped back to make room · it waits as a card on the rail"
@@ -143,15 +154,34 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     changed: (what) => seams.placesChanged?.(what),
     makeRoom: seams.makeRoom,
     consoleSteps: seams.consoleSteps,
-    noRoom: (tenants) => seams.say(outsideNotices.noRoomOutside(tenants.length)),
+    noRoom: (tenants) =>
+      seams.say(
+        seams.groundOnPage?.() === undefined
+          ? outsideNotices.noRoomOutside(tenants.length)
+          : outsideNotices.noRoomOverTheTown(tenants.length, seams.chord(yardRailActionId)),
+      ),
     steppedAside: (tenants) => seams.say(outsideNotices.steppedAside(tenants.length)),
     setOutAgain: (seats) => seams.setOutAgain?.(seats),
     placeOnDesk: (place, desk) => {
-      const onPage = seams.placeOnPage?.(place);
-      return onPage === undefined ? undefined : pageOnDesk(desk.console, seams.viewport(), onPage);
+      const onPage = desk.behind === undefined ? seams.placeOnPage?.(place) : undefined;
+      return onPage === undefined ? undefined : onDesk(desk, onPage);
+    },
+    ground: (desk) => {
+      const kept = seams.groundOnPage?.();
+      if (kept === undefined) return undefined;
+      const placed = (rect: Rect): ScreenRect => onDesk(desk, rect);
+      return {
+        hub: placed(kept.hub),
+        keepFree: kept.keepFree.map(placed),
+        foot: kept.foot === undefined ? undefined : placed(kept.foot),
+      };
     },
   });
   onCleanup(outside.dispose);
+
+  function onDesk(desk: Desk, onPage: Rect): ScreenRect {
+    return pageOnDesk(consoleWindowOf(desk), seams.viewport(), onPage);
+  }
 
   const focusConsole = (): void => {
     port.focusConsole().catch((refusal: unknown) => desktopRefused(messageOf(refusal)));
@@ -283,17 +313,17 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     return pane !== undefined && outside.has(pane) ? pane : undefined;
   };
 
-  const insideOnDesk = (console: ScreenRect): Array<readonly [PaneId, ScreenRect]> =>
-    [...seams.shownOnPage()].map(
-      ([id, onPage]) => [id, pageOnDesk(console, seams.viewport(), onPage)] as const,
-    );
+  const insideOnDesk = (desk: Desk): Array<readonly [PaneId, ScreenRect]> =>
+    desk.behind !== undefined
+      ? []
+      : [...seams.shownOnPage()].map(([id, onPage]) => [id, onDesk(desk, onPage)] as const);
 
   const neighbourAcross = async (direction: Direction): Promise<PaneId | undefined> => {
     const desk = await outside.desk();
     const from = tiler.focused();
     if (desk === undefined || from === undefined) return undefined;
     const standing = [...outside.places()];
-    const inside = insideOnDesk(desk.console);
+    const inside = insideOnDesk(desk);
     const origin = [...standing, ...inside].find(([id]) => id === from)?.[1];
     if (origin === undefined) return undefined;
     const reachable = outside.has(from) ? [...standing, ...inside] : standing;
@@ -319,8 +349,15 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     holdingFocus: outside.holdingFocus,
     reachesOutside: true,
     standOutside,
+    stepOutside: (pane, sending) => {
+      const spec = tiler.spec(pane);
+      if (spec !== undefined && !kindsKeptInside.has(spec.kind)) void send(pane, spec, sending);
+    },
     leave: async (pane, mood, intoPlace) => {
       await outside.recall([pane], mood, intoPlace);
+    },
+    takeIn: async (panes, into, mood) => {
+      await outside.takeIn(panes, into, mood);
     },
     arrange: outside.arrange,
     settle: outside.settle,
@@ -362,6 +399,7 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     paneAt: outside.keyAt,
     focus: outside.focus,
     raise: outside.raise,
+    lift: outside.lift,
     focusConsole,
     focusAcross: (direction, otherwise) => {
       if (outside.places().size === 0) otherwise();
@@ -394,7 +432,9 @@ function panesKeptInside(seams: OutsidePanesSeams): OutsidePanes {
     holdingFocus: () => undefined,
     reachesOutside: false,
     standOutside: () => Promise.resolve(undefined),
+    stepOutside: () => undefined,
     leave: () => Promise.resolve(),
+    takeIn: () => Promise.resolve(),
     arrange: () => Promise.resolve("desktop-refused"),
     settle: () => Promise.resolve(),
     happened: () => undefined,
@@ -417,6 +457,7 @@ function panesKeptInside(seams: OutsidePanesSeams): OutsidePanes {
     paneAt: () => undefined,
     focus: () => undefined,
     raise: () => undefined,
+    lift: () => undefined,
     focusConsole: () => undefined,
     focusAcross: (_direction, otherwise) => otherwise(),
     stepFocused: () => false,

@@ -1,0 +1,120 @@
+.kw-workspace[data-front="ground"] {
+  position: relative;
+}
+.kw-workspace[data-front="ground"] > .kw-workspace-row {
+  position: relative;
+}
+
+.kw-workspace[data-front="ground"] .kw-slot {
+  padding: 0;
+}
+.kw-workspace[data-front="ground"] .kw-slot[data-seat="ground"] {
+  z-index: 0;
+}
+.kw-workspace[data-front="ground"] .kw-slot[data-seat="conversation"] {
+  z-index: 1;
+}
+.kw-workspace[data-front="ground"] .kw-slot[data-seat="beside"] {
+  z-index: 2;
+}
+.kw-workspace[data-front="ground"] .kw-drop {
+  display: none;
+}
+
+.kw-slot[data-seat] > .kw-frame {
+  border: 0;
+}
+.kw-slot[data-seat] > .kw-frame::after {
+  content: none;
+}
+
+.kw-slot[data-seat="ground"] > .kw-frame {
+  background: none;
+}
+.kw-slot[data-seat="ground"] > .kw-frame > .kw-frame-title {
+  display: none;
+}
+
+.kw-slot[data-seat="conversation"] > .kw-frame {
+  --kw-ground-veil: color-mix(in srgb, var(--kw-background) 78%, transparent);
+  --kw-pane-ground: transparent;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--kw-ground-veil) 32px,
+    var(--kw-ground-veil) calc(100% - 32px),
+    transparent
+  );
+}
+.kw-slot[data-seat="conversation"] > .kw-frame > .kw-frame-title {
+  padding: 16px 20px 2px 12px;
+  box-shadow: none;
+  cursor: default;
+}
+.kw-slot[data-seat="conversation"]
+  > .kw-frame
+  > .kw-frame-title
+  > :not(.kw-frame-name, .kw-frame-stamp) {
+  opacity: 0;
+  transition: opacity var(--kw-tempo-quick);
+}
+.kw-slot[data-seat="conversation"] > .kw-frame > .kw-frame-title:hover > *,
+.kw-slot[data-seat="conversation"] > .kw-frame > .kw-frame-title:focus-within > *,
+.kw-workspace[data-leader] .kw-slot[data-seat="conversation"] > .kw-frame > .kw-frame-title > * {
+  opacity: 1;
+}
+.kw-slot[data-seat="conversation"] > .kw-frame > .kw-frame-body {
+  padding: 0 12px 16px;
+}
+.kw-slot[data-seat="conversation"] .kw-composer {
+  --kw-composer-ground: color-mix(in srgb, var(--kw-panel) 70%, transparent);
+  border-radius: 9px;
+}
+.kw-slot[data-seat="conversation"] .kw-composer-row {
+  border-radius: 9px;
+}
+.kw-slot[data-seat="conversation"] .kw-composer-row:focus-within {
+  box-shadow: none;
+}
+.kw-slot[data-seat="conversation"] .kw-frame[data-focused] .kw-composer {
+  --kw-composer-ground: var(--kw-panel);
+}
+
+.kw-slot[data-seat="beside"] > .kw-frame {
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--kw-terminal-black) 24%, transparent);
+}
+
+.kw-workspace[data-front="ground"] .kw-feed-column[data-seated] {
+  position: absolute;
+  z-index: 3;
+  width: auto;
+  background: none;
+  box-shadow: none;
+}
+.kw-workspace[data-front="ground"] .kw-feed-column[data-seated] > .kw-feed-scroll {
+  padding: 4px 0 12px 4px;
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.kw-workspace[data-front="ground"] .kw-feed-column[data-seated] > .kw-feed-foot {
+  padding: 6px 4px 0;
+  white-space: normal;
+  box-shadow: none;
+}
+
+.kw-ground-rows {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+@media (forced-colors: active) {
+  .kw-slot[data-seat="conversation"] > .kw-frame {
+    background: Canvas;
+  }
+}

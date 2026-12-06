@@ -9,6 +9,7 @@ import type {
 } from "./creatures.ts";
 import type { MemoryDecision } from "./decisions.ts";
 import type { CreatureDeliveryChange } from "./deliveries.ts";
+import type { FeedChange } from "./feed.ts";
 import type { HonourChange } from "./honours.ts";
 import type { CreatureLedgerChange } from "./ledger.ts";
 import type {
@@ -32,7 +33,7 @@ import type { CreaturePromises } from "./promises.ts";
 import type { RoutineChecked, RoutineFinished, RoutineFired, RoutineNeeds } from "./routines.ts";
 import type { SceneChange } from "./scenes.ts";
 import type { CompactionEntry } from "./sessions.ts";
-import type { ShowArranged, ShowChanged, ShowProposed, ShowSettled } from "./show.ts";
+import type { ShowArranged, ShowChanged, ShowProposed, ShowReady, ShowSettled } from "./show.ts";
 import type { WorkshopChange, WorkshopRaise } from "./workshops.ts";
 import type { SurfaceKind } from "./workspace.ts";
 
@@ -83,6 +84,7 @@ export const serverEventTypes = [
   "creature.promises",
   "creature.deliveries",
   "creature.talking",
+  "feed.item",
   "model.wait",
   "routine.fired",
   "routine.finished",
@@ -102,6 +104,7 @@ export const serverEventTypes = [
   "show.changed",
   "show.settled",
   "show.arranged",
+  "show.ready",
   "notifications.notice",
   "notifications.quiet",
   "notifications.digest",
@@ -152,6 +155,7 @@ export interface ServerPayloads {
   "creature.promises": CreaturePromises;
   "creature.deliveries": CreatureDeliveryChange;
   "creature.talking": CreatureTalking;
+  "feed.item": FeedChange;
   "model.wait": ModelWaitChange;
   "routine.fired": RoutineFired;
   "routine.finished": RoutineFinished;
@@ -171,6 +175,7 @@ export interface ServerPayloads {
   "show.changed": ShowChanged;
   "show.settled": ShowSettled;
   "show.arranged": ShowArranged;
+  "show.ready": ShowReady;
   "notifications.notice": NoticeArrival;
   "notifications.quiet": QuietChanged;
   "notifications.digest": DigestChanged;

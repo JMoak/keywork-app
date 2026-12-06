@@ -3,7 +3,7 @@
   "info": {
     "title": "keywork",
     "version": "fixture",
-    "x-keywork-contract": "1.43",
+    "x-keywork-contract": "1.44",
     "description": "The keywork workspace server: the in-process event bus over HTTP and SSE. Bound to 127.0.0.1 with a per-launch bearer token."
   },
   "servers": [
@@ -470,7 +470,7 @@
     "/sessions/{id}": {
       "get": {
         "operationId": "readSession",
-        "summary": "One session with its messages. `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
+        "summary": "One session with its messages. `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). A frame whose `origin` is `{ kind: \"reach\", host, sends }` is the keeper letting a sealed creature's workshop reach `host` (send there when `sends`), drawn from those fields (`you let it read from <host>`) and never as the words it carries (since contract 1.42). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
         "parameters": [
           {
             "name": "id",
@@ -2890,7 +2890,7 @@
     "/sessions/{id}/changes": {
       "get": {
         "operationId": "readSessionChanges",
-        "summary": "Every file this session's turns touched that differs now from the checkpoint taken before the session's first change (`baseline` names it: `session start`). Files only another session or a person outside keywork changed are not listed, so two sessions on one workspace each see their own work. A file both touched shows its net change, theirs included. Each entry carries the path relative to the workspace root, the lines `added` and `deleted`, and `turn`, the 1-based ordinal of the session's turn that last touched it. A settled turn's files are the ones its `turn_facts` journal entry froze when it settled, so the list reads the same after a restart; the turn still running is measured from its own checkpoint. The list is recomputed on every call; `changes.updated` says when to call again.",
+        "summary": "Every file this session's turns touched that differs now from the checkpoint taken before the session's first change (`baseline` names it: `session start`). Files only another session or a person outside keywork changed are not listed, so two sessions on one workspace each see their own work. A file both touched shows its net change, theirs included. Each entry carries the path relative to the workspace root, the lines `added` and `deleted`, and `turn`, the 1-based ordinal of the session's turn that last touched it. A settled turn's files are the ones its `turn_facts` journal entry froze when it settled, so the list reads the same after a restart; the turn still running is measured from its own checkpoint. The list is recomputed on every call; `changes.updated` says when to call again. With `?delivery=<id>` (a delivery of `GET /creature-deliveries` made on this server) the list is instead the files of the one turn that made that delivery, as its `turn_facts` froze them, and `baseline` reads `delivery <id>` (since contract 1.44).",
         "parameters": [
           {
             "name": "id",
@@ -2906,7 +2906,7 @@
             "description": "`{ baseline, files: [{ path, added, deleted, turn? }] }`."
           },
           "404": {
-            "description": "No session has that id."
+            "description": "No session has that id. With `delivery`, also when no turn of the session made that delivery."
           },
           "409": {
             "description": "`{ error: \"no baseline\" }`: checkpoints are off for this server, so there is no session start to diff against."
@@ -2920,7 +2920,7 @@
     "/sessions/{id}/changes/file": {
       "get": {
         "operationId": "readChangedFile",
-        "summary": "Both sides of one changed file, for a client that renders the diff itself: `before` as it was at the baseline and `after` as it is in the working tree, each `null` when the file did not exist on that side (`note` says `new` or `deleted`; `unreadable` when neither side could be read). A file with a NUL byte on either side answers `note: \"binary\"` with no text. Each side is capped at 1 MiB of UTF-8, cut on a character boundary, and `truncated` says when a side was cut. `path` is the query parameter, relative to the workspace root as GET /sessions/{id}/changes lists it, and is confined to the workspace scope.",
+        "summary": "Both sides of one changed file, for a client that renders the diff itself: `before` as it was at the baseline and `after` as it is in the working tree, each `null` when the file did not exist on that side (`note` says `new` or `deleted`; `unreadable` when neither side could be read). A file with a NUL byte on either side answers `note: \"binary\"` with no text. Each side is capped at 1 MiB of UTF-8, cut on a character boundary, and `truncated` says when a side was cut. `path` is the query parameter, relative to the workspace root as GET /sessions/{id}/changes lists it, and is confined to the workspace scope. With `?delivery=<id>` the two sides are those of the one turn that made that delivery: `before` as it was at the checkpoint taken before that turn and `after` as it was at the checkpoint of the next turn, or as it is in the working tree when that turn is the last of the session (since contract 1.44). A delivery of a thread in a bound project is served by the server of that project, not this one.",
         "parameters": [
           {
             "name": "id",
@@ -2942,7 +2942,7 @@
             "description": "The path escapes the workspace scope."
           },
           "404": {
-            "description": "No session has that id."
+            "description": "No session has that id. With `delivery`, also when no turn of the session made that delivery."
           },
           "409": {
             "description": "`{ error: \"no baseline\" }`: checkpoints are off for this server, so there is no session start to diff against."
@@ -5196,7 +5196,7 @@
     "/creatures/{slug}/scenes/{name}/set-out": {
       "post": {
         "operationId": "setOutCreatureScene",
-        "summary": "Set a kept scene out now, at the keeper's press, as the creature's own panes in its conversation, each thing where it stood and rising from the place the scene belongs to. It passes the gate and the limits that setting each thing out by hand passes: each thing spends one of the creature's settings an hour and takes room among the twelve it may have outside, and the first thing refused stops the rest. A terminal or a screen acts on the keeper's machine, so it is not set out at once: the keeper is asked in the creature's conversation, as for any terminal or screen, and it is set out when they allow it. A scene the creature kept in a thread of a bound project is set out by that project's runtime, in that thread (or the creature's latest thread there when it is gone), where its files are; when that runtime does not answer nothing is set out and `stopped` says so. Answers `{ out, missing, asking, stopped }`: how many things were set out now; the titles of those that no longer exist (a file that is gone, a thread that was removed), which were left out while the rest went out; the titles waiting on the keeper's yes; and null, or the sentence saying why the rest were not set out. With `?visitor=<workspace>` a project's runtime sets out, in its own thread, a scene that creature of that workspace kept there; that form is for the creature's own server, not for display. Since contract 1.40.",
+        "summary": "Set a kept scene out now, at the keeper's press, as the creature's own panes in its conversation, each thing where it stood and rising from the place the scene belongs to. It passes the gate and the limits that setting each thing out by hand passes: each thing spends one of the creature's settings an hour and takes room among the twelve it may have outside, and the first thing refused stops the rest. It is set out at once also while the console has said the stead is behind (`PUT /show/front`, since contract 1.44): the keeper pressed it, so nothing waits ready. A terminal or a screen acts on the keeper's machine, so it is not set out at once: the keeper is asked in the creature's conversation, as for any terminal or screen, and it is set out when they allow it. A scene the creature kept in a thread of a bound project is set out by that project's runtime, in that thread (or the creature's latest thread there when it is gone), where its files are; when that runtime does not answer nothing is set out and `stopped` says so. Answers `{ out, missing, asking, stopped }`: how many things were set out now; the titles of those that no longer exist (a file that is gone, a thread that was removed), which were left out while the rest went out; the titles waiting on the keeper's yes; and null, or the sentence saying why the rest were not set out. With `?visitor=<workspace>` a project's runtime sets out, in its own thread, a scene that creature of that workspace kept there; that form is for the creature's own server, not for display. Since contract 1.40.",
         "parameters": [
           {
             "name": "slug",
@@ -5504,6 +5504,210 @@
           },
           "503": {
             "description": "This host keeps no storehouse."
+          }
+        }
+      }
+    },
+    "/feed": {
+      "get": {
+        "operationId": "listFeed",
+        "summary": "The feed: one item for each piece of work of every creature in this workspace (a turn of a creature's own conversation, a thread, a chore run, a thread in a bound project), and one for each thing that has no session (a repair question, the memory inbox waiting for review, an honour), each added once and changed in place. `{ items, gone, folded, seq, more }`: `items` are the kept items whose `seq` is above `after` (every kept item when it is absent or 0), lowest `seq` first, at most `limit` (200 unless given, at most 500); `gone` the ids of items that left the feed after `after` (folded or dropped with their creature), as far as the last 200 are remembered; `folded` how many put-away items each creature has folded out of the kept list (the memory inbox and the stead's own honours count under `\"\"`); `seq` the cursor to pass as `after` next time; `more` true when `limit` cut the answer short. An item is `{ id, seq, creature, about, title, state, line, needs, tier, held, stale, session, project, directory, delivery, files, set, at, stateAt, changedAt, settledAt, seenAt, openedAt, quietedAt, putAwayAt, aged }`, the shape `feed.item` carries and docs/events.md describes. The engine puts a settled item (`delivered`, `replied`, `stopped`, `earned`) away by itself 20 minutes after it was seen, and beyond 100 settled items on the feed it puts the oldest away, seen or not; an item never seen is not aged, an item that needs the keeper never is, and one whose set stands out waits until it is taken in. Such a put-away fires `feed.item` with `change: \"put-away\"` and `aged: true` on the item. A thread in a bound project is aged here as any item, and also when that project's runtime ages its own item for it. The server keeps the feed for the workspace under the node's state, saved on every change, so it outlives a restart; it began empty with contract 1.44 and is never rebuilt from history. A console reads it on a cold start and follows `feed.item` after that. An item of a thread in a bound project is that project's runtime's own item for the thread, carried here as that runtime answers this server's visits: its `session` and every `ref` of its set are that runtime's. With `?visitor=<workspace>` the answer is instead the items of the project threads this server runs for that workspace's creatures, in the same shape and with the same cursor; that form is for the creature's own server, not for display. For display only: an item grants, widens and implies nothing, and a question is answered where it was asked. Since contract 1.44.",
+        "responses": {
+          "200": {
+            "description": "`{ items, gone, folded, seq, more }`."
+          },
+          "400": {
+            "description": "`after` or `limit` is not a whole number of zero or more."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/seen": {
+      "post": {
+        "operationId": "seeFeedItem",
+        "summary": "The item was on screen while the keeper looked at the feed: `seenAt` is set and `feed.item` fires. Seen again before its state changes answers as it is and fires nothing. A change of state clears `seenAt`. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/put-away": {
+      "post": {
+        "operationId": "putAwayFeedItem",
+        "summary": "The keeper put the item away: `putAwayAt` is set and `feed.item` fires with `change: \"put-away\"` (`aged` stays false: the engine sets it only when it puts an item away by age). It comes back by itself, with `putAwayAt` null, if its state changes later. The newest 200 put-away items are kept; older ones fold into `folded`. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/quiet": {
+      "post": {
+        "operationId": "quietFeedItem",
+        "summary": "The keeper quieted the item: it still changes, but its `tier` reads `log` and `held` false until its state becomes `needs-you`, which ends the quiet by itself. `quietedAt` is set and `feed.item` fires. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unquietFeedItem",
+        "summary": "The keeper ended an item's quiet: `quietedAt` is null again and `feed.item` fires. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/set-out": {
+      "post": {
+        "operationId": "setOutFeedItem",
+        "summary": "The keeper pressed the item: its whole set comes out at once. Every ready thing of the set is set out again under the id it had, and every planned thing of the engine's default set is made a setting of the creature's on the item's session; each fires `show.proposed` on that session, as the creature's own would, so `shown` tells the creature what he opened. Setting out at his press spends none of the creature's settings an hour and is not held to twelve outside at once. `openedAt` is set and `feed.item` fires. An item whose set stands out already answers as it is. An item of a thread in a bound project is set out by that project's runtime, where its session and files are: this server passes the press on, and the settings it answers with are that runtime's (its `show.proposed` fires there, not here); when that runtime does not answer, nothing is set out (409, in words). Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item, settings }`: the item, and the settings now out for it."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "409": {
+            "description": "The item has nothing to set out, or it runs in a bound project whose runtime did not answer."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/take-in": {
+      "post": {
+        "operationId": "takeInFeedItem",
+        "summary": "The keeper took the item's windows back in: every thing of its set that stands out goes back to ready, with `show.settled` (`outcome: \"withdrawn\"`, `by: \"keeper\"`, `ready: true`) and then `show.ready` for each. Nothing is settled and the creature is told nothing: a later set-out brings the same ids back. `feed.item` fires. An item of a thread in a bound project is taken in by that project's runtime, as it is set out there. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item, settings }`: the item, and the settings now ready."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "409": {
+            "description": "The item runs in a bound project whose runtime did not answer."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
           }
         }
       }
@@ -7079,7 +7283,7 @@
     "/workshops/{id}": {
       "get": {
         "operationId": "readWorkshop",
-        "summary": "One workshop as `GET /workshops` lists it, plus what the workshop pane shows: `health`, as `GET /workshops/{id}/health` reads it, `workspace` (how it reaches the keeper's workspace: `access` `direct` for a bare host, which works in the workspace itself with the workspace path as its jail, `shared` for a sealed workshop raised in a workspace that may be shared, which is then shared into the microVM read-write in place at the same path in Unix form (`C:\\work\\app` is `/c/work/app` inside) with its `.git`, `.keywork` and `.stead` read-only on top, `working-copy` for a sealed workshop whose workspace is not shared, which copies nothing of it in and works on the microVM's own disk, or `none` for a bare host raised outside a workspace; `path`, the workspace it was raised from or `null`; `unshared`, `null` or `{ code, words }` when the workspace may not be shared (`share-root` a whole drive, `share-home` the keeper's home folder, `share-state` a folder that holds or sits inside the engine's or Stead's own state); `shares`, every folder of this machine shared into a sealed workshop, each `{ path, inside, readOnly }` (the folder, where it is inside, and which of `.git`, `.keywork` and `.stead` stay read-only), the workspace it was raised in first and then each project it was given a thread in, empty for a bare host (since contract 1.42); and `returns`, how its work comes back, in words), `egress` (`policy` `deny-all` and `enforced` for a microVM, `none` for a bare host; the creature's own `rules`; the `brokerHosts` its brokered credentials reach; since contract 1.42 `everyday`, the hosts every sealed workshop may read from and never send to, each `{ host, for }` (empty for a bare host); `allowed`, the hosts the keeper let it reach, each `{ host, sends, at, rules }` (`sends` true when he let it send there too, `rules` the ids of the sbx rules that carry his answer); `refused`, the hosts he kept refused, each `{ host, sends, at }`; and `asking`, the hosts a question waits about, each `{ host, sends, since }`), `resources` (the `cpus` and `memory` recorded at creation, the `disks` sized then or `null` for a bare host, and `measured` disk and memory in bytes, each `null` with the reason in `unmeasured` when it cannot be read, such as a stopped or resting microVM), `refusals` (`entries`, the newest fifty things the node refused for this workshop, each `{ at, operation, refused, error }`; `connections`, what the workshop's egress policy refused, read from `sbx policy log`, one row per host and port `{ host, reason, count, firstAt, lastAt }`, empty for a bare host, which refuses nothing; and `unreported`, which refusals the node cannot see, in words) and `terminal` (`allowed` and `reason` for typed commands under the keeper's grants, and `log`, the newest fifty typed commands as tool calls `{ at, tool: \"bash\", origin: \"keeper\", input, outcome }`).",
+        "summary": "One workshop as `GET /workshops` lists it, plus what the workshop pane shows: `health`, as `GET /workshops/{id}/health` reads it, `workspace` (how it reaches the keeper's workspace: `access` `direct` for a bare host, which works in the workspace itself with the workspace path as its jail, `shared` for a sealed workshop raised in a workspace that may be shared, which is then shared into the microVM read-write in place at the same path in Unix form (`C:\\work\\app` is `/c/work/app` inside) with its `.git`, `.keywork` and `.stead` read-only on top, `working-copy` for a sealed workshop whose workspace is not shared, which copies nothing of it in and works on the microVM's own disk, or `none` for a bare host raised outside a workspace; `path`, the workspace it was raised from or `null`; `unshared`, `null` or `{ code, words }` when the workspace may not be shared (`share-root` a whole drive, `share-home` the keeper's home folder, `share-state` a folder that holds or sits inside the engine's or Stead's own state); `shares`, every folder of this machine shared into a sealed workshop, each `{ path, inside, readOnly }` (the folder, where it is inside, and which of `.git`, `.keywork` and `.stead` stay read-only), the workspace it was raised in first and then each project it was given a thread in, empty for a bare host (since contract 1.42); and `returns`, how its work comes back, in words), `egress` (`policy` `deny-all` and `enforced` for a microVM, `none` for a bare host; the creature's own `rules`; the `brokerHosts` its brokered credentials reach; since contract 1.42 `everyday`, the hosts every sealed workshop may read from and never send to, each `{ host, for }` (empty for a bare host); `allowed`, the hosts the keeper let it reach, each `{ host, sends, at, rules }` (`sends` true when he let it send there too, `rules` the ids of the sbx rules that carry his answer); `refused`, the hosts he kept refused, each `{ host, sends, at }`; and `asking`, the hosts a question waits about, each `{ host, sends, since }`), `resources` (the `cpus` and `memory` recorded at creation, the `disks` sized then or `null` for a bare host, and `measured` disk and memory in bytes with `at`, when they were measured, each `null` with the reason in `unmeasured` when it is not known: a sealed workshop is measured inside its microVM only when the engine is there anyway, at each wake and every ten seconds while a turn keeps it awake, never for a read, so reading it never wakes it or keeps it awake; its disk is the last measurement of the workshop's own disk, counted the same across a re-make, and its memory is `null` while it rests or is stopped, since nothing in it runs (`at` since contract 1.42; before, reading an awake microVM ran two commands inside it)), `refusals` (`entries`, the newest fifty things the node refused for this workshop, each `{ at, operation, refused, error }`; `connections`, what the workshop's egress policy refused, read from `sbx policy log`, one row per host and port `{ host, reason, count, firstAt, lastAt }`, empty for a bare host, which refuses nothing; and `unreported`, which refusals the node cannot see, in words) and `terminal` (`allowed` and `reason` for typed commands under the keeper's grants, and `log`, the newest fifty typed commands as tool calls `{ at, tool: \"bash\", origin: \"keeper\", input, outcome }`).",
         "parameters": [
           {
             "name": "id",
@@ -7212,7 +7416,7 @@
     "/workshops/{id}/health": {
       "get": {
         "operationId": "workshopHealth",
-        "summary": "`{ id, substrate, health, limitations }` where `health` is `up`, `resting`, `starting`, `unresponsive` or `down`, read from the substrate itself (`sbx ls` for a microVM). `resting` is a running `sbx` workshop whose microVM `sbx` stopped while it had nothing to do; its disk is kept and the next command wakes it in about a second. A workshop the keeper stopped reads `down`. `limitations` repeats what the workshop lacks, such as a bare host running commands unconfined.",
+        "summary": "`{ id, substrate, health, limitations }` where `health` is `up`, `resting`, `starting`, `unresponsive` or `down`, read from the substrate itself (`sbx ls` for a microVM). `resting` is a running `sbx` workshop whose microVM `sbx` stopped while it had nothing to do; its disk is kept and the next command wakes it in about a second. A workshop the keeper stopped reads `down`; one made and not yet started reads `starting` while a raise or a move starts it, and `down` otherwise, so `resting` is only ever a running workshop (since contract 1.42). Nothing runs inside the microVM for this read. `limitations` repeats what the workshop lacks, such as a bare host running commands unconfined.",
         "parameters": [
           {
             "name": "id",
@@ -8301,7 +8505,7 @@
     "/show": {
       "get": {
         "operationId": "listSettings",
-        "summary": "Every setting still out for the keeper, oldest first: `{ settings }`, each `{ id, creature, sessionId, what: { kind, ref, title }, rung, why, at, until, state, from, origin, replaces, place, size, where, seat, weight, mood, agent, mark, markTone, signal }`. A setting is one thing set out for the keeper to see: by the model working a session, with the `show` tool every served session carries (a plain conversation, a creature's conversation, a child, a chore run), or by the keeper's own hand, opening something from inside a setting or a thread (`POST /show`). It is IDE control: it arranges the console's own space, never the computer, so it asks no permission. `creature` is the creature's slug, or null for a session with no creature. `what.kind` is `file`, `diff`, `report`, `thread`, `chore`, `url` or `note`, and `what.ref` the workspace path, change-set id, report id, session id, chore id, url or the note's own words; `title` is absent when none was given. `rung` is what was proposed (`lantern`, `card`, `unfold` or `stage`); the console decides the rung it uses, through its yard. `why` is the one sentence for the card (empty for the keeper's own openings and when the session gave none), `at` when it was set out, `until` when it goes (`seen`, `rests` or an ISO time) and `state` `live` or `pinned`. `from` is the id of the setting or the session it grew from, or null for one that starts a trail of its own; withdrawing or answering a setting never touches the settings that grew from it, so a console that folds them does so itself. `origin` is `creature` for what the model working a session set out, with or without a creature, and `keeper` for the keeper's own openings. `replaces` is the id of the setting this one replaced and withdrew (the same owner and the same thing, whoever set either out), or null, so a console moves what grew from the old id onto the new one. `size` is the size the session proposed it opens at, `card`, `readable` or `working`, and is absent when none was named; a console honours it the first time the setting opens and may still show less, a replacement keeps it unless it names another, and the keeper's own openings carry none. A console seats these on a cold start, as `GET /sessions` seats threads, then follows `show.proposed` and `show.settled` on the event stream. The server keeps them for the workspace under the node's state, saved on every change, so they outlive a console reconnecting, a server restart and a workspace re-trust exactly as they were, ids, times and lineage included; nothing settled is kept. When the server starts, a live setting whose time passed while it was stopped, a live `rests` setting (a stopped server is a rested thread) and a live setting whose session no longer exists are withdrawn with no `show.settled`, a pinned setting always comes back, and the hourly limit still counts what was set out before the stop. Since contract 1.27; `from`, `origin` and `replaces` since 1.28, and a console reading an older server takes their absence as `from: null`, `origin: \"creature\"` and `replaces: null`; `size` since 1.29, and an older server sends none. `where` is `beside` (beside the conversation, which is also what its absence means) or `outside` (a pane of its own outside the console window); `seat` is `{ x, y, w, h }`, a rectangle on the 12 by 12 lattice of the stage the console gives a session's panes, present only with `outside` and absent when the console chooses; `weight` is `lead`, `support` or `aside`; `mood` is `calm`, `brisk`, `eager`, `playful`, `urgent`, `decisive` or `tentative`, how it arrives. The four are what the session last asked, through `show` or an arrangement (`show.arranged`), never where the keeper has since put the pane, which the console reports through `PUT /sessions/{sessionId}/settings/placements`. The four, and `card` as a size, since 1.33; an older server sends none of them. `agent` is `{ name?, color? }`, present when an agent outside the session set the thing out through a creature's MCP server, with the name its client gave when it gave one and the colour the engine keeps for that agent (`cyan`, `magenta`, `green`, `yellow` or `blue`, never the red of an error); the setting stays the creature's, and a console marks it as the agent's with a square of that colour. `mark` is a word or two, at most 24 characters, that the session asked the keeper to read on the setting while it is out, absent when it has none; `show.changed` follows a change to it (both since 1.33). `signal` is `needs-you` or `critical`, absent when it has none: how much the setting wants the keeper, which a console draws as an outline (amber while it needs them, red when it is critical, and nothing else in its chrome red). The session raises and lowers it with `show` and `arrange`; `critical` comes with a `why` the session had to give, at most one at a time for the creature or thread and for each agent, and holds the setting out until the keeper has seen it (its `until` becomes `seen`); only the one who set the setting out, or the keeper through `DELETE /show/{id}/signal`, lowers it. A replacement keeps it unless it names another, and `show.changed` follows a change (since 1.35; an older server sends none). `place` is where in the stead the setting rises from and goes back to: `{ kind: \"workshop\", creature }`, `{ kind: \"porch\" }`, `{ kind: \"store\" }`, `{ kind: \"mill\" }` or `{ kind: \"project\", creature, directory }`; the creature's own workshop unless the session named another, the porch for a session with no creature and for an agent over a creature's MCP server. `markTone` is `good`, `caution` or `bad` when the mark has a tone, absent when it is neutral. A `pane` may also be `workshop`, `mills`, `parcels`, `bots`, `campaigns`, `themes`, `posture`, `stead`, `terminal` or `screen`, and a session's `show` of a terminal or a screen asks the keeper every time (both since 1.38; an older server sends no `place`, which a console reads as the creature's workshop).",
+        "summary": "Every setting still out for the keeper, oldest first: `{ settings }`, each `{ id, creature, sessionId, what: { kind, ref, title }, rung, why, at, until, state, from, origin, replaces, place, size, where, seat, weight, mood, agent, mark, markTone, signal }`. A setting is one thing set out for the keeper to see: by the model working a session, with the `show` tool every served session carries (a plain conversation, a creature's conversation, a child, a chore run), or by the keeper's own hand, opening something from inside a setting or a thread (`POST /show`). It is IDE control: it arranges the console's own space, never the computer, so it asks no permission. `creature` is the creature's slug, or null for a session with no creature. `what.kind` is `file`, `diff`, `report`, `thread`, `chore`, `url` or `note`, and `what.ref` the workspace path, change-set id, report id, session id, chore id, url or the note's own words; `title` is absent when none was given. `rung` is what was proposed (`lantern`, `card`, `unfold` or `stage`); the console decides the rung it uses, through its yard. `why` is the one sentence for the card (empty for the keeper's own openings and when the session gave none), `at` when it was set out, `until` when it goes (`seen`, `rests` or an ISO time) and `state` `live` or `pinned`. `from` is the id of the setting or the session it grew from, or null for one that starts a trail of its own; withdrawing or answering a setting never touches the settings that grew from it, so a console that folds them does so itself. `origin` is `creature` for what the model working a session set out, with or without a creature, and `keeper` for the keeper's own openings. `replaces` is the id of the setting this one replaced and withdrew (the same owner and the same thing, whoever set either out), or null, so a console moves what grew from the old id onto the new one. `size` is the size the session proposed it opens at, `card`, `readable` or `working`, and is absent when none was named; a console honours it the first time the setting opens and may still show less, a replacement keeps it unless it names another, and the keeper's own openings carry none. A console seats these on a cold start, as `GET /sessions` seats threads, then follows `show.proposed` and `show.settled` on the event stream. The server keeps them for the workspace under the node's state, saved on every change, so they outlive a console reconnecting, a server restart and a workspace re-trust exactly as they were, ids, times and lineage included; nothing settled is kept. When the server starts, a live setting whose time passed while it was stopped, a live `rests` setting (a stopped server is a rested thread) and a live setting whose session no longer exists are withdrawn with no `show.settled`, a pinned setting always comes back, and the hourly limit still counts what was set out before the stop. Since contract 1.27; `from`, `origin` and `replaces` since 1.28, and a console reading an older server takes their absence as `from: null`, `origin: \"creature\"` and `replaces: null`; `size` since 1.29, and an older server sends none. `where` is `beside` (beside the conversation, which is also what its absence means) or `outside` (a pane of its own outside the console window); `seat` is `{ x, y, w, h }`, a rectangle on the 12 by 12 lattice of the stage the console gives a session's panes, present only with `outside` and absent when the console chooses; `weight` is `lead`, `support` or `aside`; `mood` is `calm`, `brisk`, `eager`, `playful`, `urgent`, `decisive` or `tentative`, how it arrives. The four are what the session last asked, through `show` or an arrangement (`show.arranged`), never where the keeper has since put the pane, which the console reports through `PUT /sessions/{sessionId}/settings/placements`. The four, and `card` as a size, since 1.33; an older server sends none of them. `agent` is `{ name?, color? }`, present when an agent outside the session set the thing out through a creature's MCP server, with the name its client gave when it gave one and the colour the engine keeps for that agent (`cyan`, `magenta`, `green`, `yellow` or `blue`, never the red of an error); the setting stays the creature's, and a console marks it as the agent's with a square of that colour. `mark` is a word or two, at most 24 characters, that the session asked the keeper to read on the setting while it is out, absent when it has none; `show.changed` follows a change to it (both since 1.33). `signal` is `needs-you` or `critical`, absent when it has none: how much the setting wants the keeper, which a console draws as an outline (amber while it needs them, red when it is critical, and nothing else in its chrome red). The session raises and lowers it with `show` and `arrange`; `critical` comes with a `why` the session had to give, at most one at a time for the creature or thread and for each agent, and holds the setting out until the keeper has seen it (its `until` becomes `seen`); only the one who set the setting out, or the keeper through `DELETE /show/{id}/signal`, lowers it. A replacement keeps it unless it names another, and `show.changed` follows a change (since 1.35; an older server sends none). `place` is where in the stead the setting rises from and goes back to: `{ kind: \"workshop\", creature }`, `{ kind: \"porch\" }`, `{ kind: \"store\" }`, `{ kind: \"mill\" }` or `{ kind: \"project\", creature, directory }`; the creature's own workshop unless the session named another, the porch for a session with no creature and for an agent over a creature's MCP server. `placeChosen` says why it is that place: `named` when the session named it, `belongs` when the engine found the thing's own place (a file inside a project the creature works in, anything a chore's run sets out and any chore, the mills pane, and everything a thread in a bound project's runtime sets out), carried to what grows from it and to a replacement that names no place, and absent when `place` is only the default (since 1.43). `markTone` is `good`, `caution` or `bad` when the mark has a tone, absent when it is neutral. A `pane` may also be `workshop`, `mills`, `parcels`, `bots`, `campaigns`, `themes`, `posture`, `stead`, `terminal` or `screen`, and a session's `show` of a terminal or a screen asks the keeper every time (both since 1.38; an older server sends no `place`, which a console reads as the creature's workshop).",
         "responses": {
           "200": {
             "description": "`{ settings }`."
@@ -8665,6 +8869,44 @@
         }
       }
     },
+    "/show/front": {
+      "put": {
+        "operationId": "reportFront",
+        "summary": "The app tells the engine whether the stead is in front: `{ front: true }` while a console window is the system's foreground window, `{ front: false }` while the console is hidden, minimised or behind other work. While it is behind, a creature's `show` sets nothing out: what it shows waits ready on its feed item (`show.ready`, `GET /feed`) until the keeper presses the item (`POST /feed/{id}/set-out`), and the tool tells the creature it is ready and not yet opened; a thing already out that is shown again changes in place as before. Its `arrange` moves no window while it is behind and says why; marks, signals and small moves still apply. In front, and on an engine told nothing, `show` and `arrange` behave as before. The keeper's own openings are always set out. A bound project's runtime is told on its own: a console that draws a project's windows sends it there too. Kept in memory only, so an engine that restarts behaves as in front until told again; a console sends it on attach and whenever it moves to the front or behind. Fires no event. Since contract 1.44.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "front"
+                ],
+                "properties": {
+                  "front": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Noted."
+          },
+          "400": {
+            "description": "The body is not `{ front }` with a boolean."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host serves no settings."
+          }
+        }
+      }
+    },
     "/work": {
       "get": {
         "operationId": "readWork",
@@ -8761,6 +9003,7 @@
               "creature.handoff",
               "creature.ledger",
               "creature.deliveries",
+              "feed.item",
               "creature.worksites",
               "creature.honours",
               "creature.scenes",
@@ -8785,6 +9028,7 @@
               "show.changed",
               "show.settled",
               "show.arranged",
+              "show.ready",
               "workspace.changed",
               "notifications.notice",
               "notifications.quiet",

@@ -96,8 +96,10 @@ import {
   type OutsidePane,
   type SurfaceRuntimeOptions,
 } from "../runtime/index.ts";
+import { keptFree, onTheHalfPressed, standInBehind, withTheConsoleAway } from "./behind.ts";
 import { drillSeats } from "./drill-seats.ts";
 import { type SizeName, sameRect, standsFull, steppedAlongLadder, steppedOnGrid } from "./grid.ts";
+import { clearOfTheGround, type GroundKept, overTheFoot, overTheGround } from "./ground.ts";
 import { type Hinted, type Hints, hintLeft, hintsFor, hintTyped } from "./hints.ts";
 import { enact, type Performance, perform } from "./perform.ts";
 import {
@@ -154,6 +156,15 @@ export interface Sending {
   readonly fromBeside?: boolean | undefined;
   readonly place?: SteadPlace | undefined;
   readonly creature?: string | undefined;
+  readonly pressed?: Pressed | undefined;
+  readonly onTop?: boolean | undefined;
+}
+
+// What the keeper pressed to set something out, on screen. What he set out from a building or a
+// creature in the town rises from it; from anything else it unfolds.
+export interface Pressed {
+  readonly rect: ScreenRect;
+  readonly rises?: boolean | undefined;
 }
 
 export type Placer = "creature" | "keeper" | "console";
@@ -200,6 +211,8 @@ export interface Arranging {
   readonly relation?: ArrangementRelation | undefined;
   readonly shape?: ArrangementShape | undefined;
   readonly gestures?: ReadonlyMap<string, SmallMoveName> | undefined;
+  readonly pressed?: Pressed | undefined;
+  readonly onTop?: boolean | undefined;
 }
 
 export interface Arranged {
@@ -280,6 +293,7 @@ export interface PanesOutsideOptions {
   setOutAgain?(seats: ReadonlyMap<string, ScreenRect>): void;
   placeOnDesk?(place: SteadPlace, desk: Desk): ScreenRect | undefined;
   creatureOnDesk?(creature: string, desk: Desk): ScreenRect | undefined;
+  ground?(desk: Desk): GroundKept | undefined;
   now?(): number;
   readonly random?: Random | undefined;
 }
@@ -289,6 +303,7 @@ export interface PanesOutside {
   readonly hinting: Accessor<boolean>;
   send(tenant: Tenant, sending: Sending): Promise<Arrived | undefined>;
   recall(keys: readonly string[], mood?: Mood, intoPlace?: boolean): Promise<readonly string[]>;
+  takeIn(keys: readonly string[], into: Pressed, mood?: Mood): Promise<readonly string[]>;
   toggleSpread(): Promise<SpreadVerdict>;
   deal(): Promise<DealVerdict>;
   compose(authored: Authored): Promise<ComposeVerdict>;
@@ -302,6 +317,7 @@ export interface PanesOutside {
   endHints(): void;
   focus(key: string): void;
   raise(key: string): void;
+  lift(keys: readonly string[]): void;
   sendBehind(key: string): string | undefined;
   stepAcross(key: string, direction: Direction): Promise<Reshaped>;
   stepSize(key: string, step: number): Promise<Reshaped>;
@@ -391,10 +407,10 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     });
   };
 
-  const deskNow = (): Promise<Desk | undefined> =>
+  const deskNow = (pressed?: ScreenRect): Promise<Desk | undefined> =>
     port.desk().then(
       (desk) => {
-        deskSeen = asItWillStand(desk);
+        deskSeen = asItWillStand(desk, pressed);
         return deskSeen;
       },
       (refusal: unknown) => {
@@ -403,9 +419,21 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       },
     );
 
+  // What panes are seated around: the console, what stands for it while it is behind (with what he
+  // pressed for seated near the press), or the part of it kept in sight while it is the ground of
+  // the screen.
+  const seatedAround = (desk: Desk, pressed?: ScreenRect): Desk => {
+    if (desk.behind !== undefined)
+      return onTheHalfPressed(withTheConsoleAway(desk, pressed), pressed);
+    const kept = desk.ground === undefined ? options.ground?.(desk) : undefined;
+    return kept === undefined ? desk : overTheGround(desk, kept);
+  };
+
   // While the console steps aside or goes home, what comes next is laid out around where it is
   // going, not where it stands halfway there; a step not yet taken overrides one under way.
-  const asItWillStand = (desk: Desk): Desk => {
+  const asItWillStand = (desk: Desk, pressed?: ScreenRect): Desk => {
+    const around = seatedAround(desk, pressed);
+    if (around.behind !== undefined || around.ground !== undefined) return around;
     const step =
       (playsWholeActs() ? options.consoleSteps?.pending() : undefined) ?? consoleStepping;
     return step === undefined
@@ -538,7 +566,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
 
   const arrive = async (requests: readonly Request[]): Promise<void> => {
     if (requests.length === 0) return;
-    const asked = askedAhead(port.desk().then(asItWillStand));
+    const asked = askedAhead(port.desk().then((desk) => asItWillStand(desk)));
     const arrived = (await Promise.all(requests.map(leaveInTurn))).flatMap((stand) => stand ?? []);
     landedNow();
     const joining = arrived.filter((stand) => stand.request.sending.arranging !== true);
@@ -642,23 +670,33 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       const show = showOf(stand);
       const parentStood = grewFromAt(stand);
       const { sending } = stand.request;
+      const { pressed } = sending;
+      if (pressed !== undefined) {
+        return {
+          show,
+          origin: pressed.rises === true ? "building" : "pressed",
+          from: pressed.rect,
+        };
+      }
       if (parentStood !== undefined) {
         const parent = stands.get(stand.arisesFrom ?? sending.from ?? "");
         return { show, origin: "pane", from: parentStood, grewFrom: parent?.pane.id };
       }
-      if (cameOutOfTheConsole(sending)) return { show, origin: "console" };
+      if (sending.fromBeside === true) return { show, origin: "console" };
       const building = placesOf(desk, [stand]).get(stand.pane.id);
-      return building === undefined
-        ? { show, origin: "nowhere" }
-        : { show, origin: "building", from: building };
+      if (building !== undefined) return { show, origin: "building", from: building };
+      return cameOutOfTheConsole(sending)
+        ? { show, origin: "console" }
+        : { show, origin: "nowhere" };
     };
 
   const placesOf = (desk: Desk, standing: readonly Stand[]): Places =>
     new Map(
       standing.flatMap((stand) => {
-        const place = stand.request.sending.place;
+        const { place, pressed } = stand.request.sending;
         const rect =
-          place === undefined ? undefined : options.placeOnDesk?.(place, asItStands(desk));
+          pressed?.rect ??
+          (place === undefined ? undefined : options.placeOnDesk?.(place, asItStands(desk)));
         return rect === undefined ? [] : [[stand.pane.id, rect] as const];
       }),
     );
@@ -829,9 +867,12 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const [lead, ...ancestors] = path;
     if (lead === undefined) return undefined;
     const others = ranked.filter((stand) => !path.includes(stand));
-    const apart = [...stands.values()]
-      .filter((stand) => !stand.returning && !ranked.includes(stand))
-      .flatMap(placeOf);
+    const apart = [
+      ...[...stands.values()]
+        .filter((stand) => !stand.returning && !ranked.includes(stand))
+        .flatMap(placeOf),
+      ...keptFree(desk),
+    ];
     const picture = drillSeats(desk, [...apart, ...alsoTaken], ancestors.length, others.length);
     if (picture === undefined) return undefined;
     const asCards = [...ancestors.slice(picture.trail.length), ...others];
@@ -857,7 +898,8 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     company: string | undefined,
     fits: (desk: Desk) => boolean,
   ): Promise<Desk> => {
-    if (options.makeRoom === undefined || fits(desk)) return desk;
+    if (desk.ground !== undefined) return fits(desk) ? desk : overTheFoot(desk);
+    if (options.makeRoom === undefined || desk.behind !== undefined || fits(desk)) return desk;
     return options.makeRoom({ company, desk, fits }).then(asItWillStand, (refusal: unknown) => {
       desktopRefused(refusal);
       return desk;
@@ -908,7 +950,9 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     if (asksForASeat && stageBeside(desk) === undefined) return false;
     if (newcomers.every((stand) => placeKept(desk, stand) !== undefined)) return true;
     if (drillsIn(troupe, newcomers) && drillSeats(desk, [], 1, 0) === undefined) return false;
-    return seatsFor(desk, troupe, movingWith(troupe, newcomers), newcomers, true, []) !== undefined;
+    const atTheSizeWanted = desk.ground === undefined;
+    const moving = movingWith(troupe, newcomers);
+    return seatsFor(desk, troupe, moving, newcomers, atTheSizeWanted, []) !== undefined;
   };
 
   const drillsIn = (troupe: Troupe, newcomers: readonly Stand[]): boolean =>
@@ -941,7 +985,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       {
         desk,
         arriving: seeking.map((stand) => seekingIn(desk, troupe, stand, moving.includes(stand))),
-        standing: [...apart.flatMap(placeOf), ...written.values(), ...alsoTaken],
+        standing: [...apart.flatMap(placeOf), ...written.values(), ...alsoTaken, ...keptFree(desk)],
         shaped: drilling || typeof troupe.shaped !== "object" ? undefined : troupe.shaped.deals,
         atTheSizeWanted,
       },
@@ -990,7 +1034,8 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
   const placeKept = (desk: Desk, stand: Stand): ScreenRect | undefined => {
     const { last, by } = stand.request.sending;
     if (last === undefined || by === "keeper") return last;
-    return holdsACard(last) && !overlaps(last, consoleOn(desk)) ? last : undefined;
+    const clear = !overlaps(last, consoleOn(desk)) && clearOfTheGround(desk, last);
+    return holdsACard(last) && clear ? last : undefined;
   };
 
   const besideTheirParents = (
@@ -998,9 +1043,10 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     troupe: Troupe,
     newcomers: readonly Stand[],
   ): Map<Stand, ScreenRect> => {
-    const taken = [...stands.values()]
-      .filter((stand) => !newcomers.includes(stand))
-      .flatMap(placeOf);
+    const taken = [
+      ...[...stands.values()].filter((stand) => !newcomers.includes(stand)).flatMap(placeOf),
+      ...keptFree(desk),
+    ];
     const seats = new Map<Stand, ScreenRect>();
     for (const stand of newcomers) {
       const parent = troupe.company === undefined ? undefined : parentOf(stand);
@@ -1277,7 +1323,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
   };
 
   const flownIntoTheConsole = async (seen: readonly Stand[], pacing: Pacing): Promise<void> => {
-    const desk = await port.desk();
+    const desk = seatedAround(await port.desk());
     const plans: Staging[] = playsWholeActs()
       ? [draftOf(desk, pacing, { leaving: seen.flatMap((stand) => leaverOf(stand, undefined)) })]
       : [
@@ -1403,7 +1449,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const { places, arrives, look } = restingPlaces(
       desk,
       seeking.map(seekingOf),
-      [...others.flatMap(placeOf), ...written.values()],
+      [...others.flatMap(placeOf), ...written.values(), ...keptFree(desk)],
       { asker, previous: lastLook, random },
     );
     lastLook = look ?? lastLook;
@@ -1451,9 +1497,12 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const parent = parentOf(stand);
     const from = parent?.at;
     if (parent === undefined || from === undefined) return planToArrive(desk, stand, pacing);
-    const apart = [...stands.values()]
-      .filter((other) => other !== stand && other !== parent)
-      .flatMap(placeOf);
+    const apart = [
+      ...[...stands.values()]
+        .filter((other) => other !== stand && other !== parent)
+        .flatMap(placeOf),
+      ...keptFree(desk),
+    ];
     const beside =
       stand.request.sending.seat === undefined
         ? arisenBeside(desk, from, stand.request.tenant.kind, apart)
@@ -1524,6 +1573,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       backdrop: options.backdrop(),
       title,
       ...(frame !== undefined && { frame }),
+      ...(sending.onTop === true && { onTop: true }),
     };
   };
 
@@ -1582,7 +1632,9 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
   const stagedWhole = (draft: Draft, skips: (id: SurfaceId) => boolean): Promise<void> => {
     const at = now();
     const bringsOut = draft.entering.length > 0 || draft.moving.length > 0;
-    const step = draft.console ?? (bringsOut ? options.consoleSteps?.take() : undefined);
+    const consoleOnTheDesk = draft.desk.behind === undefined && draft.desk.ground === undefined;
+    const step =
+      draft.console ?? (bringsOut && consoleOnTheDesk ? options.consoleSteps?.take() : undefined);
     const cast = castIn(draft);
     const creature = creatureOf(cast);
     const level = restraint.levelAllowed(creature, manners[draft.mood].level, at);
@@ -1600,7 +1652,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       moving: draft.moving,
       leaving: draft.leaving,
       standingBy: matesOf(cast).flatMap(standingOf),
-      creatureAt: options.creatureOnDesk?.(creature, draft.desk),
+      creatureAt: options.creatureOnDesk?.(creature, draft.desk) ?? standInBehind(draft.desk),
       pointedAt: draft.pointedAt,
       asked: draft.asked,
       console: step,
@@ -1790,8 +1842,30 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const heldFocus = returning.some((stand) => stand.request.focused());
     await flownTogether(returning, mood, intoPlace).catch(desktopRefused);
     const home = returning.filter(standsStill).map(comeHome);
-    if (heldFocus) port.focusConsole().catch(desktopRefused);
+    if (heldFocus) keysBackToTheConsole();
     return home;
+  };
+
+  const takeIn = async (
+    keys: readonly string[],
+    into: Pressed,
+    mood?: Mood,
+  ): Promise<readonly string[]> => {
+    for (const key of keys) withdraw(key);
+    const returning = keys
+      .flatMap((key) => stands.get(key) ?? [])
+      .filter((stand) => !stand.returning);
+    if (returning.length === 0) return [];
+    for (const stand of returning) stand.returning = true;
+    const heldFocus = returning.some((stand) => stand.request.focused());
+    await flownHome(returning, pacingOf([], mood ?? "brisk"), false, into).catch(desktopRefused);
+    const home = returning.filter(standsStill).map(comeHome);
+    if (heldFocus) keysBackToTheConsole();
+    return home;
+  };
+
+  const keysBackToTheConsole = (): void => {
+    if (deskSeen?.behind === undefined) port.focusConsole().catch(desktopRefused);
   };
 
   // Panes withdrawn one by one in the same moment leave as one act, so the set leaves as it
@@ -1821,23 +1895,35 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     returning: readonly Stand[],
     pacing: Pacing,
     intoPlace: boolean,
+    pressed?: Pressed,
   ): Promise<void> => {
-    const desk = await port.desk();
+    const desk = seatedAround(await port.desk(), pressed?.rect);
     const eased = drillsEasedBy(returning, desk);
     remark();
     const retreats = eased.flatMap((drill) => drill.retreats);
     const home = returning.filter((stand) => !retreats.some(({ child }) => child === stand));
     const leaves = inTurn(topFirst(home).map((stand) => stand.pane.id));
     const motion = options.motion();
-    const places = intoPlace ? placesOf(desk, home) : noPlaces;
+    const places =
+      pressed !== undefined
+        ? new Map(home.map((stand) => [stand.pane.id, pressed.rect] as const))
+        : intoPlace
+          ? placesOf(desk, home)
+          : noPlaces;
+    const consoleGoesHome =
+      noneStaysOut() && desk.behind === undefined && desk.ground === undefined;
     deskSeen = desk;
     const plans: Staging[] = playsWholeActs()
       ? [
           draftOf(desk, pacing, {
             lead: leadAmong(returning),
-            console: noneStaysOut() ? options.consoleSteps?.home() : undefined,
+            console: consoleGoesHome ? options.consoleSteps?.home() : undefined,
             leaving: [
-              ...home.flatMap((stand) => leaverOf(stand, intoPlace ? places : undefined)),
+              ...home.flatMap((stand) =>
+                pressed === undefined
+                  ? leaverOf(stand, intoPlace ? places : undefined)
+                  : leaverIntoThePress(stand, pressed),
+              ),
               ...retreats.flatMap(({ child, into }) => leaverInto(child, into)),
             ],
           }),
@@ -1871,6 +1957,18 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
 
   const leaverInto = (child: Stand, into: ScreenRect): Leaver[] =>
     child.at === undefined ? [] : [{ id: child.pane.id, from: child.at, origin: "pane", into }];
+
+  const leaverIntoThePress = (stand: Stand, { rect, rises }: Pressed): Leaver[] =>
+    stand.at === undefined
+      ? []
+      : [
+          {
+            id: stand.pane.id,
+            from: stand.at,
+            origin: rises === true ? "building" : "pressed",
+            into: rect,
+          },
+        ];
 
   const leadAmong = (cast: readonly Stand[]): SurfaceId | undefined =>
     cast.find((stand) => troupes.get(companyOf(stand) ?? "")?.lead === keyOfStand(stand))?.pane.id;
@@ -1958,7 +2056,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       .flatMap((key) => stands.get(key) ?? [])
       .filter((stand) => awaitsItsArrangement(stand) || stillGathering(stand));
     takenFromTheCompany(entering);
-    const standing = await deskNow();
+    const standing = await deskNow(asked.pressed?.rect);
     if (standing === undefined) {
       sentBackToTheRail(entering);
       return "desktop-refused";
@@ -1967,6 +2065,12 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const named = asked.keys
       .flatMap((key) => stands.get(key) ?? [])
       .filter((stand) => onStage(stand) || entering.includes(stand));
+    if (asked.onTop === true) {
+      liftedAboveEverything(
+        named,
+        named.filter((stand) => !entering.includes(stand)),
+      );
+    }
     const movable = named.filter(
       (stand) =>
         entering.includes(stand) || (stand.at !== undefined && !fillsADisplay(standing, stand.at)),
@@ -1977,23 +2081,24 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       free.find((stand) => stand.request.sending.leads === true);
     const inTheirOrder = leadFirst(free, lead);
     const mates = troupeMatesOf(free);
-    const apart = onStageNow()
+    const othersStanding = onStageNow()
       .filter((stand) => !free.includes(stand) && !mates.includes(stand))
       .flatMap(placeOf);
-    const dealing: Dealing = {
-      apart,
+    const dealingOn = (desk: Desk): Dealing => ({
+      apart: [...othersStanding, ...keptFree(desk)],
       over: asked.over,
       led: lead !== undefined,
       trades: tradesUnder(asked.relation),
-    };
+    });
     const seatingOn = (desk: Desk): Seating =>
       asked.instruction.kind === "written"
-        ? writtenOnto(desk, asked.instruction.seats, free, dealing)
-        : dealtAsManyAsFit(desk, asked.instruction, inTheirOrder, dealing);
+        ? writtenOnto(desk, asked.instruction.seats, free, dealingOn(desk))
+        : dealtAsManyAsFit(desk, asked.instruction, inTheirOrder, dealingOn(desk));
     const holdsThemAll = (candidate: Desk): boolean =>
       asked.instruction.kind === "written"
         ? stageBeside(candidate) !== undefined
-        : asItWasAsked(candidate, asked.instruction, inTheirOrder, dealing) !== undefined;
+        : asItWasAsked(candidate, asked.instruction, inTheirOrder, dealingOn(candidate)) !==
+          undefined;
     const desk =
       asked.over === "display" || free.length === 0
         ? standing
@@ -2004,7 +2109,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const leftOut = free.filter(
       (stand) => !seated.includes(stand) && (dealt || entering.includes(stand)),
     );
-    const aside = steppedAside(desk, seating.way, mates, apart);
+    const aside = steppedAside(desk, seating.way, mates, dealingOn(desk).apart);
     const letGo = seating.way !== undefined && drilling(seated);
     const byName = [...(asked.gestures ?? [])].flatMap(([key, name]) => {
       const stand = stands.get(key);
@@ -2052,6 +2157,19 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       said: seating.said,
       letGo,
     };
+  };
+
+  const liftedAboveEverything = (set: readonly Stand[], out: readonly Stand[]): void => {
+    for (const stand of set) stack = raised(stack, keyOfStand(stand));
+    const inOrder = stack.flatMap((key) => out.find((stand) => keyOfStand(stand) === key) ?? []);
+    if (inOrder.length === 0 || port.stack === undefined) return;
+    unlessTheyLeft(
+      inOrder,
+      port.stack(
+        inOrder.map((stand) => stand.pane.id),
+        true,
+      ),
+    );
   };
 
   const pointsAtIt = (lead: Stand, entering: readonly Stand[]): boolean =>
@@ -2189,16 +2307,21 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     return { way: { ...way, seats, arrives }, said };
   };
 
+  // Where the console steps aside for a set, it makes room for the set's first choice. Over the
+  // ground any deal the set would take will do, so a set gives up the town's foot only when it
+  // cannot stand above it at all, whether it was pressed on an item or on a place.
   const asItWasAsked = (
     desk: Desk,
     instruction: Extract<Instruction, { kind: "dealt" }>,
     arriving: readonly Stand[],
     dealing: Dealing,
-  ): Way | undefined =>
-    dealtOnto(desk, instruction.deals(arriving.length).slice(0, 1), arriving, {
+  ): Way | undefined => {
+    const deals = instruction.deals(arriving.length);
+    return dealtOnto(desk, desk.ground === undefined ? deals.slice(0, 1) : deals, arriving, {
       ...dealing,
       over: "room",
     });
+  };
 
   const dealtAsManyAsFit = (
     desk: Desk,
@@ -2492,6 +2615,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     hinting: () => hinting() !== undefined,
     send,
     recall,
+    takeIn,
     toggleSpread,
     deal,
     compose,
@@ -2505,6 +2629,13 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     endHints,
     focus,
     raise: raiseWithoutFocus,
+    lift: (keys) => {
+      const resting = keys.flatMap((key) => {
+        const stand = stands.get(key);
+        return stand !== undefined && restsOutside(stand) ? [stand] : [];
+      });
+      liftedAboveEverything(resting, resting);
+    },
     sendBehind,
     stepAcross: (key, direction) => reshaped(key, acrossTheGrid(direction)),
     stepSize: (key, step) => reshaped(key, alongTheSizes(step)),

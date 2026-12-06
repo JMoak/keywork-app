@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   type EditorOpened,
   type EditorTarget,
+  type ForegroundMoved,
   hostChannels,
   type KeybindingsReading,
   type KeybindingsWatch,
@@ -11,12 +12,14 @@ import {
   ptyChannels,
   type RelayEnd,
   type RelayHead,
+  type Stance,
   type Surroundings,
 } from "../shared/channels.ts";
 import { type ChunkQueue, chunkQueue } from "../shared/chunk-queue.ts";
 import { servesRendererPage } from "../shared/renderer-page.ts";
 import { companionHostPort } from "./companion-host.ts";
 import { isScreenSenderWindow, screenPort, startScreenSender } from "./screen.ts";
+import { smallSteadPort } from "./small-stead.ts";
 import { surfacesPort } from "./surfaces.ts";
 import { pushWornTheme } from "./worn-theme.ts";
 
@@ -136,6 +139,8 @@ function consoleHost() {
     servingOf: (path: string) => ipcRenderer.invoke(hostChannels.servingOf, path),
     stopServing: (path: string) => ipcRenderer.invoke(hostChannels.stopServing, path),
     closeWorkspace: (path: string) => ipcRenderer.invoke(hostChannels.closeWorkspace, path),
+    visitWorkspace: (path: string) => ipcRenderer.invoke(hostChannels.visitWorkspace, path),
+    leaveWorkspace: (path: string) => ipcRenderer.invoke(hostChannels.leaveWorkspace, path),
     listOpenWorkspaces: () => ipcRenderer.invoke(hostChannels.listOpenWorkspaces),
     switchWorkspace: (path: string) => ipcRenderer.invoke(hostChannels.switchWorkspace, path),
     onOpenWorkspacesChanged: subscribe(hostChannels.openWorkspacesChanged),
@@ -165,6 +170,14 @@ function consoleHost() {
     surroundings: {
       read: () => ipcRenderer.invoke(hostChannels.surroundings) as Promise<Surroundings>,
       onChange: subscribe<Surroundings>(hostChannels.surroundingsChanged),
+    },
+    stance: {
+      read: () => ipcRenderer.invoke(hostChannels.stance) as Promise<Stance>,
+      onChange: subscribe<Stance>(hostChannels.stanceChanged),
+    },
+    pauses: {
+      idleSeconds: () => ipcRenderer.invoke(hostChannels.idleSeconds) as Promise<number>,
+      onForegroundMoved: subscribe<ForegroundMoved>(hostChannels.foregroundMoved),
     },
     serverFetch: async (
       workspace: string,
@@ -203,6 +216,7 @@ else if (servesRendererPage(process.argv, location.href)) {
     companion: companionHostPort(ipcRenderer),
     screen: screenPort(ipcRenderer),
     surfaces: surfacesPort(ipcRenderer),
+    smallStead: smallSteadPort(ipcRenderer),
   });
   pushWornTheme(ipcRenderer);
 }

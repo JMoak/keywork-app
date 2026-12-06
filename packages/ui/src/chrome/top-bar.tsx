@@ -8,6 +8,8 @@ import "./top-bar.css";
 export interface TopBarProps {
   mode: TopBarMode;
   home: string | undefined;
+  // What the home mark does where it leads back home from a project; absent, it shows the town.
+  homeSays?: string | undefined;
   attention: StripLine | undefined;
   outside: number;
   keys: Pick<LiveKeys, "describeAll">;
@@ -24,7 +26,17 @@ export function TopBar(props: TopBarProps) {
       <nav class="kw-top-bar" aria-label="top bar" data-native-activation>
         <Show when={props.home}>
           {(name) => (
-            <button type="button" class="kw-top-bar-home" onClick={() => props.onHome()}>
+            <button
+              type="button"
+              class="kw-top-bar-home"
+              title={props.homeSays}
+              onClick={() => props.onHome()}
+            >
+              <Show when={props.homeSays !== undefined}>
+                <span class="kw-top-bar-back" aria-hidden="true">
+                  ‹{" "}
+                </span>
+              </Show>
               <span aria-hidden="true">◆</span> {name()}
             </button>
           )}

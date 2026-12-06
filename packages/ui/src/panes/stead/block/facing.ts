@@ -1,6 +1,7 @@
 import type { HabitatState } from "@keywork-app/habitat";
 import type { SteadPlace } from "@keywork-app/protocol";
 import { onCleanup } from "solid-js";
+import { pageUnseen } from "../../../host/page-shown.ts";
 import { reducedMotionActive } from "../painter.ts";
 import { type BlockWorldControls, wellShown } from "./block-world.tsx";
 import type { SteadPlaceBoard } from "./board.ts";
@@ -112,7 +113,7 @@ function bySharesShown(one: { share: number }, other: { share: number }): number
 
 function shownOnScreen(root: HTMLElement | undefined): boolean {
   if (root === undefined || !root.isConnected) return false;
-  if (root.ownerDocument.visibilityState === "hidden") return false;
+  if (pageUnseen(root)) return false;
   return root.getClientRects().length > 0;
 }
 

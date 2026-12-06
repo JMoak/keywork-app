@@ -31,13 +31,13 @@ export const companionSteadActionId = "companion.stead";
 
 export const companionSteadAction: AppAction = {
   chords: "leader shift+home",
-  help: "show the stead beside the companion, or put it away",
+  help: "turn the companion into the small panel, or the panel back into the companion",
   command: {
     name: "companion-stead",
-    label: "the stead beside the companion",
-    aliases: ["reveal-stead"],
+    label: "the companion and the small panel, one into the other",
+    aliases: ["reveal-stead", "turn-companion"],
     description:
-      "set the stead out beside the floating companion with its creature's plot under the cursor; again, or space or escape in the stead, puts it away",
+      "turn the floating companion into the stead's small panel where it stands; again, or c in the panel, turns it back",
   },
   invoke: (target) => target.toggleCompanionStead(),
 };

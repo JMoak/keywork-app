@@ -1,9 +1,12 @@
+import { keyworkProfile, steadProfile } from "@keywork-app/product";
 import { describe, expect, it } from "vitest";
 import type { FileSeams } from "./recents.ts";
 import {
   defaultWindowState,
+  firstWindowState,
   fitsAnyDisplay,
   frontDoorKey,
+  placeKeysOf,
   windowStateBook,
   windowStateKey,
 } from "./window-state.ts";
@@ -57,12 +60,38 @@ describe("windowStateBook", () => {
     );
     expect(await book.read("c:/work")).toEqual(defaultWindowState);
   });
+
+  it("opens the stead covering the work area the first time, and as he left it after", async () => {
+    const seams = memoryFiles();
+    const stead = windowStateBook("windows.json", seams, firstWindowState(steadProfile));
+    expect(await stead.read(frontDoorKey)).toEqual({ ...defaultWindowState, maximized: true });
+    await stead.write(frontDoorKey, { x: 40, y: 30, width: 1100, height: 760, maximized: false });
+    expect(await stead.read(frontDoorKey)).toMatchObject({ width: 1100, maximized: false });
+    expect(firstWindowState(keyworkProfile)).toEqual(defaultWindowState);
+  });
 });
 
 describe("windowStateKey", () => {
   it("folds slashes and case on Windows, and only slashes elsewhere", () => {
     expect(windowStateKey("C:\\Work\\App\\", "win32")).toBe("c:/work/app");
     expect(windowStateKey("/home/Me/app/", "linux")).toBe("/home/Me/app");
+  });
+});
+
+describe("whose place a console keeps", () => {
+  it("keeps home's place as home's when the console quits with a project open in it", async () => {
+    const book = windowStateBook("windows.json", memoryFiles(), firstWindowState(steadProfile));
+    const left = { x: 120, y: 80, width: 1200, height: 760, maximized: false };
+    const keys = placeKeysOf("C:\\Work\\Orchard", true, "win32");
+    expect(keys).toEqual([frontDoorKey, "c:/work/orchard"]);
+    for (const key of keys) await book.write(key, left);
+    expect(await book.read(frontDoorKey)).toEqual(left);
+    expect(placeKeysOf(undefined, true, "win32")).toEqual([frontDoorKey]);
+  });
+
+  it("keeps a console that opened on a workspace under that workspace alone", () => {
+    expect(placeKeysOf("C:\\Work\\Orchard", false, "win32")).toEqual(["c:/work/orchard"]);
+    expect(placeKeysOf(undefined, false, "linux")).toEqual([frontDoorKey]);
   });
 });
 

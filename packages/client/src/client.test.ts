@@ -143,6 +143,19 @@ describe("keyworkClient routes", () => {
     expect(calls[2]?.url).toBe("http://127.0.0.1:4770/sessions/s1/changes/file?path=src%2Fa+b.ts");
   });
 
+  it("asks for one delivery's changes by name on both changes routes", async () => {
+    const { calls, fetch } = recordingFetch(() =>
+      json(200, { baseline: "delivery d7", files: [] }),
+    );
+    const client = keyworkClient(ticket, { fetch });
+    await client.changes("s1", "d7");
+    await client.changedFile("s1", "plan.md", "d7");
+    expect(calls.map((call) => call.url)).toEqual([
+      "http://127.0.0.1:4770/sessions/s1/changes?delivery=d7",
+      "http://127.0.0.1:4770/sessions/s1/changes/file?path=plan.md&delivery=d7",
+    ]);
+  });
+
   it("raises a ServerRefusal carrying the server's detail", async () => {
     const { fetch } = recordingFetch((call) =>
       call.url.endsWith("/sessions")

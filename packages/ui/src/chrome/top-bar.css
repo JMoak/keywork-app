@@ -48,6 +48,9 @@
   justify-self: start;
   color: var(--kw-accent);
 }
+.kw-top-bar-back {
+  color: var(--kw-text-dim);
+}
 
 .kw-top-bar-middle {
   grid-column: 2;

@@ -112,8 +112,24 @@ export function namesAPath(ref: string): boolean {
 }
 
 function diffSpecOf(sessionId: string, ref: string): PaneSpec {
+  const served = changedFileRoute.exec(ref);
+  if (served !== null) {
+    const asked = new URLSearchParams(served[2]);
+    const path = asked.get("path");
+    const delivery = asked.get("delivery");
+    return {
+      kind: "diff",
+      sessionId: decodeURIComponent(served[1] ?? sessionId),
+      ...(path !== null && { path }),
+      ...(delivery !== null && { delivery }),
+    };
+  }
   return namesAPath(ref) ? { kind: "diff", sessionId, path: ref } : { kind: "diff", sessionId };
 }
+
+// Since contract 1.44 the engine plans a delivery's diff by the route that serves it:
+// `/sessions/<session>/changes/file?path=<path>&delivery=<id>`.
+const changedFileRoute = /^\/sessions\/([^/?]+)\/changes\/file\?(.*)$/;
 
 export function showsSubject(setting: Shown, spec: PaneSpec): boolean {
   const satellite = satelliteOf(setting);

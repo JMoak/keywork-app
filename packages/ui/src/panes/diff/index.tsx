@@ -1,7 +1,9 @@
 import {
   type ChangesState,
   changesByTurn,
+  changesSnapshot,
   countsOf,
+  emptyChangesState,
   type TurnGroup,
   verdictFor,
 } from "@keywork-app/client";
@@ -65,6 +67,7 @@ const diffSpec = z.object({
   kind: z.literal("diff"),
   sessionId: z.string().optional(),
   path: z.string().optional(),
+  delivery: z.string().optional(),
 });
 
 export type DiffSpec = z.output<typeof diffSpec>;
@@ -284,6 +287,31 @@ function SessionDiff(props: PaneProps<DiffSpec> & { sessionId: string }) {
 
 type LevelProps = PaneProps<DiffSpec> & { sessionId: string; verbs: TurnVerbs; trail: ReviewTrail };
 
+export const oneDeliveryScope = "this delivery's change";
+
+function scopeOf(props: LevelProps): DiffSpec & { sessionId: string } {
+  const { delivery } = props.spec;
+  return { kind: "diff", sessionId: props.sessionId, ...(delivery !== undefined && { delivery }) };
+}
+
+// A delivery's own files, read again whenever the session's listing settles; undefined for a
+// pane that shows the whole session.
+function changesOfOneDelivery(
+  props: LevelProps,
+  ofTheSession: () => ChangesState,
+): () => ChangesState | undefined {
+  const [read, setRead] = createSignal<ChangesState>();
+  createEffect(() => {
+    const { sessionId, delivery } = scopeOf(props);
+    if (delivery === undefined) return void setRead(undefined);
+    if (ofTheSession().stale) return;
+    void props.shell.store
+      .deliveryChanges(sessionId, delivery)
+      .then((reading) => setRead(changesSnapshot(untrack(read) ?? emptyChangesState, reading)));
+  });
+  return () => (props.spec.delivery === undefined ? undefined : (read() ?? emptyChangesState));
+}
+
 function turnVerb(action: string, verbs: TurnVerbs): void {
   if (action === "diff.undo") void verbs.undo();
   if (action === "diff.redo") void verbs.redo();
@@ -298,13 +326,15 @@ function answeringFirst(verbs: TurnVerbs, act: PaneActionHandler): PaneActionHan
 
 function FilesLevel(props: LevelProps) {
   const [cursor, setCursor] = createSignal(0);
-  const changes = () => props.shell.store.changes(props.sessionId);
+  const ofTheSession = () => props.shell.store.changes(props.sessionId);
+  const ofTheDelivery = changesOfOneDelivery(props, ofTheSession);
+  const changes = () => ofTheDelivery() ?? ofTheSession();
   const groups = createMemo((): TurnGroup[] => changesByTurn(changes().files));
   const files = createMemo((): ChangedPath[] => groups().flatMap((group) => [...group.files]));
   const lastFile = (): number => Math.max(files().length - 1, 0);
   const open = (file: ChangedPath | undefined): void => {
     if (file === undefined) return;
-    props.shell.rebind(props.id, { kind: "diff", sessionId: props.sessionId, path: file.path });
+    props.shell.rebind(props.id, { ...scopeOf(props), path: file.path });
   };
   const showFile = (file: ChangedPath | undefined): void => {
     if (file !== undefined) props.shell.openPane({ kind: "file", path: file.path });
@@ -323,7 +353,8 @@ function FilesLevel(props: LevelProps) {
       setCopied("nothing to copy · no changed file here");
       return;
     }
-    const reading = await props.shell.store.changedFile(props.sessionId, file.path);
+    const { sessionId, delivery } = scopeOf(props);
+    const reading = await props.shell.store.changedFile(sessionId, file.path, delivery);
     setCopied(await copiedPatchLine(props.shell.host, reading));
   };
 
@@ -367,6 +398,9 @@ function FilesLevel(props: LevelProps) {
     <section class="kw-diff" aria-label="changed files" tabIndex={-1} ref={root}>
       <TurnVerbRow verbs={props.verbs} keys={props.shell.keys} />
       <Show when={copied()}>{(line) => <p class="kw-diff-note">{line()}</p>}</Show>
+      <Show when={props.spec.delivery !== undefined}>
+        <p class="kw-diff-note">{oneDeliveryScope}</p>
+      </Show>
       <Show when={availabilityLine(changes())}>
         {(line) => <p class="kw-diff-unavailable">{line()}</p>}
       </Show>
@@ -441,8 +475,7 @@ function FileLevel(props: LevelProps & { path: string }) {
     () => root,
     () => props.focused && props.verbs.asking() === undefined && !talking(),
   );
-  const back = (): void =>
-    props.shell.rebind(props.id, { kind: "diff", sessionId: props.sessionId });
+  const back = (): void => props.shell.rebind(props.id, scopeOf(props));
   const sides = () => {
     const file = reading();
     if (file === undefined || typeof file === "string") return undefined;
@@ -461,7 +494,8 @@ function FileLevel(props: LevelProps & { path: string }) {
     return typeof file === "object" ? fileNote(file) : undefined;
   };
   const reread = (): void => {
-    void props.shell.store.changedFile(props.sessionId, props.path).then((fresh) => {
+    const { sessionId, delivery } = scopeOf(props);
+    void props.shell.store.changedFile(sessionId, props.path, delivery).then((fresh) => {
       const shown = untrack(reading);
       setReading(fresh);
       if (shown !== undefined && !sameReading(shown, fresh)) setSaid(changedNotice);
@@ -642,6 +676,9 @@ function FileLevel(props: LevelProps & { path: string }) {
           ‹ changes
         </button>
         <span class="kw-diff-head-path">{props.path}</span>
+        <Show when={props.spec.delivery !== undefined}>
+          <span class="kw-diff-head-facts">{oneDeliveryScope}</span>
+        </Show>
         <Show when={facts()}>{(line) => <span class="kw-diff-head-facts">{line()}</span>}</Show>
         <span class="kw-diff-head-hunks">{hunkWord(hunks().length)}</span>
         <span class="kw-diff-head-links">

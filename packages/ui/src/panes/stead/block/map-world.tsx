@@ -3,6 +3,7 @@ import {
   type Appearance,
   type ArtRect,
   type BlockPalette,
+  type BlockWorld,
   backdropOf,
   type Camera,
   drawList,
@@ -36,6 +37,7 @@ import {
   type Way,
 } from "@keywork-app/habitat/block";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { onConsoleShownChange, pageUnseen } from "../../../host/page-shown.ts";
 import type { Rect } from "../../../layout/index.ts";
 import { browserFieldHost, type FieldPicture, steadField } from "../field.ts";
 import {
@@ -73,6 +75,9 @@ export interface MapWorldProps {
   readonly focused: boolean;
   readonly creatures: number;
   readonly product: string;
+  // On a stage larger than the map's own room: the lands are drawn in the room, the sky across
+  // the whole stage.
+  readonly room?: Rect | undefined;
   readonly onControls?: ((controls: MapControls) => void) | undefined;
   readonly onPress: (land: Land) => void;
   readonly onLeft: () => void;
@@ -151,6 +156,26 @@ export function MapWorld(props: MapWorldProps) {
     palette?.key.startsWith(`${props.kit.id}|${appearance()}|`) ? palette : readTheme();
   const cache = textureCache(paletteNow);
 
+  const framedView = (world: BlockWorld, eye: number, corners: boolean, scale?: number): View => {
+    const { room } = props;
+    if (room === undefined) {
+      const whole = viewOf(world, size.width, size.height, eye, { corners });
+      return scale === undefined ? whole : { ...whole, scale };
+    }
+    const { dpr } = size;
+    const fits = viewOf(world, room.width * dpr, room.height * dpr, eye, { corners }).scale;
+    const at = scale ?? fits;
+    const toArt = dpr / at;
+    return viewOf(world, size.width, size.height, eye, {
+      corners,
+      scale: at,
+      offset: {
+        x: Math.round((room.x + room.width / 2 - size.width / dpr / 2) * toArt),
+        y: Math.round((room.y + room.height / 2 - size.height / dpr / 2) * toArt),
+      },
+    });
+  };
+
   const draw = (now: number, _tier: PowerTier): FieldPicture => {
     const reduced = reducedMotionActive();
     const look = props.look();
@@ -167,7 +192,7 @@ export function MapWorld(props: MapWorldProps) {
       if (reduced) journey = finished(journey);
       else return travel(journey, look, map, now);
     }
-    const view = viewOf(map.world, size.width, size.height, raisedEye, { corners: motion.corner });
+    const view = framedView(map.world, raisedEye, motion.corner);
     const camera = cameraAt(motion, now);
     if (arrival !== undefined && arrived(arrival, now)) arrival = undefined;
     if (!reduced) arrival = arriving(map, camera, view, now) ?? arrival;
@@ -195,12 +220,12 @@ export function MapWorld(props: MapWorldProps) {
   };
 
   const begun = (way: Way, look: TownLook, map: MapScene, now: number): Journey => {
-    const corners = { corners: look.motion.corner };
+    const corners = look.motion.corner;
     return {
       way,
       startedAt: now,
-      townScale: viewOf(look.world, size.width, size.height, look.motion.eye, corners).scale,
-      mapScale: viewOf(map.world, size.width, size.height, raisedEye, corners).scale,
+      townScale: framedView(look.world, look.motion.eye, corners).scale,
+      mapScale: framedView(map.world, raisedEye, corners).scale,
       townEye: look.motion.eye,
       arrival: arrivalOf(way, journeyRing, now, before),
     };
@@ -220,10 +245,8 @@ export function MapWorld(props: MapWorldProps) {
     }
     const colours = props.kit.colours[appearance()];
     const camera: Camera = { angle: cameraAt(motion, now).angle, eye: frame.eye };
-    const corners = { corners: motion.corner };
-    const scaled = (view: View): View => ({ ...view, scale: frame.scale });
-    const mapView = scaled(viewOf(map.world, size.width, size.height, frame.eye, corners));
-    const townView = scaled(viewOf(look.world, size.width, size.height, frame.eye, corners));
+    const mapView = framedView(map.world, frame.eye, motion.corner, frame.scale);
+    const townView = framedView(look.world, frame.eye, motion.corner, frame.scale);
     const onMap = projectorOf(map.world, camera, mapView);
     const onTown = projectorOf(look.world, camera, townView);
     const [mx, my] = onMap(0, 0, 0);
@@ -328,7 +351,7 @@ export function MapWorld(props: MapWorldProps) {
   const loop = steadField(
     browserFieldHost(() => stage),
     {
-      hidden: () => documentHidden(stage),
+      hidden: () => pageUnseen(stage),
       resting: () => !props.focused,
       lastInputAt: () => lastInputAt,
     },
@@ -401,6 +424,7 @@ export function MapWorld(props: MapWorldProps) {
       watchMedia(forcedColorsQuery, rethemed, stage),
       watchMedia(reducedMotionQuery, () => loop.request(), stage),
       stage === undefined ? () => undefined : watchSize(stage, () => loop.request()),
+      onConsoleShownChange(() => loop.request()),
     ];
     onCleanup(() => {
       for (const stop of stops) stop();
@@ -517,11 +541,4 @@ function sameLayout(one: Layout, other: Layout): boolean {
     }
   }
   return true;
-}
-
-function documentHidden(pane: Node | undefined): boolean {
-  return (
-    typeof document !== "undefined" &&
-    (pane?.ownerDocument ?? document).visibilityState === "hidden"
-  );
 }

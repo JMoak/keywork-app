@@ -1,6 +1,7 @@
 import { win32 } from "node:path";
 import {
   app,
+  BaseWindow,
   BrowserWindow,
   type BrowserWindowConstructorOptions,
   type Display,
@@ -20,7 +21,13 @@ import {
   plansArguments,
 } from "./helper.ts";
 import { framePacer, glideFrameMs, timerLatenessOn } from "./pacer.ts";
-import { type IpcPort, type ScreenPort, type SurfaceService, startSurfaces } from "./surfaces.ts";
+import {
+  type IpcPort,
+  type ScreenPort,
+  type StanceSense,
+  type SurfaceService,
+  startSurfaces,
+} from "./surfaces.ts";
 import {
   type ConsoleWindowLike,
   grabEvents,
@@ -40,6 +47,8 @@ export interface ElectronSurfaceSeams {
   ozonePlatform?: string | undefined;
   moverPath?: string | undefined;
   openMover?: ((path: string, withArguments?: readonly string[]) => HelperPipes) | undefined;
+  worksBehind?: boolean | undefined;
+  stance?: StanceSense | undefined;
 }
 
 export interface SurfaceDoor {
@@ -50,13 +59,17 @@ export interface SurfaceDoor {
 
 export interface ElectronSurfaces {
   door: SurfaceDoor;
+  standingChanged(): void;
   dispose(): void;
 }
 
 export function startElectronSurfaces(seams: ElectronSurfaceSeams): ElectronSurfaces {
   const helper = moverHelper(seams);
+  const owner = panesOwner(seams);
   const service = startSurfaces({
     childrenRideWithParent: seams.platform === "darwin",
+    panesStandAlone: owner.standsAlone,
+    stance: seams.stance,
     screen: electronScreen(),
     consoles: { of: (sender) => consoleShowing(webContents.fromId(sender.id)) },
     ipc: electronIpc(),
@@ -78,13 +91,51 @@ export function startElectronSurfaces(seams: ElectronSurfaceSeams): ElectronSurf
     helper,
   });
   return {
-    door: surfaceDoor(seams, service),
+    door: surfaceDoor(seams, service, owner),
+    standingChanged: () => service.standingChanged(),
     dispose: () => {
       service.dispose();
       helper?.close();
+      owner.dispose();
     },
   };
 }
+
+interface PanesOwner {
+  readonly standsAlone: boolean;
+  of(console: BrowserWindow): BaseWindow;
+  dispose(): void;
+}
+
+// On Windows a window owned by another hides when its owner is minimised and is destroyed with
+// it, so where the app works behind other work its panes are owned by a window that is never
+// shown, which also keeps them off the taskbar. Elsewhere they stay the console's: an X11 window
+// manager may stack a window transient for an unmapped one anywhere, and macOS orders a child
+// window out with a parent that is not on screen.
+function panesOwner(seams: ElectronSurfaceSeams): PanesOwner {
+  const standsAlone = seams.worksBehind === true && seams.platform === "win32";
+  let hidden: BaseWindow | undefined;
+  return {
+    standsAlone,
+    of: (console) => {
+      if (!standsAlone) return console;
+      if (hidden === undefined || hidden.isDestroyed()) hidden = new BaseWindow(neverShown);
+      return hidden;
+    },
+    dispose: () => {
+      if (hidden !== undefined && !hidden.isDestroyed()) hidden.destroy();
+    },
+  };
+}
+
+const neverShown = {
+  show: false,
+  frame: false,
+  skipTaskbar: true,
+  focusable: false,
+  width: 1,
+  height: 1,
+} as const;
 
 export function placesWindows(seams: ElectronSurfaceSeams): boolean {
   return floatsNatively(
@@ -98,7 +149,7 @@ export function placesWindows(seams: ElectronSurfaceSeams): boolean {
 }
 
 // The helper is a Win32 program, named by an absolute path so that nothing on the search path
-// can stand in for it.
+// can stand in for it. One that is lost later is started again the way it was started here.
 function moverHelper(seams: ElectronSurfaceSeams): PanesHelper | undefined {
   const path = seams.moverPath;
   if (seams.platform !== "win32" || path === undefined || !win32.isAbsolute(path)) return undefined;
@@ -109,20 +160,25 @@ function moverHelper(seams: ElectronSurfaceSeams): PanesHelper | undefined {
       process.pid,
       (news) => console.warn(news),
       () => open(path),
+      () => open(path, plansArguments),
     );
   } catch {
     return undefined;
   }
 }
 
-function surfaceDoor(seams: ElectronSurfaceSeams, service: SurfaceService): SurfaceDoor {
+function surfaceDoor(
+  seams: ElectronSurfaceSeams,
+  service: SurfaceService,
+  owner: PanesOwner,
+): SurfaceDoor {
   return {
     windowOptions: (opener) => {
-      const parent = BrowserWindow.fromWebContents(opener);
-      if (parent === null || !placesWindows(seams)) return undefined;
+      const console = BrowserWindow.fromWebContents(opener);
+      if (console === null || !placesWindows(seams)) return undefined;
       return {
         ...surfaceWindowOptions({
-          parent,
+          parent: owner.of(console),
           backdrop: service.backdrop() ?? seams.backdrop,
           title: app.getName(),
         }),
@@ -162,6 +218,8 @@ function consoleLike(window: BrowserWindow): ConsoleWindowLike {
     contentBounds: () => window.getContentBounds(),
     isMaximized: () => window.isMaximized(),
     isMinimized: () => window.isMinimized(),
+    isVisible: () => window.isVisible(),
+    isFocused: () => window.isFocused(),
     setBounds: (bounds) => window.setBounds(bounds),
     maximize: () => window.maximize(),
     unmaximize: () => window.unmaximize(),
@@ -177,6 +235,7 @@ function consoleLike(window: BrowserWindow): ConsoleWindowLike {
     on: (signal, listener) => {
       if (signal === "reframed") onEach(window, reframeEvents, listener);
       else if (signal === "grabbed") onEach(window, grabEvents, listener);
+      else if (signal === "focused") onEach(window, ["focus"], listener);
       else if (signal === "unloaded") onEach(contents, unloadEvents, listener);
       else window.on("closed", listener);
     },
@@ -191,6 +250,8 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
     nativeHandle: () => handleOf(window),
     sourceId: () => window.getMediaSourceId(),
     moveAbove: (sourceId) => window.moveAbove(sourceId),
+    moveTop: () => window.moveTop(),
+    setAlwaysOnTop: (on) => window.setAlwaysOnTop(on),
     getBounds: () => window.getBounds(),
     setBounds: (bounds) => window.setBounds(bounds),
     setPosition: (x, y) => window.setPosition(x, y),
@@ -200,6 +261,7 @@ function surfaceLike(window: BrowserWindow, platform: NodeJS.Platform): SurfaceW
     ...surfaceVisibility(window, platform),
     drawnAfterResize: (since) => drawnAfterResize(contents, since),
     focus: () => window.focus(),
+    isFocused: () => window.isFocused(),
     isVisible: () => window.isVisible(),
     isMaximized: () => window.isMaximized(),
     isDestroyed: () => window.isDestroyed(),

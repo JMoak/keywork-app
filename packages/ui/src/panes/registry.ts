@@ -5,6 +5,7 @@ import type { z } from "zod";
 import type { TitleBot } from "../chrome/identity.ts";
 import type { LifecycleState } from "../chrome/pane-frame.tsx";
 import type { CompanionController } from "../companion/floating.ts";
+import type { FeedItems } from "../feed/index.ts";
 import type { HostPort } from "../host/port.ts";
 import type { ContextLevel } from "../instruments/context.ts";
 import type { BindingSpec } from "../keys/keymap.ts";
@@ -17,6 +18,13 @@ import type { NeedsYouItem } from "../shell/needs-you.ts";
 import type { Reveal } from "../shell/needs-you-jumps.ts";
 import type { NeedsYouQueue } from "../shell/needs-you-queue.ts";
 import type { KeeperNotifications } from "../shell/notifications.ts";
+import type {
+  SetBroughtForward,
+  SetOutAs,
+  SetPressed,
+  SetTakenAs,
+  SetTakenIn,
+} from "../shell/pressed-sets.ts";
 import type { QuietPosture } from "../shell/quiet.ts";
 import type { ServerStanding } from "../shell/server-standing.ts";
 import type { SessionReads } from "../shell/session-reads.ts";
@@ -26,6 +34,7 @@ import type { Attire, Outfit } from "../theme/attire.ts";
 import type { Wardrobe } from "../theme/wardrobe.ts";
 import type { CreatureNames } from "./creature/names.ts";
 import type { SteadPlaceBoard } from "./stead/block/board.ts";
+import type { TownGround } from "./stead/ground.tsx";
 import type { SteadHomeScope } from "./stead/home-scope.ts";
 
 export type PaneHome = "main" | DockSide;
@@ -184,9 +193,14 @@ export interface ShellSeams {
   openPane<Spec extends PaneSpecBase>(spec: Spec): void;
   setOut?<Spec extends PaneSpecBase>(spec: Spec, place: SteadPlace): void;
   setOutTogether?(specs: readonly PaneSpecBase[], place: SteadPlace): void;
+  setOutSet?(set: SetPressed<PaneSpecBase>): Promise<SetOutAs>;
+  takeInSet?(set: SetTakenIn<PaneSpecBase>): Promise<SetTakenAs>;
+  bringSetForward?(set: SetBroughtForward<PaneSpecBase>): boolean;
+  readonly feedItems?: FeedItems | undefined;
   bringForward?(place: SteadPlace): boolean;
   keysToTheStead?(): void;
   readonly steadPlaces?: SteadPlaceBoard | undefined;
+  ground?(): TownGround | undefined;
   openFromSetting?(settingId: string, what: SettingSubject): void;
   shellOfSetting?(settingId: string): ShellSeams;
   closePane?(paneId: PaneId): void;

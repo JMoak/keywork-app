@@ -43,12 +43,34 @@ export interface DeskDisplay {
   readonly scaleFactor: number;
 }
 
+// While the stead stands behind the keeper's other work. The rectangles kept free are what stands
+// for the app there, the companion or the small stead, and no pane is seated over them.
+export interface Behind {
+  readonly keepFree: readonly ScreenRect[];
+}
+
+// While the console is the ground of the screen, panes stand over its own window. The page lays
+// this over the desk it is told; the host never sends it.
+export interface OverTheGround {
+  readonly window: ScreenRect;
+  readonly keepFree: readonly ScreenRect[];
+  readonly sizedBy: ScreenRect;
+  readonly foot?: TownFoot | undefined;
+}
+
+export interface TownFoot {
+  readonly town: ScreenRect;
+  readonly over: ScreenRect;
+}
+
 export interface Desk {
   readonly console: ScreenRect;
   readonly consoleMaximized: boolean;
   readonly workArea: ScreenRect;
   readonly displays: readonly DeskDisplay[];
   readonly cursor: ScreenPoint;
+  readonly behind?: Behind | undefined;
+  readonly ground?: OverTheGround | undefined;
 }
 
 export interface SurfaceShow {
@@ -61,11 +83,19 @@ export interface SurfaceShow {
   readonly title: string;
   // The colour of the window's own frame as #rrggbb, where the desktop draws one; none when absent.
   readonly frame?: string | undefined;
+  // Above every other window, other apps' included, without taking the keyboard.
+  readonly onTop?: boolean | undefined;
 }
 
 export interface SurfaceMove {
   readonly id: SurfaceId;
   readonly bounds: ScreenRect;
+}
+
+// A restacking: the panes bottom to top, and whether they go above every other window.
+export interface Restack {
+  readonly bottomToTop: readonly SurfaceId[];
+  readonly onTop?: boolean | undefined;
 }
 
 export interface Glide {
@@ -177,10 +207,12 @@ export interface Act {
   readonly console?: ConsolePart | undefined;
 }
 
-// What the host can do with an act: play it whole on its own clock, and draw a pane scaled.
+// What the host can do with an act: play it whole on its own clock, draw a pane scaled, and
+// carry an act's windows above every other window for the journey.
 export interface Stagecraft {
   readonly wholeActs: boolean;
   readonly scaled: boolean;
+  readonly above?: boolean | undefined;
 }
 
 export const noStagecraft: Stagecraft = { wholeActs: false, scaled: false };
@@ -227,7 +259,7 @@ export interface SurfacesPort {
   onCraftChanged?(listener: (craft: Stagecraft) => void): () => void;
   focus(id: SurfaceId): Promise<void>;
   focusConsole(): Promise<void>;
-  stack?(bottomToTop: readonly SurfaceId[]): Promise<void>;
+  stack?(bottomToTop: readonly SurfaceId[], onTop?: boolean): Promise<void>;
   frame?(id: SurfaceId, frame: string | undefined): Promise<void>;
   moveConsole?(move: ConsoleMove): Promise<ConsoleMoved>;
   onLeaving?(listener: () => void): () => void;

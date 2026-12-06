@@ -26,6 +26,8 @@ export interface TeamStripHost {
 
 export interface TeamStripProps {
   team: TeamSnapshot;
+  // Whether the egg, which hatches a creature, stands at the end of the team.
+  egg?: boolean | undefined;
   current: string | undefined;
   scale: number;
   still: boolean;
@@ -86,8 +88,14 @@ export function TeamStrip(props: TeamStripProps) {
   const pitch = () => props.team.pitch;
   const shown = () => hovered() ?? focused();
   const shownMember = () => members().find((member) => member.slug === shown());
-  const keys = createMemo(() => [...members().map((member) => member.slug), eggKey]);
-  const reach = () => stripTexels(Math.min(members().length, cellsShown), pitch()) * texel();
+  const egg = () => props.egg !== false;
+  const keys = createMemo(() => [
+    ...members().map((member) => member.slug),
+    ...(egg() ? [eggKey] : []),
+  ]);
+  const reach = () =>
+    (stripTexels(Math.min(members().length, cellsShown), pitch()) - (egg() ? 0 : eggCell)) *
+    texel();
   const span = () => stripTexels(members().length, pitch()) * texel();
   const overflows = () => members().length > cellsShown;
   const palette = createMemo(() =>
@@ -309,6 +317,7 @@ export function TeamStrip(props: TeamStripProps) {
       <div
         ref={row}
         class="kw-team-row"
+        data-no-egg={egg() ? undefined : ""}
         data-more-before={overflows() && scrolled() > 0 ? "" : undefined}
         data-more-after={overflows() && scrolled() + reach() < span() - 1 ? "" : undefined}
         style={{ width: `${reach()}px`, height: `${teamRows * texel()}px` }}
@@ -345,25 +354,27 @@ export function TeamStrip(props: TeamStripProps) {
             />
           )}
         </For>
-        <button
-          type="button"
-          class="kw-team-figure"
-          data-hit
-          data-team-key={eggKey}
-          data-cursor={focused() === eggKey ? "" : undefined}
-          aria-label={eggWords}
-          tabIndex={roving() === eggKey ? 0 : -1}
-          style={{
-            left: `${members().length * pitch() * texel()}px`,
-            width: `${eggCell * texel()}px`,
-          }}
-          onClick={() => props.onHatch()}
-          onPointerEnter={() => setHovered(eggKey)}
-          onFocus={() => {
-            setCursor(eggKey);
-            setFocused(eggKey);
-          }}
-        />
+        <Show when={egg()}>
+          <button
+            type="button"
+            class="kw-team-figure"
+            data-hit
+            data-team-key={eggKey}
+            data-cursor={focused() === eggKey ? "" : undefined}
+            aria-label={eggWords}
+            tabIndex={roving() === eggKey ? 0 : -1}
+            style={{
+              left: `${members().length * pitch() * texel()}px`,
+              width: `${eggCell * texel()}px`,
+            }}
+            onClick={() => props.onHatch()}
+            onPointerEnter={() => setHovered(eggKey)}
+            onFocus={() => {
+              setCursor(eggKey);
+              setFocused(eggKey);
+            }}
+          />
+        </Show>
       </div>
     </fieldset>
   );

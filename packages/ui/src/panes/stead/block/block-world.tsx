@@ -1,6 +1,7 @@
 import type { HabitatState, PowerTier, StepContext } from "@keywork-app/habitat";
 import {
   type Appearance,
+  type ArtOffset,
   type ArtRect,
   aspectShown,
   axesOf,
@@ -44,7 +45,9 @@ import {
   type Temperament,
   type BlockWorld as Town,
   type TownChange,
+  type TownExtent,
   tickMs,
+  townExtent,
   townMargin,
   type View,
   viewOf,
@@ -63,6 +66,7 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import { onConsoleShownChange, pageUnseen } from "../../../host/page-shown.ts";
 import type { Rect } from "../../../layout/index.ts";
 import { inWindowOf, nothing } from "../../../surfaces/runtime/realm.ts";
 import { browserFieldHost, type FieldPicture, steadField } from "../field.ts";
@@ -127,6 +131,10 @@ export interface BlockWorldProps {
   readonly held?: SteadPlace | undefined;
   readonly keepClear?: readonly Rect[] | undefined;
   readonly label?: string | undefined;
+  readonly framing?: ((fit: StageFit) => StageFraming) | undefined;
+  readonly cardsWithin?: Rect | undefined;
+  readonly figureMoves?: ((now: number) => ReadonlyMap<string, ArtOffset>) | undefined;
+  readonly idleStepMs?: number | undefined;
   readonly children?: JSX.Element;
   readonly onPick?: ((hit: Hit) => void) | undefined;
   readonly onHover?: ((hit: Hit | undefined) => void) | undefined;
@@ -153,6 +161,24 @@ export interface StageSize {
   readonly width: number;
   readonly height: number;
   readonly foot: number;
+}
+
+// What a stage drawing the town small weighs: the town's whole extent at one device pixel per art
+// unit, seen from the side it faces, the room it has in CSS pixels, and the display's own pixel
+// ratio.
+export interface StageFit {
+  readonly extent: TownExtent;
+  readonly width: number;
+  readonly height: number;
+  readonly dpr: number;
+}
+
+// How such a stage frames the town: whole device pixels per art unit, how far from the middle of
+// the stage the town is drawn, in art units, and whether that is still gliding somewhere.
+export interface StageFraming {
+  readonly scale: number;
+  readonly offset: ArtOffset;
+  readonly gliding: boolean;
 }
 
 export interface TownLook {
@@ -208,8 +234,8 @@ export function samePicture(a: Picture | undefined, b: Picture): boolean {
   );
 }
 
-export function tickAt(now: number, reduced: boolean): number {
-  return reduced ? 0 : Math.floor(now / tickMs);
+export function tickAt(now: number, reduced: boolean, stepMs: number = tickMs): number {
+  return reduced ? 0 : Math.floor(now / stepMs);
 }
 
 export function placeOnStage(
@@ -331,7 +357,7 @@ export function BlockWorld(props: BlockWorldProps) {
   const cache = textureCache(paletteNow);
 
   const herdContext = (tier: PowerTier, reduced: boolean): StepContext => ({
-    visible: !props.hidden && !documentHidden(stage),
+    visible: !props.hidden && !pageUnseen(stage),
     focused: props.focused,
     fullscreen: false,
     doNotDisturb: props.quiet === "do-not-disturb",
@@ -360,14 +386,26 @@ export function BlockWorld(props: BlockWorldProps) {
     motion = settled(lifted(motion, eyeWanted(), now, reduced), now);
     const world = scene().world;
     const colours = props.kit.colours[appearance()];
-    const tick = tickAt(now, reduced);
-    if (stage !== undefined) {
-      size = deviceSizeOf(stage.clientWidth, stage.clientHeight, devicePixelRatioOf(stage));
-    }
-    const kept = Math.min(size.height - 1, Math.round(footRoom() * size.dpr));
-    const view = viewOf(world, size.width, size.height - kept, motion.eye, {
+    const idleStepMs = props.idleStepMs ?? tickMs;
+    const tick = tickAt(now, reduced, idleStepMs);
+    const foot = footRoom();
+    const framing = {
       corners: motion.corner,
-      margin: kept > 0 ? townMargin / 2 : townMargin,
+      margin: foot > 0 ? townMargin / 2 : townMargin,
+      tight: props.framing === undefined ? undefined : motion.quarter,
+    };
+    let framed: StageFraming | undefined;
+    if (stage !== undefined) {
+      const dpr = devicePixelRatioOf(stage);
+      const fit = { width: stage.clientWidth, height: stage.clientHeight - foot, dpr };
+      framed = props.framing?.({ ...fit, extent: townExtent(world, motion.eye, framing) });
+      size = deviceSizeOf(stage.clientWidth, stage.clientHeight, dpr);
+    }
+    const kept = Math.min(size.height - 1, Math.round(foot * size.dpr));
+    const view = viewOf(world, size.width, size.height - kept, motion.eye, {
+      ...framing,
+      scale: framed?.scale,
+      offset: framed?.offset,
     });
     const camera = cameraAt(motion, now);
     if (arrival !== undefined && arrived(arrival, now)) {
@@ -377,11 +415,15 @@ export function BlockWorld(props: BlockWorldProps) {
     arrival = reduced ? undefined : (arriving(world, camera, view, now) ?? arrival);
     const rest = restCamera(motion.quarter, motion.eye, motion.corner);
     const town = troupe.town(world, now, reduced);
-    const list = drawList(town, camera, view, tick, colours.haze, {
-      standing: troupe.standing(town, rest, now, reduced),
-      lifts:
-        arrival === undefined ? undefined : risingCells(arrival.change, now - arrival.startedAt),
-    });
+    const figuresMoving = reduced ? undefined : props.figureMoves?.(now);
+    const list = withFiguresMoved(
+      drawList(town, camera, view, tick, colours.haze, {
+        standing: troupe.standing(town, rest, now, reduced),
+        lifts:
+          arrival === undefined ? undefined : risingCells(arrival.change, now - arrival.startedAt),
+      }),
+      figuresMoving,
+    );
     const picture: Picture = {
       list,
       backdrop: backdropOf(colours, view),
@@ -392,9 +434,14 @@ export function BlockWorld(props: BlockWorldProps) {
     paintedIn = paletteNow().key;
     welcome(world);
     if (!paintedOnce()) setPaintedOnce(true);
-    const turning = moving(motion, now) || troupe.walking() || arrival !== undefined;
+    const turning =
+      moving(motion, now) ||
+      troupe.walking() ||
+      arrival !== undefined ||
+      framed?.gliding === true ||
+      (figuresMoving?.size ?? 0) > 0;
     const alive = !reduced && (moves(world) || picture.lights.length > 0);
-    const ticking = turning ? now : alive ? (tick + 1) * tickMs : undefined;
+    const ticking = turning ? now : alive ? (tick + 1) * idleStepMs : undefined;
     return { nextWakeAt: earliest(ticking, herd.nextThoughtAt()), still: !turning && !alive };
   };
 
@@ -468,7 +515,7 @@ export function BlockWorld(props: BlockWorldProps) {
   const loop = steadField(
     browserFieldHost(() => stage),
     {
-      hidden: () => props.hidden || documentHidden(stage),
+      hidden: () => props.hidden || pageUnseen(stage),
       resting: () => !props.focused,
       lastInputAt: () => lastInputAt,
     },
@@ -503,7 +550,7 @@ export function BlockWorld(props: BlockWorldProps) {
     return [...rects.values()].map((art) => scaled(art, cssPerArt));
   };
   const onPage = (place: SteadPlace): Rect | undefined => {
-    if (stage === undefined || props.hidden || documentHidden(stage)) return undefined;
+    if (stage === undefined || props.hidden || pageUnseen(stage)) return undefined;
     if (stage.ownerDocument !== document) return undefined;
     const within = onStage(place);
     if (within === undefined) return undefined;
@@ -550,7 +597,7 @@ export function BlockWorld(props: BlockWorldProps) {
     figureOnStage,
     markOnStage,
     townOnStage,
-    stageSize: () => ({ width: layout().width, height: layout().height, foot: layout().foot }),
+    stageSize: () => roomForCards(layout(), props.cardsWithin),
     side,
     shownFrom,
     turning,
@@ -558,7 +605,11 @@ export function BlockWorld(props: BlockWorldProps) {
     look: () => ({ world: scene().world, motion }),
   });
 
-  const cardStage = createMemo(() => ({ ...layout(), taken: props.keepClear }));
+  const cardStage = createMemo(() => ({
+    ...layout(),
+    ...roomForCards(layout(), props.cardsWithin),
+    taken: props.keepClear,
+  }));
   const carded = createMemo((): Carded | undefined => {
     const pointed = pointedAt();
     const place = pointed?.kind === "project" ? pointed : props.held;
@@ -604,7 +655,7 @@ export function BlockWorld(props: BlockWorldProps) {
       props.board?.stand({ onPage }) ?? nothing,
     ];
     const refresh = setInterval(() => {
-      if (!props.hidden && !documentHidden(stage)) setRefreshedAt(Date.now());
+      if (!props.hidden && !pageUnseen(stage)) setRefreshedAt(Date.now());
     }, sceneRefreshMs);
     onCleanup(() => {
       clearInterval(refresh);
@@ -612,9 +663,18 @@ export function BlockWorld(props: BlockWorldProps) {
     });
   });
   createEffect(
-    on([scene, () => props.hidden, () => props.focused, () => props.held], () => loop.request(), {
-      defer: true,
-    }),
+    on(
+      [
+        scene,
+        () => props.hidden,
+        () => props.focused,
+        () => props.held,
+        () => props.framing,
+        () => props.figureMoves,
+      ],
+      () => loop.request(),
+      { defer: true },
+    ),
   );
   createEffect(on([() => props.kit, () => props.light], rethemed, { defer: true }));
   createEffect(
@@ -692,6 +752,16 @@ export function BlockWorld(props: BlockWorldProps) {
   );
 }
 
+// A town drawn as the ground of a larger stage keeps its cards in the room it has to itself.
+function roomForCards(stage: StageSize, within: Rect | undefined): StageSize {
+  if (within === undefined) return { width: stage.width, height: stage.height, foot: stage.foot };
+  return {
+    width: Math.min(stage.width, within.x + within.width),
+    height: Math.min(stage.height, within.y + within.height),
+    foot: stage.foot,
+  };
+}
+
 const welcomed = new Set<string>();
 
 function unwelcomed(world: HabitatState, now: number): string[] {
@@ -759,12 +829,32 @@ function buildingsOf(
   return residents.reduce((sum, resident) => sum + (projects?.[resident.slug]?.length ?? 0), 0);
 }
 
+// A creature's figure giving a small move: its pictures drawn that far from where it stands.
+function withFiguresMoved(
+  list: DrawList,
+  moved: ReadonlyMap<string, ArtOffset> | undefined,
+): DrawList {
+  if (moved === undefined || moved.size === 0) return list;
+  return {
+    ...list,
+    quads: list.quads.map((quad) => {
+      const target = quad.hit?.target;
+      const by = target?.kind === "creature" ? moved.get(target.creature) : undefined;
+      if (by === undefined) return quad;
+      const [a, b, c, d, e, f] = quad.matrix;
+      return { ...quad, matrix: [a, b, c, d, e + by.x, f + by.y] as const };
+    }),
+  };
+}
+
 function sameView(one: View | undefined, other: View): boolean {
   return (
     one !== undefined &&
     one.scale === other.scale &&
     one.width === other.width &&
-    one.height === other.height
+    one.height === other.height &&
+    one.offset?.x === other.offset?.x &&
+    one.offset?.y === other.offset?.y
   );
 }
 
@@ -816,16 +906,14 @@ function sameHit(a: Hit | undefined, b: Hit | undefined): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function documentHidden(pane: Node | undefined): boolean {
-  return (
-    typeof document !== "undefined" &&
-    (pane?.ownerDocument ?? document).visibilityState === "hidden"
-  );
-}
-
 function watchVisibility(pane: Node | undefined, react: () => void): () => void {
-  return inWindowOf(pane ?? document, (realm) => {
+  const stopConsole = onConsoleShownChange(react);
+  const stopPage = inWindowOf(pane ?? document, (realm) => {
     realm.document.addEventListener("visibilitychange", react);
     return () => realm.document.removeEventListener("visibilitychange", react);
   });
+  return () => {
+    stopConsole();
+    stopPage();
+  };
 }

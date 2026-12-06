@@ -1,0 +1,90 @@
+.kw-talk-line {
+  --kw-talk-who: var(--kw-text-dim);
+  --kw-talk-tail-at: 50%;
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px 0 9px;
+  border-radius: 9px;
+  background: var(--kw-background);
+  color: var(--kw-text);
+  box-shadow:
+    0 0 0 1.5px var(--kw-border-focus),
+    0 6px 18px color-mix(in srgb, var(--kw-terminal-black) 22%, transparent);
+  cursor: text;
+  animation: kw-talk-line-opens 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.kw-talk-line::after {
+  content: "";
+  position: absolute;
+  left: var(--kw-talk-tail-at);
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: var(--kw-background);
+  rotate: 45deg;
+}
+
+.kw-talk-line[data-tail="below"]::after {
+  bottom: -4.5px;
+  box-shadow: 1.5px 1.5px 0 0 var(--kw-border-focus);
+}
+
+.kw-talk-line[data-tail="above"]::after {
+  top: -4.5px;
+  box-shadow: -1.5px -1.5px 0 0 var(--kw-border-focus);
+}
+
+.kw-talk-line:not([data-tail])::after {
+  display: none;
+}
+
+.kw-talk-line-who {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--kw-talk-who);
+}
+
+.kw-talk-line-words {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  caret-color: var(--kw-border-focus);
+  font-family: var(--kw-font-prose);
+  font-size: 0.875rem;
+  line-height: 1.3;
+  user-select: text;
+}
+
+@keyframes kw-talk-line-opens {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kw-talk-line {
+    animation-duration: 1ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .kw-talk-line {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: 0 0 0 2px Highlight;
+  }
+}

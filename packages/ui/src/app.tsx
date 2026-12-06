@@ -8,12 +8,29 @@ import {
 } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import type { SteadPlace, WorkspaceView as WorkspaceReading } from "@keywork-app/protocol";
-import { type Accessor, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import {
+  type Accessor,
+  createSignal,
+  ErrorBoundary,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from "solid-js";
 import { AppFaultCard, createAppFault } from "./chrome/app-fault.tsx";
 import { ProductProvider, useProductProfile } from "./chrome/product.ts";
 import { sessionName } from "./chrome/session-name.ts";
+import { tellTheEngineWhereTheSteadStands } from "./feed/front.ts";
+import { createFeedStore, type FeedStore } from "./feed/store.ts";
 import { reportNeedsYou } from "./host/needs-you-report.ts";
-import { describeFailure, type HostPort, type OpenedWorkspace } from "./host/port.ts";
+import { followConsoleShown } from "./host/page-shown.ts";
+import {
+  describeFailure,
+  type HostPort,
+  type OpenedWorkspace,
+  type StancePort,
+} from "./host/port.ts";
 import { hostFetch } from "./host/transport.ts";
 import { type PaneSpec, parsePaneSpec } from "./panes/index.ts";
 import type { PaneSpecBase, ShellSeams } from "./panes/registry.ts";
@@ -73,11 +90,13 @@ interface Connection {
   readonly client: ConsoleClient;
   readonly feed: ServerFeed;
   readonly store: SessionStore;
+  readonly feedItems: FeedStore;
   readonly trust?: TrustFlow;
   identity: Accessor<WorkspaceReading | undefined>;
   opened: Accessor<OpenedWorkspace>;
   standing: Accessor<ServerStanding>;
   mark(standing: ServerStanding): void;
+  keepWatch(): void;
   regain(opened: OpenedWorkspace): void;
   close(): void;
 }
@@ -96,6 +115,8 @@ function ConnectedApp(props: AppProps) {
   const [opening, setOpening] = createSignal<string>();
   const [failure, setFailure] = createSignal<OpenFailureView>();
   const [homeFailure, setHomeFailure] = createSignal<string>();
+  const [visited, setVisited] = createSignal<readonly Connection[]>([]);
+  const visiting = new Map<string, Promise<Connection | undefined>>();
   const active = () => project() ?? (startsAtHome ? home() : undefined);
   const connect =
     props.connect ?? ((host: HostPort, path: string) => keyworkClientOver(hostFetch(host, path)));
@@ -105,14 +126,66 @@ function ConnectedApp(props: AppProps) {
   let newestOpen = 0;
   let lastRequestedProject: string | undefined;
 
-  const liveFor = (path: string): Connection | undefined => {
-    const focused = project();
-    if (focused?.opened().workspace === path) return focused;
-    const resident = home();
-    return resident?.opened().workspace === path ? resident : undefined;
+  const liveFor = (path: string): Connection | undefined =>
+    [project(), home(), ...visited()].find((each) => each?.opened().workspace === path);
+
+  const withIdentity = (identity: string): Connection | undefined =>
+    [project(), home(), ...visited()].find((each) => each?.identity()?.identity === identity);
+
+  const reachProject = async (identity: string): Promise<Connection | undefined> => {
+    const sites = await home()
+      ?.client.creatureWorksites()
+      .catch(() => undefined);
+    const root = Array.isArray(sites)
+      ? sites.find((site) => site.project === identity)?.root
+      : undefined;
+    if (root === undefined || disposed) return undefined;
+    const result =
+      props.host.visitWorkspace === undefined
+        ? await props.host.openWorkspace(root)
+        : await props.host.visitWorkspace(root);
+    if (!result.ok || disposed) return undefined;
+    const connection = await attach(
+      result.opened,
+      "visit",
+      host,
+      connect,
+      needsYou,
+      notifications,
+      stance,
+    );
+    if (disposed) connection.close();
+    else setVisited((held) => [...held, connection]);
+    return disposed ? undefined : connection;
+  };
+
+  const visitProject = (identity: string): Promise<Connection | undefined> => {
+    const live = withIdentity(identity);
+    if (live !== undefined) return Promise.resolve(live);
+    const underway = visiting.get(identity) ?? reachProject(identity).catch(() => undefined);
+    visiting.set(identity, underway);
+    void underway.then((reached) => {
+      if (reached === undefined) visiting.delete(identity);
+    });
+    return underway;
+  };
+
+  const takeOverAVisit = (workspace: string): Connection | undefined => {
+    const held = visited().find((each) => each.opened().workspace === workspace);
+    if (held === undefined) return undefined;
+    setVisited((all) => all.filter((each) => each !== held));
+    held.keepWatch();
+    for (const [identity, visit] of visiting) {
+      void visit.then((reached) => {
+        if (reached === held) visiting.delete(identity);
+      });
+    }
+    return held;
   };
 
   onCleanup(reportNeedsYou(needsYou, notifications, props.host));
+  onCleanup(followConsoleShown(props.host.stance));
+  const stance = profile.worksBehind ? props.host.stance : undefined;
 
   const host: HostPort = {
     ...props.host,
@@ -139,14 +212,9 @@ function ConnectedApp(props: AppProps) {
           setFailure(openFailureView(path, result.failure, profile));
           return;
         }
-        const connection = await attach(
-          result.opened,
-          false,
-          host,
-          connect,
-          needsYou,
-          notifications,
-        );
+        const connection =
+          takeOverAVisit(result.opened.workspace) ??
+          (await attach(result.opened, "project", host, connect, needsYou, notifications, stance));
         if (disposed || request !== newestOpen) {
           connection.close();
           return;
@@ -176,7 +244,15 @@ function ConnectedApp(props: AppProps) {
         failure = describeFailure(result.failure);
         return;
       }
-      const connection = await attach(result.opened, true, host, connect, needsYou, notifications);
+      const connection = await attach(
+        result.opened,
+        "home",
+        host,
+        connect,
+        needsYou,
+        notifications,
+        stance,
+      );
       if (disposed) connection.close();
       else setHome(connection);
     } catch (cause) {
@@ -204,6 +280,21 @@ function ConnectedApp(props: AppProps) {
   const chooseProject = async (): Promise<void> => {
     const chosen = await props.host.pickFolder();
     if (chosen !== undefined) await open(chosen);
+  };
+
+  // The console goes home as it was. The project is not closed: its server keeps serving and it
+  // keeps watch, so work running there goes on and still reaches him, and opening it again takes
+  // it up where it is.
+  const goHome = (): void => {
+    const leaving = project();
+    if (leaving === undefined || home() === undefined) return;
+    newestOpen += 1;
+    setOpening(undefined);
+    setHomePane(undefined);
+    setPressWhenOpen(undefined);
+    setProject(undefined);
+    setVisited((held) => [...held, leaving]);
+    void props.host.leaveWorkspace?.(leaving.opened().workspace);
   };
 
   const steadHome = (surface: ShellSeams): SteadHomeScope | undefined => {
@@ -265,6 +356,18 @@ function ConnectedApp(props: AppProps) {
     };
   };
 
+  const drawAgain = (connection: Connection): void => {
+    const path = connection.opened().workspace;
+    connection.close();
+    if (connection === home()) {
+      setHome(undefined);
+      ensureHome();
+    } else {
+      setProject(undefined);
+      void open(path);
+    }
+  };
+
   onMount(() => {
     if (startsAtHome) ensureHome();
   });
@@ -279,30 +382,45 @@ function ConnectedApp(props: AppProps) {
     disposed = true;
     project()?.close();
     home()?.close();
+    for (const connection of visited()) connection.close();
   });
 
   return (
     <Switch>
       <Match when={active()} keyed>
         {(connection) => (
-          <WorkspaceView
-            host={host}
-            workspace={connection.opened().workspace}
-            serverLabel={serverLabel(connection.opened())}
-            attached={connection.opened().attached}
-            standing={connection.standing()}
-            store={connection.store}
-            client={connection.client}
-            feed={connection.feed}
-            needsYou={needsYou}
-            notifications={notifications}
-            home={connection === home()}
-            steadHome={steadHome}
-            prepareSteadHome={props.host.openHome === undefined ? undefined : ensureHome}
-            steadHomeFailure={homeFailure()}
-            openFailure={failureNotice()}
-            appFault={appFault}
-          />
+          <ErrorBoundary
+            fallback={(cause) => (
+              <NotDrawn
+                name={profile.name}
+                reason={messageOf(cause)}
+                again={connection === home() ? "Retry home" : "Open again"}
+                onAgain={() => drawAgain(connection)}
+              />
+            )}
+          >
+            <WorkspaceView
+              host={host}
+              workspace={connection.opened().workspace}
+              serverLabel={serverLabel(connection.opened())}
+              attached={connection.opened().attached}
+              standing={connection.standing()}
+              store={connection.store}
+              client={connection.client}
+              feed={connection.feed}
+              feedItems={home()?.feedItems ?? connection.feedItems}
+              visits={{ visited, visit: visitProject }}
+              needsYou={needsYou}
+              notifications={notifications}
+              home={connection === home()}
+              goHome={connection !== home() && home() !== undefined ? goHome : undefined}
+              steadHome={steadHome}
+              prepareSteadHome={props.host.openHome === undefined ? undefined : ensureHome}
+              steadHomeFailure={homeFailure()}
+              openFailure={failureNotice()}
+              appFault={appFault}
+            />
+          </ErrorBoundary>
         )}
       </Match>
       <Match when={startsAtHome}>
@@ -342,15 +460,45 @@ function ConnectedApp(props: AppProps) {
   );
 }
 
+interface NotDrawnProps {
+  readonly name: string;
+  readonly reason: string;
+  readonly again: string;
+  onAgain(): void;
+}
+
+function NotDrawn(props: NotDrawnProps) {
+  return (
+    <main class="kw-open">
+      <div class="kw-open-sheet">
+        <h1 class="kw-open-name">{props.name}</h1>
+        <p class="kw-open-failure" role="status">
+          {props.reason}
+        </p>
+        <button type="button" class="kw-open-pick" onClick={() => props.onAgain()}>
+          {props.again}
+        </button>
+      </div>
+    </main>
+  );
+}
+
+// A home or a project opened here keeps watch for what needs him and rings; a bound project's
+// server reached only for a feed item's windows does not, since the home already carries its work,
+// until the keeper opens that project here.
+type Attached = "home" | "project" | "visit";
+
 async function attach(
   firstOpen: OpenedWorkspace,
-  isHome: boolean,
+  attached: Attached,
   host: HostPort,
   connect: NonNullable<AppProps["connect"]>,
   needsYou: NeedsYouQueue,
   notifications: KeeperNotifications,
+  stance: StancePort | undefined,
 ): Promise<Connection> {
   const path = firstOpen.workspace;
+  const isHome = attached === "home";
   const client = connect(host, path);
   const waker = retryWaker();
   const feed = serverFeed(client, { tick: frameTick(), retry: waker });
@@ -384,31 +532,44 @@ async function attach(
         composedTrusted: async () => (await client.permissions()).trusted,
       })
     : undefined;
-  const stopWaiting = needsYou.attach(
-    createWaiting({
-      workspace: path,
-      feed,
-      asks: () => client.asks(),
-      chores: () => client.routineNeeds(),
-      reviews: () => sessionVerdicts(client),
-      memory: store.memory,
-      sessionName: (sessionId) =>
-        sessionName(store.summary(sessionId), store.projection(sessionId)),
-    }),
-  );
-  const stopNotifications = notifications.attach(
-    createNotificationSource({ workspace: path, client, feed }),
-  );
+  let stopWatching: (() => void) | undefined;
+  const keepWatch = (): void => {
+    if (stopWatching !== undefined) return;
+    const stopWaiting = needsYou.attach(
+      createWaiting({
+        workspace: path,
+        feed,
+        asks: () => client.asks(),
+        chores: () => client.routineNeeds(),
+        reviews: () => sessionVerdicts(client),
+        memory: store.memory,
+        sessionName: (sessionId) =>
+          sessionName(store.summary(sessionId), store.projection(sessionId)),
+      }),
+    );
+    const stopNotifications = notifications.attach(
+      createNotificationSource({ workspace: path, client, feed }),
+    );
+    stopWatching = () => {
+      stopWaiting();
+      stopNotifications();
+    };
+  };
+  if (attached !== "visit") keepWatch();
+  const feedItems = createFeedStore({ client, feed });
+  const stopTellingTheFront = tellTheEngineWhereTheSteadStands(stance, client, feed);
   void store.surfaces.load();
   return {
     client,
     feed,
     store,
+    feedItems,
     opened,
     standing,
     mark,
     identity,
     ...(trust !== undefined && { trust }),
+    keepWatch,
     regain: (next) => {
       setOpened(next);
       mark(serverUp);
@@ -418,8 +579,9 @@ async function attach(
       void trust?.refresh();
     },
     close: () => {
-      stopWaiting();
-      stopNotifications();
+      stopWatching?.();
+      stopTellingTheFront();
+      feedItems.dispose();
       trust?.dispose();
       store.dispose();
       feed.close();

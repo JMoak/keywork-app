@@ -8,7 +8,7 @@ import { repoRoot } from "./lib/repo-files.ts";
 // One Vignette release carries both native helpers the app bundles: `kw-panes-mover`, the small
 // Windows program that moves its panes outside the window together, and `kw-input-helper`
 // (scripts/fetch-helper.ts). Moving this pin is a dependency update like any other.
-export const vignetteRelease = { owner: "JMoak", repo: "vignette-mcp", version: "0.5.0" } as const;
+export const vignetteRelease = { owner: "JMoak", repo: "vignette-mcp", version: "0.5.1" } as const;
 
 export const moverAssetName = "kw-panes-mover-windows-x64.exe";
 

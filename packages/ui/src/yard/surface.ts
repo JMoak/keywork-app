@@ -38,7 +38,8 @@ export interface YardSurfaceOptions {
   readonly firstFrame: "yard" | "tiles";
   readonly shell: ShellSeams;
   readonly home?: Accessor<ShellSeams | undefined> | undefined;
-  readonly host: Pick<HostPort, "openExternal" | "surroundings">;
+  readonly visited?: Accessor<readonly ShellSeams[]> | undefined;
+  readonly host: Pick<HostPort, "openExternal" | "surroundings" | "stance">;
   readonly focusedThread: Accessor<string | undefined>;
   readonly storage?: RuleStorage | undefined;
   readonly chord: (action: string) => string;
@@ -61,6 +62,7 @@ export interface YardSurface {
   withdrawn(id: string): boolean;
   ownerOf(setting: YardSetting): string;
   shellOf(setting: Pick<YardSetting, "id">): ShellSeams;
+  own(ids: readonly string[], shell: ShellSeams): void;
   enter(setting: YardSetting, way: PanelWay): void;
   answer(setting: YardSetting, outcome: KeeperShowOutcome): void;
   clearSignal(setting: YardSetting): void;
@@ -85,12 +87,14 @@ export function createYardSurface(options: YardSurfaceOptions): YardSurface {
     drafts: options.shell.drafts,
     streaming: (sessionId) => options.shell.store.projection(sessionId).streaming !== undefined,
     surroundings: options.host.surroundings,
+    stance: options.host.stance,
     quiet: () => options.shell.notifications?.quiet() ?? null,
     now,
   });
   const model = createYardModel({
     shell: options.shell,
     home: options.home ?? (() => undefined),
+    visited: options.visited,
     focusedThread: options.focusedThread,
     windowFocused,
     reducedMotion,
@@ -202,6 +206,7 @@ export function createYardSurface(options: YardSurfaceOptions): YardSurface {
     withdrawn: model.withdrawn,
     ownerOf: model.ownerOf,
     shellOf: model.shellOf,
+    own: model.own,
     enter: (setting, way) => {
       if (way === "focus" && panels.focus(setting.id)) return;
       if (way === "tile") openAsTile(setting);

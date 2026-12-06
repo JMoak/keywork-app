@@ -6,12 +6,25 @@ import {
   companionSwitchActionId,
 } from "../companion/floating.ts";
 import { companionToggleAction, companionToggleActionId } from "../companion/switch.tsx";
+import {
+  feedFocusAction,
+  feedFocusActionId,
+  feedNeedsAction,
+  feedNeedsActionId,
+} from "../feed/actions.ts";
 import type { Direction } from "../layout/geometry.ts";
 import type { DockSide } from "../layout/index.ts";
 import { onboardingAction, onboardingActionId } from "../onboarding/index.tsx";
 import type { AskPick } from "../page/ask-card.tsx";
 import { keyboardOwners, type PaneKind, paneActions } from "../panes/index.ts";
 import type { ActionCommand } from "../panes/registry.ts";
+import {
+  frontToggleAction,
+  frontToggleActionId,
+  homeAction,
+  homeActionId,
+} from "../shell/front.ts";
+import { smallSteadToggleAction, smallSteadToggleActionId } from "../small-stead/switch.ts";
 import {
   consoleRoomAction,
   consoleRoomActionId,
@@ -40,6 +53,9 @@ export interface ActionTarget extends OutsideHandlers {
   toggleCompanion(): void;
   switchCompanion(creature: string | undefined): void;
   toggleCompanionStead(): void;
+  toggleSmallStead?(): void;
+  toggleFrontLayout?(): void;
+  goHome?(): void;
   closePane(): void;
   zoomPane(): void;
   floatPane(): void;
@@ -71,6 +87,8 @@ export interface ActionTarget extends OutsideHandlers {
   toggleNeedsYouStrip(): void;
   switchTopBar(mode: string | undefined): void;
   focusYardRail(): void;
+  focusFeed(): void;
+  goToNeedingOnFeed(): void;
   toggleYard(): void;
   toggleYardTrail(): void;
   walkYardTrail(step: TrailStep): void;
@@ -92,6 +110,11 @@ export const coreActions: Record<string, AppAction> = {
   [companionToggleActionId]: companionToggleAction,
   [companionSwitchActionId]: companionSwitchAction,
   [companionSteadActionId]: companionSteadAction,
+  [feedFocusActionId]: feedFocusAction,
+  [feedNeedsActionId]: feedNeedsAction,
+  [smallSteadToggleActionId]: smallSteadToggleAction,
+  [frontToggleActionId]: frontToggleAction,
+  [homeActionId]: homeAction,
   [yardRailActionId]: yardRailAction,
   [yardToggleActionId]: yardToggleAction,
   [yardTrailActionId]: yardTrailAction,

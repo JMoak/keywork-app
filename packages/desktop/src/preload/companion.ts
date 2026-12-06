@@ -42,6 +42,12 @@ const port = {
   askForStead: (ask: SteadAsk) => ipcRenderer.send(companionChannels.stead, ask),
   release: () => ipcRenderer.send(companionChannels.release),
   onSteadKey: subscribe<void>(companionChannels.steadKey),
+  pressItem: (id: string) => ipcRenderer.send(companionChannels.pressItem, id),
+  pressCreature: () => ipcRenderer.send(companionChannels.pressCreature),
+  talk: () => ipcRenderer.send(companionChannels.talk),
+  onTalk: subscribe<void>(companionChannels.talkOpened),
+  talkClosed: () => ipcRenderer.send(companionChannels.talkClosed),
+  say: (text: string) => ipcRenderer.send(companionChannels.say, text),
 };
 
 if (servesRendererPage(process.argv, location.href)) {

@@ -5,8 +5,14 @@ import {
   type SessionProjection,
 } from "@keywork-app/client";
 import { defaultHub, type YardSetting } from "@keywork-app/habitat";
-import { isSurfaceRefusal } from "@keywork-app/protocol";
 import {
+  type FeedItem,
+  isSurfaceRefusal,
+  type ModelCandidate,
+  type PromiseChoiceId,
+} from "@keywork-app/protocol";
+import {
+  type Accessor,
   createEffect,
   createMemo,
   createRoot,
@@ -33,6 +39,7 @@ import {
 import { type LifecycleState, PaneFrame } from "../chrome/pane-frame.tsx";
 import { PaneShelf, type ShelfItem } from "../chrome/pane-shelf.tsx";
 import { useProductProfile } from "../chrome/product.ts";
+import { afterTheLeader, type LegendKey, QuietLine } from "../chrome/quiet-line.tsx";
 import { readingMs } from "../chrome/reading-time.ts";
 import { gapCells } from "../chrome/root-attributes.ts";
 import type { PaneSignal } from "../chrome/signals.ts";
@@ -49,10 +56,17 @@ import { createUpdateOffer, updateCommands } from "../chrome/update-offer.ts";
 import { followCompanion } from "../companion/console.ts";
 import { createCompanionController } from "../companion/floating.ts";
 import { createSteadBeside } from "../companion/stead-beside.ts";
+import { createFeedKeys } from "../feed/actions.ts";
+import { createFeedActs, type HeMoved, type ProjectReach, type ShownThing } from "../feed/acts.ts";
+import { FeedColumn } from "../feed/column.tsx";
+import { type FeedItems, feedItemsOf, feedPicks, feedWords } from "../feed/index.ts";
+import { nothingNeedsHim } from "../feed/list.tsx";
+import { FeedRows } from "../feed/rows.tsx";
+import type { FeedStore } from "../feed/store.ts";
 import { followActivations } from "../host/activation.ts";
 import { openInEditorWith } from "../host/editor.ts";
-import { describeFailure, type HostPort } from "../host/port.ts";
-import { hostFetch } from "../host/transport.ts";
+import { describeFailure, type HostPort, type SteadStands } from "../host/port.ts";
+import { followStance } from "../host/stance.ts";
 import { holdsModifiersOf } from "../keys/held.ts";
 import {
   type ActionTarget,
@@ -108,7 +122,6 @@ import {
   type SurfaceCommandSeams,
   surfaceCommands,
 } from "../palette/surface-commands.ts";
-import { choresOverFetch } from "../panes/chores/port.ts";
 import { inferenceWords } from "../panes/conversation/controls.ts";
 import { createCreatureNames } from "../panes/creature/names.ts";
 import {
@@ -122,24 +135,39 @@ import {
 import { holdKeysWherePressed, sendStrayKeysHome } from "../panes/keyboard-home.ts";
 import { workingSession } from "../panes/overview/working-session.ts";
 import { settledNotice } from "../panes/posture/index.tsx";
-import { createCloseGate, noUseForIt, type PaneActionHandler } from "../panes/registry.ts";
+import {
+  createCloseGate,
+  noUseForIt,
+  type PaneActionHandler,
+  type PaneSpecBase,
+} from "../panes/registry.ts";
 import { kindWorkedIn, settingShownBy } from "../panes/setting/index.tsx";
 import { createSteadPlaceBoard } from "../panes/stead/block/board.ts";
+import type { TownGround } from "../panes/stead/ground.tsx";
 import { type SteadHomeScope, shellForStead } from "../panes/stead/home-scope.ts";
+import { type HomeConnection, homeShell } from "../panes/stead/home-shell.ts";
+import type { SteadSpec } from "../panes/stead/index.tsx";
 import { steadPane } from "../panes/stead/index.tsx";
+import { answerUpkeepQuestion } from "../panes/stead/upkeep-questions.ts";
 import { postureStorageKey } from "../posture/record.ts";
 import { createTrustSetup, followTrustArrival } from "../posture/trust-setup.ts";
+import { followSmallStead } from "../small-stead/index.tsx";
+import { smallSteadWords } from "../small-stead/switch.ts";
 import { paneOutsideActionId, panesInsideActionId } from "../surfaces/actions.ts";
 import { offerSurfacesPerfHook } from "../surfaces/feel/perf-hook.ts";
+import { pageOnDesk } from "../surfaces/outside/across.ts";
+import type { GroundKept } from "../surfaces/outside/ground.ts";
 import type { PaneFacts } from "../surfaces/outside/panes-outside.tsx";
 import {
   documentOf,
   everyWindow,
   focusedIn,
+  holdsFocus,
   isElement,
   isPageBody,
   listenInEveryDocument,
   listenInEveryWindow,
+  openWindows,
   restsOnPage,
   windowOf,
 } from "../surfaces/runtime/index.ts";
@@ -150,9 +178,17 @@ import { createWardrobe } from "../theme/wardrobe.ts";
 import { yardToggleActionId } from "../yard/actions.ts";
 import type { PanelWay } from "../yard/entering.ts";
 import { createYardSurface, Yard } from "../yard/index.ts";
+import { reaches } from "../yard/layout.ts";
 import { panelIdAt } from "../yard/panels.ts";
+import { acceptHeldChore } from "./accept-chore.ts";
 import { answerHeldAsk, askInReach } from "./answer-ask.ts";
-import { conversationHub, hubColumn, hubTabsHeight, tabbedOut } from "./conversation-hub.ts";
+import {
+  type ConversationHub,
+  conversationHub,
+  hubColumn,
+  hubTabsHeight,
+  tabbedOut,
+} from "./conversation-hub.ts";
 import { createDraftLedger } from "./drafts.ts";
 import {
   creaturesListed,
@@ -162,6 +198,22 @@ import {
   steadSummonWanted,
 } from "./first-frame.ts";
 import {
+  chosenCreatureKey,
+  createChosenCreature,
+  createFrontPreference,
+  frontLook,
+  frontWords,
+  type GroundSeat,
+  groundKept,
+  groundSeats,
+  groundStanding,
+  hasItsOwnSeatOnTheGround,
+  homeWords,
+  leaderLegendActs,
+  standsOnTheGround,
+  townRoom,
+} from "./front.ts";
+import {
   createKeyboardScope,
   type KeyboardScope,
   KeyboardScopeProvider,
@@ -170,7 +222,7 @@ import {
 import { createRoomMaker, roomNotices } from "./making-room.ts";
 import { createPaneMarks } from "./marks.ts";
 import { modelsReadingOf } from "./models.ts";
-import { choreAcceptedLine, heldChoresAmong } from "./needs-you.ts";
+import { heldChoresAmong } from "./needs-you.ts";
 import { createJumps, type NeedsYouPlace } from "./needs-you-jumps.ts";
 import type { NeedsYouQueue } from "./needs-you-queue.ts";
 import type { KeeperNotifications } from "./notifications.ts";
@@ -179,6 +231,14 @@ import { createOutsidePanes, kindsKeptInside, outsideNotices } from "./outside-p
 import { decidedAmong, overturnStanding } from "./overturn.ts";
 import { createPlacePanes, settingPlaceOf } from "./place-panes.ts";
 import { bindPointerGestures, type PointerGestures } from "./pointer-gestures.ts";
+import {
+  createPressedSets,
+  type SetBroughtForward,
+  type SetOutAs,
+  type SetPressed,
+  type SetTakenAs,
+  type SetTakenIn,
+} from "./pressed-sets.ts";
 import { toggleSessionQuiet } from "./quiet.ts";
 import {
   backNotice,
@@ -200,9 +260,12 @@ import {
 } from "./tiler.ts";
 import { createTrustFlow, type TrustFlow } from "./trust.ts";
 import { TrustCard } from "./trust-card.tsx";
+import "./front.css";
 
 export interface WorkspaceViewProps {
   home?: boolean | undefined;
+  // From a project opened in the home's console: back home, the project left serving.
+  goHome?: (() => void) | undefined;
   prepareSteadHome?: ((retry?: boolean) => void) | undefined;
   steadHomeFailure?: string | undefined;
   steadHome?: ((shell: ShellSeams) => SteadHomeScope | undefined) | undefined;
@@ -214,6 +277,8 @@ export interface WorkspaceViewProps {
   store: SessionStore;
   client: ConsoleClient;
   feed: ServerFeed;
+  feedItems?: FeedStore | undefined;
+  visits?: ProjectVisits | undefined;
   needsYou: NeedsYouQueue;
   notifications?: KeeperNotifications | undefined;
   attached?: boolean | undefined;
@@ -232,6 +297,16 @@ type Overlay =
   | { kind: "help" }
   | { kind: "tray"; pane: PaneId; commands: readonly CommandSpec[] }
   | undefined;
+
+// The bound projects' servers reached for a feed item's windows without opening the project here.
+export interface ProjectVisits {
+  readonly visited: Accessor<readonly VisitedServer[]>;
+  visit(identity: string): Promise<VisitedServer | undefined>;
+}
+
+export interface VisitedServer extends HomeConnection {
+  identity: Accessor<{ readonly identity: string } | undefined>;
+}
 
 export function WorkspaceView(props: WorkspaceViewProps) {
   const keyboard = createKeyboardScope();
@@ -287,6 +362,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   const drafts = createDraftLedger({ storage, key: `${profile.id}.drafts:${props.workspace}` });
   const strip = createStripPreference(storage);
   const topBar = createTopBarPreference(storage, profile);
+  const front = createFrontPreference(storage, profile);
+  const onTheGround = (): boolean =>
+    standsOnTheGround(profile, props.home === true, front.layout());
+  const chosen = createChosenCreature(storage, chosenCreatureKey(profile, props.workspace));
   const [screen, setScreen] = createSignal<Screen>({ width: 1280, height: 800 });
   const [overlay, setOverlay] = createSignal<Overlay>();
   const rememberedPalettes = new Map<PaletteMode, PaletteState>();
@@ -558,6 +637,24 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     else shell.openPane(spec);
   };
 
+  const setOutSet = (set: SetPressed<PaneSpecBase>): Promise<SetOutAs> => {
+    const parsed = set.things.flatMap((spec, at) => {
+      const thing = parsePaneSpec(spec);
+      return thing === undefined ? [] : [{ thing, at }];
+    });
+    const leadAt = parsed.findIndex(({ at }) => at === set.lead);
+    return pressedSets.setOut({
+      ...set,
+      things: parsed.map(({ thing }) => thing),
+      lead: leadAt === -1 ? undefined : leadAt,
+      seats: set.seats === undefined ? undefined : parsed.map(({ at }) => set.seats?.[at]),
+    });
+  };
+  const takeInSet = (set: SetTakenIn<PaneSpecBase>): Promise<SetTakenAs> =>
+    pressedSets.takeIn({ ...set, things: set.things.flatMap((spec) => parsePaneSpec(spec) ?? []) });
+  const bringSetForward = (set: SetBroughtForward<PaneSpecBase>): boolean =>
+    pressedSets.bringForward({ things: set.things.flatMap((spec) => parsePaneSpec(spec) ?? []) });
+
   const shell: ShellSeams = {
     get steadHome() {
       return steadHome();
@@ -594,16 +691,22 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     get notifications() {
       return props.notifications;
     },
+    get feedItems() {
+      return feedItems();
+    },
     server: standing,
     openPane: (spec) => {
       const parsed = parsePaneSpec(spec);
-      if (parsed !== undefined) act(tiler.summon(parsed, screen()));
+      if (parsed !== undefined && !setOutOverTheGround(parsed)) act(tiler.summon(parsed, screen()));
     },
     steadPlaces,
+    ground: () => townGround(),
     setOut: (spec, place) => {
       companion.choosePlace(place);
       const parsed = parsePaneSpec(spec);
-      if (parsed !== undefined) placePanes.setOut(parsed, place);
+      if (parsed === undefined) return;
+      if (parsed.kind === "conversation" && onTheGround()) show(parsed);
+      else placePanes.setOut(parsed, place);
     },
     setOutTogether: (specs, place) => {
       companion.choosePlace(place);
@@ -612,6 +715,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         place,
       );
     },
+    setOutSet,
+    takeInSet,
+    bringSetForward,
     bringForward: (place) => placePanes.bringForward(place),
     keysToTheStead: () => void giveKeysToTheStead(),
     closePane: (paneId) => act(closePane(paneId)),
@@ -685,10 +791,31 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     if (!keyboard.restore()) keyboard.returnHome();
   };
   const show = (spec: PaneSpec, variant?: string): void => {
+    if (spec.kind === "conversation" && showInTheGroundsSeat(spec)) return;
+    if (setOutOverTheGround(spec, variant)) return;
     const full = spec.kind === "conversation" && tiler.crowds(spec, screen(), variant);
     const lastUsed = full ? tiler.lastFocusedOf("conversation") : undefined;
     if (lastUsed === undefined) act(tiler.summon(spec, screen(), variant));
     else showInPlaceOf(lastUsed, spec);
+  };
+  const setOutOverTheGround = (spec: PaneSpec, variant?: string): boolean => {
+    if (hasItsOwnSeatOnTheGround(spec.kind) || kindsKeptInside.has(spec.kind)) return false;
+    if (!onTheGround()) return false;
+    if (!outsidePanes.reachesOutside || tiler.summons(spec, variant) !== undefined) return false;
+    void outsidePanes
+      .standOutside(spec, { origin: "keeper", focus: true, follows: true })
+      .then((pane) => {
+        if (pane === undefined && !disposed) act(tiler.summon(spec, screen(), variant));
+      });
+    return true;
+  };
+  const showInTheGroundsSeat = (spec: PaneSpec & { kind: "conversation" }): boolean => {
+    const seated = seatedOnTheGround("conversation");
+    if (seated === undefined) return false;
+    const showing = spec.sessionId === undefined ? undefined : paneShowing(spec.sessionId);
+    if (showing === undefined) tiler.bind(seated, spec);
+    act(tiler.focus(showing ?? seated));
+    return true;
   };
   const showInPlaceOf = (pane: PaneId, spec: PaneSpec): void => {
     const left = tiler.spec(pane);
@@ -809,10 +936,20 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       ? undefined
       : shellForStead(shell, scope);
   });
+  const visitedShells = createMemo(() => {
+    const apart = homeApart()?.workspace;
+    return (props.visits?.visited() ?? [])
+      .filter(({ opened }) => ![props.workspace, apart].includes(opened().workspace))
+      .map((server) => ({
+        identity: server.identity()?.identity,
+        shell: homeShell(shell, server, shell.openPane, shell.sessions.openSession) as ShellSeams,
+      }));
+  });
   const yard = createYardSurface({
     firstFrame: profile.firstFrame,
     shell,
     home: homeApart,
+    visited: () => visitedShells().map(({ shell: visitedShell }) => visitedShell),
     leavesTheYard: (setting) => settingPanes.leavesTheYard(setting),
     host: props.host,
     focusedThread: () =>
@@ -832,9 +969,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     motion: () => ({ reducedMotion: yard.reducedMotion(), tier: "interact" }),
     panesOutside: () => tiler.outside().length,
     say,
+    stepsAside: () => !onTheGround(),
   });
   const standsAsHub = (): boolean => room.standsAsHub() && !focusedPaneHub();
-  const arrangesItself = (): boolean => focusedPaneHub() || standsAsHub();
+  const arrangesItself = (): boolean => focusedPaneHub() || standsAsHub() || onTheGround();
   const actBesideTheHub = (verdict: Verdict): void =>
     act(standsAsHub() && verdict.ok ? { ok: true } : verdict);
   const outsidePanes = createOutsidePanes({
@@ -858,8 +996,15 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     putAway: (pane) => settingPanes.putAway(pane),
     setOutAgain: (seats) => settingPanes.setOutAgain(seats),
     placeOnPage: steadPlaces.onPage,
+    groundOnPage: () => keptOnPage(),
   });
-  onCleanup(offerSurfacesPerfHook(window, () => ({ popOutside: outsidePanes.popOutside })));
+  onCleanup(
+    offerSurfacesPerfHook(window, () => ({
+      popOutside: outsidePanes.popOutside,
+      setOutSet: shell.setOutSet,
+      takeInSet: shell.takeInSet,
+    })),
+  );
   const steadBeside = createSteadBeside({
     tiler,
     outside: outsidePanes,
@@ -879,14 +1024,17 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     const hub = defaultHub({ x: 0, y: 0, width: field.clientWidth, height: field.clientHeight });
     return waitingForRoom(hub) > waitingForRoom(screen());
   };
-  const feedsHeard = createMemo(() => {
+  const shellsApart = (): ShellSeams[] => {
     const apart = homeApart();
-    return apart === undefined ? [props.feed] : [props.feed, apart.feed];
-  });
+    return [
+      ...(apart === undefined ? [] : [apart]),
+      ...visitedShells().map(({ shell: visitedShell }) => visitedShell),
+    ];
+  };
+  const feedsHeard = createMemo(() => [props.feed, ...shellsApart().map((apart) => apart.feed)]);
   const settingsStillOut = async () => {
-    const apart = homeApart();
     const listings = await Promise.all(
-      [shell, ...(apart === undefined ? [] : [apart])].map((held) =>
+      [shell, ...shellsApart()].map((held) =>
         Promise.resolve()
           .then(() => held.client.settings())
           .catch(() => undefined),
@@ -904,11 +1052,13 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     answer: yard.answer,
     unfoldsBeside: yard.control.on,
     crowds: unfoldingWouldCrowd,
-    opensOutside: () => standsAsHub(),
+    opensOutside: () => standsAsHub() || onTheGround(),
     facing: (place, creature) => steadPlaces.face(place, creature),
     storage,
     storageKey: `${profile.id}.put-away:${props.workspace}`,
   });
+  const staysInside = (spec: PaneSpec): boolean =>
+    kindsKeptInside.has(spec.kind) || (spec.kind === "conversation" && onTheGround());
   const placePanes = createPlacePanes({
     tiler,
     outside: outsidePanes,
@@ -917,9 +1067,194 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     slotOf: (pane) =>
       workspaceRoot?.querySelector<HTMLElement>(`.kw-slot[data-pane-id="${pane}"]`) ?? undefined,
     openInside,
-    keptInside: (spec) => kindsKeptInside.has(spec.kind),
+    keptInside: staysInside,
     motion: () => ({ reducedMotion: yard.reducedMotion(), tier: "interact" }),
     act,
+    setOutSet: (things, place) => {
+      const onPage = onTheGround() ? steadPlaces.onPage(place) : undefined;
+      return onPage === undefined ? undefined : setOutFromAPlace(things, onPage);
+    },
+  });
+  const setOutFromAPlace = async (
+    things: readonly PaneSpec[],
+    onPage: Rect,
+  ): Promise<readonly PaneId[]> => {
+    const desk = await props.host.surfaces?.desk().catch(() => undefined);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const rect = desk === undefined ? onPage : pageOnDesk(desk.console, viewport, onPage);
+    const session = things.flatMap((spec) => ("sessionId" in spec ? (spec.sessionId ?? []) : []));
+    const set = await pressedSets.setOut({
+      things,
+      from: { rect, rises: true },
+      session: session[0],
+    });
+    return set.panes;
+  };
+  const pressedSets = createPressedSets({
+    tiler,
+    outside: outsidePanes,
+    openInside,
+    keptInside: staysInside,
+    act,
+    backBeside: (pane) => settingPanes.putAway(pane),
+  });
+  const stance = followStance(props.host.stance);
+  const standsNow = (): SteadStands => (profile.worksBehind ? stance().stands : "in-front");
+  const homeOfTheFeed = (): ShellSeams => (steadHome()?.shell as ShellSeams | undefined) ?? shell;
+  const settingPane = (id: string): ShownThing | undefined => {
+    const pane = tiler.findPane((spec) => settingShownBy(spec)?.id === id);
+    const spec = pane === undefined ? undefined : tiler.spec(pane);
+    return pane === undefined || spec === undefined
+      ? undefined
+      : { pane, spec, outside: tiler.isOutside(pane) };
+  };
+  const heMoves = (listener: (moved: HeMoved) => void): (() => void) => {
+    const stops = [
+      listenInEveryWindow("focus", (event) => {
+        if (event.currentTarget !== null)
+          listener({ to: "window", realm: event.currentTarget as Window });
+      }),
+      props.host.pauses?.onForegroundMoved(({ ours }) => {
+        const realm = ours ? openWindows().find(holdsFocus) : undefined;
+        if (!ours) listener({ to: "elsewhere" });
+        else listener(realm === undefined ? { to: "companion" } : { to: "window", realm });
+      }),
+    ];
+    return () => {
+      for (const stop of stops) stop?.();
+    };
+  };
+  const reachProject = async (identity: string): Promise<ProjectReach | undefined> => {
+    const active = steadHome()?.activeProject();
+    if (active?.workspace === identity && active.store !== undefined)
+      return { store: active.store, adopt: () => undefined };
+    const server = await props.visits?.visit(identity);
+    if (server === undefined) return undefined;
+    return {
+      store: server.store,
+      adopt: (settings) => {
+        const owner = visitedShells().find((visited) => visited.identity === identity)?.shell;
+        if (owner !== undefined)
+          yard.own(
+            settings.map((setting) => setting.id),
+            owner,
+          );
+      },
+    };
+  };
+  const acceptGrantsHeld = async (creature: string, routineId: string): Promise<string> => {
+    const home = homeOfTheFeed();
+    const held = props.needsYou
+      .items()
+      .find(
+        (item) =>
+          item.kind === "chore" &&
+          item.workspace === home.workspace &&
+          item.creature === creature &&
+          item.routineId === routineId,
+      );
+    if (held?.kind !== "chore" || held.digest === null) return feedWords.answeredInItsWindow;
+    return acceptHeldChore(home, { creature, routineId, digest: held.digest });
+  };
+  const answerRepairQuestion = async (
+    creature: string,
+    questionId: string,
+    choice: PromiseChoiceId,
+    model?: ModelCandidate,
+  ): Promise<string> => {
+    const answer = model === undefined ? { choice } : { choice, model };
+    const answered = await answerUpkeepQuestion(
+      homeOfTheFeed().client,
+      creature,
+      questionId,
+      answer,
+    );
+    return answered.ok ? answered.done : answered.reason;
+  };
+  const lookingAt = (session: string): boolean => {
+    if (standsNow() !== "in-front") return false;
+    const home = presentedHome();
+    if (home?.kind === "conversation" && home.sessionId === session) return true;
+    const pane = paneShowing(session);
+    return pane !== undefined && (tiler.isOutside(pane) || shownRects().has(pane));
+  };
+  const feedItems = createMemo((): FeedItems | undefined => {
+    const store = props.feedItems;
+    if (store === undefined) return undefined;
+    onCleanup(store.lookWith(lookingAt));
+    const acts = createFeedActs({
+      store,
+      picks: () => feedPicks,
+      answering: {
+        homeStore: () => homeOfTheFeed().store,
+        approveKey: () => shell.keys.chord("ask.approve"),
+        acceptGrants: acceptGrantsHeld,
+        answerQuestion: answerRepairQuestion,
+      },
+      setOutSet,
+      takeInSet,
+      bringSetForward,
+      paneShowing: settingPane,
+      paneOfRealm: (realm) => outsidePanes.paneAt(realm.document.documentElement),
+      heMoves,
+      holdForAPress: settingPanes.holdForAPress,
+      keepOffTheRail: settingPanes.keepOffTheRail,
+      reachProject,
+    });
+    return feedItemsOf({
+      store,
+      acts,
+      picks: () => feedPicks,
+      stands: standsNow,
+      pauses: props.host.pauses,
+    });
+  });
+  const feedKeys = createFeedKeys(() => {
+    if (!keyboard.restore()) keyboard.returnHome();
+  });
+  const feedInTheConsole = (): FeedItems | undefined => {
+    const feed = steadIsTheFront ? feedItems() : undefined;
+    return feed?.store.standing() === "unserved" ? undefined : feed;
+  };
+  const heldOnTheFeed = createMemo((): ReadonlySet<string> | undefined => {
+    const feed = feedInTheConsole();
+    if (feed === undefined) return undefined;
+    const held = [...feed.store.items(), ...feed.store.history()];
+    return new Set(held.flatMap((item) => settingsOfItsSet(item)));
+  });
+  const besideTheHub = createMemo((): readonly YardSetting[] => {
+    const held = heldOnTheFeed();
+    const beside = settingPanes.beside();
+    if (held === undefined || yard.control.railActive()) return beside;
+    return beside.filter((setting) => reaches(setting.shown, "unfold") || !held.has(setting.id));
+  });
+  const standsOutAsAWindow = (settingId: string): boolean => {
+    tiler.version();
+    const unfoldedBeside = (setting: YardSetting): boolean =>
+      setting.id === settingId && reaches(setting.shown, "unfold");
+    return settingPane(settingId) !== undefined || settingPanes.beside().some(unfoldedBeside);
+  };
+  const smallStead = followSmallStead({
+    port: props.host.smallStead,
+    worksBehind: profile.worksBehind,
+    stands: standsNow,
+    resident: () => {
+      const scope = steadHome();
+      if (scope === undefined) return props.prepareSteadHome === undefined ? shell : undefined;
+      return shellForStead(shell, scope);
+    },
+    feed: feedItems,
+    standsOut: standsOutAsAWindow,
+    steadSpec: () => {
+      const pane = tiler.findPane((spec) => spec.kind === steadPane.kind);
+      const spec = pane === undefined ? undefined : tiler.spec(pane);
+      return spec?.kind === steadPane.kind ? (spec as SteadSpec) : undefined;
+    },
+    quiet: () => props.notifications?.quiet()?.reason,
+    companion: props.host.companion,
+    backdrop: () => (wardrobe.wearing() ?? keyworkNight).tokens.background,
+    storage,
+    say,
   });
   const closePane = (pane: PaneId): Verdict => {
     const home = placePanes.returning(pane);
@@ -941,6 +1276,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   createEffect(on(yard.control.railActive, returnOutside, { defer: true }));
   const reshape = (verb: () => Verdict, otherwise?: string): void => {
     if (focusedPaneHub()) say(refusalNotices.yardArranges(keys.describe(yardToggleActionId)));
+    else if (onTheGround()) say(frontWords.arranges);
     else if (standsAsHub()) say(roomNotices.arrangesItself(keys.describe(panesInsideActionId)));
     else act(verb(), otherwise);
   };
@@ -972,8 +1308,15 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     if (held === undefined) act(closePane(pane));
     else say(closeAgainLine(held));
   };
+  const holdsItsOwnTalk = (pane: PaneId): boolean => {
+    const spec = tiler.spec(pane);
+    return spec?.kind === "conversation" && chosen.isOwnConversation(spec.sessionId ?? "");
+  };
   const requestClosePane = (pane: PaneId): void => {
-    if (closeGate.guards(pane)) void closeGuardedPane(pane);
+    if (seatedOnTheGround("ground") === pane) say(frontWords.townStays);
+    else if (seatedOnTheGround("conversation") === pane && holdsItsOwnTalk(pane))
+      say(frontWords.talkStays);
+    else if (closeGate.guards(pane)) void closeGuardedPane(pane);
     else act(closePane(pane));
   };
   const closeFocusedPane = (): void => {
@@ -987,6 +1330,20 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     toggleCompanion: () => void companion.toggle()?.toggle(),
     switchCompanion: companion.switchTo,
     toggleCompanionStead: companion.toggleStead,
+    toggleSmallStead: () => {
+      smallStead.switchOnOrOff();
+      say(smallStead.switchedOn() ? smallSteadWords.on : smallSteadWords.off);
+    },
+    goHome: () => {
+      if (props.goHome !== undefined) return props.goHome();
+      say(props.home === true ? homeWords.already : homeWords.none);
+    },
+    toggleFrontLayout: () => {
+      if (!steadIsTheFront || props.home !== true) return say(frontWords.notHere);
+      const next = front.layout() === "ground" ? "tiles" : "ground";
+      front.choose(next);
+      say(frontWords[next]);
+    },
     closePane: closeFocusedPane,
     zoomPane: () => reshape(() => tiler.zoom(), refusalNotices.nothingFocused),
     floatPane: () => reshape(floatFocused, refusalNotices.nothingFocused),
@@ -1071,6 +1428,20 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       leaveForTheConsole();
       yard.control.focusRail();
     },
+    focusFeed: () => {
+      if (feedInTheConsole() === undefined) return say(noFeedHere);
+      if (feedKeys.active()) return feedKeys.leave();
+      leaveForTheConsole();
+      feedKeys.enter();
+    },
+    goToNeedingOnFeed: () => {
+      const feed = feedInTheConsole();
+      if (feed === undefined) return say(noFeedHere);
+      const needing = feed.acts.goToNeedingHim();
+      if (needing === undefined) return say(nothingNeedsHim);
+      leaveForTheConsole();
+      feedKeys.enter(needing.id);
+    },
     toggleYard: yard.control.toggle,
     toggleYardTrail: yard.control.toggleView,
     walkYardTrail: yard.walk,
@@ -1100,7 +1471,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           props.needsYou.items().filter((item) => item.workspace === resident.workspace);
         followCompanion({
           controller: companion,
-          stead: steadBeside,
+          stead: smallStead.asTheStead ?? steadBeside,
+          items: feedItems,
           hatch: () => {
             target.requestOnboarding();
             target.summon(steadPane.kind);
@@ -1120,11 +1492,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           creature: (slug) => resident.client.creature(slug),
           openChores: () => resident.openPane({ kind: "chores" }),
           overturn: (recordId) => overturnStanding(resident.client, props.needsYou, recordId),
-          acceptChore: async (chore) => {
-            const chores = choresOverFetch(hostFetch(resident.host, resident.workspace));
-            const answer = await chores.accept(chore.creature, chore.routineId, chore.digest);
-            return answer.ok ? choreAcceptedLine(chore.routineId) : answer.error;
-          },
+          acceptChore: (chore) => acceptHeldChore(resident, chore),
           say,
         });
       }),
@@ -1305,6 +1673,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 
   const applyGesture = (intent: PointerIntent): void => {
     if (intent.type === "focus") act(tiler.focus(intent.id));
+    else if (onTheGround()) return;
     else if (intent.type === "resize") act(tiler.resizeSeam(intent.handle, intent.ratio, screen()));
     else if (intent.type === "place") act(tiler.placeFloat(intent.id, intent.rect, screen()));
     else act(tiler.send(intent.id, intent.zone, screen()));
@@ -1339,17 +1708,56 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     }
     if (tiler.panes().length === 0) firstLayout();
     else restorePanes();
+    if (onTheGround() && insideSlots().some((slot) => slot.spec.kind === "conversation"))
+      void learnTheirOwnConversations();
+    createEffect(keepTheGroundStanding);
     void settingPanes
       .restore()
       .catch(() => undefined)
       .then(room.restored);
   });
 
+  let seatingTheTalk = false;
+  const keepTheGroundStanding = (): void => {
+    if (!onTheGround()) return;
+    const standing = standingInTheHub();
+    if (!standing.some((slot) => slot.spec.kind === steadPane.kind))
+      untrack(() => tiler.summon({ kind: steadPane.kind }, screen()));
+    if (seatingTheTalk || standing.some((slot) => slot.spec.kind === "conversation")) return;
+    seatingTheTalk = true;
+    void seatTheChosenConversation().finally(() => {
+      seatingTheTalk = false;
+    });
+  };
+  const seatTheChosenConversation = async (): Promise<void> => {
+    const creatures = (await creaturesListed(props.client)) ?? [];
+    for (const each of creatures)
+      if (each.conversation !== null) chosen.own(each.slug, each.conversation);
+    const creature = creatures.find((each) => each.slug === chosen.creature()) ?? creatures[0];
+    if (disposed || creature === undefined) return;
+    const conversation = creature.conversation ?? (await conversationOf(creature.slug));
+    if (disposed || conversation === undefined || !onTheGround()) return;
+    chosen.own(creature.slug, conversation);
+    if (seatedOnTheGround("conversation") === undefined) shell.sessions.openSession(conversation);
+  };
+  const learnTheirOwnConversations = async (): Promise<void> => {
+    for (const each of (await creaturesListed(props.client)) ?? []) {
+      if (each.conversation !== null) chosen.own(each.slug, each.conversation);
+    }
+  };
+  const conversationOf = async (creature: string): Promise<string | undefined> => {
+    const detail = await Promise.resolve()
+      .then(() => props.client.creature(creature))
+      .catch(() => undefined);
+    return detail === undefined || "refused" in detail
+      ? undefined
+      : detail.conversation || undefined;
+  };
   const firstLayout = (): void => {
     if (profile.startup === "creature") {
       if (!props.home) tiler.summon({ kind: "tree" }, screen());
       act(tiler.summon({ kind: "stead" }, screen()));
-      if (props.home) void openFirstHomeConversation();
+      if (props.home && !onTheGround()) void openFirstHomeConversation();
       return;
     }
     tiler.summon({ kind: "tree" }, screen());
@@ -1391,8 +1799,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 
   const titleOf = (slot: Pick<PaneSlot, "spec">): string => paneTitle(slot.spec);
   const titleOfPane = (id: PaneId): string => {
-    const slot = slots().find((held) => held.id === id);
-    return slot === undefined ? "" : titleOf(slot);
+    const spec = slots().find((held) => held.id === id)?.spec ?? tiler.spec(id);
+    return spec === undefined ? "" : titleOf({ spec });
   };
   const lifecycleOf = (slot: PaneSlot): LifecycleState =>
     definitionOf(slot.spec.kind).lifecycle?.(slot, shell) ?? "idle";
@@ -1429,12 +1837,61 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     const thread = room.thread();
     return (thread === undefined ? undefined : paneShowing(thread)) ?? hubConversation();
   };
-  const hub = createMemo(() => {
-    if (focusedPaneHub()) {
-      return conversationHub(tiler.slots(screen()), screen(), hubConversation());
-    }
-    return standsAsHub() ? hubColumn(standingInTheHub(), screen(), hubThreadPane()) : undefined;
+  const ground = createMemo(() =>
+    onTheGround()
+      ? groundStanding(
+          standingInTheHub(),
+          screen(),
+          hubThreadPane(),
+          tiler.layout.recentlyFocused(),
+        )
+      : undefined,
+  );
+  const seats = createMemo(() => groundSeats(screen()));
+  const seatedOnTheGround = (seat: GroundSeat): PaneId | undefined => {
+    const standing = ground();
+    return standing?.slots.find((slot) => standing.seatOf.get(slot.id) === seat)?.id;
+  };
+  createEffect(() => {
+    const pane = seatedOnTheGround("conversation");
+    const spec = pane === undefined ? undefined : tiler.spec(pane);
+    const creature =
+      spec?.kind === "conversation" ? props.store.summary(spec.sessionId) : undefined;
+    if (creature?.bot !== undefined) chosen.choose(creature.bot);
   });
+  const besideTaken = (): boolean => seatedOnTheGround("beside") !== undefined;
+  const tabbedBeside = (): boolean => (ground()?.tabs.length ?? 0) > 0;
+  const windowsOverTheGround = (): boolean => onTheGround() && tiler.outside().length > 0;
+  const townGround = (): TownGround | undefined => {
+    if (!onTheGround()) return undefined;
+    const room = townRoom(seats(), besideTaken(), {
+      tabbed: tabbedBeside(),
+      windowsOver: windowsOverTheGround(),
+    });
+    return { room, leader: leaderArmed(), more: () => target.openPalette() };
+  };
+  const keptOnPage = (): GroundKept | undefined => {
+    if (!onTheGround()) return undefined;
+    const kept = groundKept(seats(), besideTaken(), screen(), tabbedBeside());
+    const { left, top } = stage?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const onPage = (rect: Rect): Rect => ({ ...rect, x: rect.x + left, y: rect.y + top });
+    return {
+      hub: onPage(kept.hub),
+      keepFree: kept.keepFree.map(onPage),
+      foot: kept.foot === undefined ? undefined : onPage(kept.foot),
+    };
+  };
+  const hub = createMemo(
+    (): (ConversationHub & { readonly tabsAt?: Rect | undefined }) | undefined => {
+      const standing = ground();
+      if (standing !== undefined)
+        return { slots: standing.slots, tabs: standing.tabs, tabsAt: standing.tabsAt };
+      if (focusedPaneHub()) {
+        return conversationHub(tiler.slots(screen()), screen(), hubConversation());
+      }
+      return standsAsHub() ? hubColumn(standingInTheHub(), screen(), hubThreadPane()) : undefined;
+    },
+  );
   const slots = createMemo(() => hub()?.slots ?? tiler.slots(screen()));
   const hubTabs = () => hub()?.tabs ?? [];
   const tabbedAway = (id: PaneId): boolean => {
@@ -1464,7 +1921,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   };
   const benched = createMemo((): PaneSlot[] => {
     if (focusedPaneHub()) return [];
-    if (standsAsHub()) return restingOutOfTheWay();
+    if (standsAsHub() || onTheGround()) return restingOutOfTheWay();
     return tiler.shelf(screen()).map(({ id, spec, spawnRank }) => ({
       id,
       spec,
@@ -1475,7 +1932,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   });
   const waitingOnTheShelf = (): ShelfEntry[] => {
     const entries = tiler.shelf(screen());
-    return standsAsHub() ? entries.filter((entry) => entry.why === "shelved") : entries;
+    return standsAsHub() || onTheGround()
+      ? entries.filter((entry) => entry.why === "shelved")
+      : entries;
   };
   const onShelf = (id: PaneId): boolean => benched().some((slot) => slot.id === id);
   const away = createMemo((): PaneSlot[] => {
@@ -1535,8 +1994,14 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       ),
     [],
   );
-  const shownRects = (): Map<PaneId, Rect> =>
-    new Map(slots().flatMap((slot) => (tabbedAway(slot.id) ? [] : [[slot.id, slot.rect]])));
+  const shownRects = (): Map<PaneId, Rect> => {
+    const town = seatedOnTheGround("ground");
+    return new Map(
+      slots().flatMap((slot) =>
+        tabbedAway(slot.id) ? [] : [[slot.id, slot.id === town ? seats().town : slot.rect]],
+      ),
+    );
+  };
   const shownOnPage = (): Map<PaneId, Rect> => {
     const { left, top } = stage?.getBoundingClientRect() ?? { left: 0, top: 0 };
     return new Map(
@@ -1569,6 +2034,11 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     tiler.focusedSpec()?.kind === "conversation"
       ? props.store.projection(focusedSession())
       : emptyProjection;
+  const leaderLegend = (): LegendKey[] =>
+    leaderLegendActs.flatMap(([action, word]) => {
+      const key = afterTheLeader(keys.describe(action), keys.leader());
+      return key === undefined ? [] : [{ key, word }];
+    });
   const trayIn = (pane: PaneId) => {
     const open = overlay();
     return open?.kind === "tray" && open.pane === pane ? open : undefined;
@@ -1601,6 +2071,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       <div
         class="kw-slot"
         data-pane-id={slot().id}
+        data-kind={slot().spec.kind}
+        data-seat={ground()?.seatOf.get(slot().id)}
         data-lantern={yard.lanternOn(slot().spec) ? "" : undefined}
         data-floating={slot().floating === undefined ? undefined : ""}
         data-changing-layer={changingLayer() === slot().id ? "" : undefined}
@@ -1693,7 +2165,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           class="kw-hub-tabs"
           role="tablist"
           aria-label="the hub's tiles"
-          style={rectStyle({ x: 0, y: 0, width: screen().width, height: hubTabsHeight })}
+          style={rectStyle(
+            hub()?.tabsAt ?? { x: 0, y: 0, width: screen().width, height: hubTabsHeight },
+          )}
         >
           <For each={hubTabs()}>
             {(tab) => (
@@ -1751,78 +2225,160 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   );
 
   return (
-    <div class="kw-workspace" ref={workspaceRoot}>
-      <TopBar
-        mode={topBar.mode()}
-        home={steadIsTheFront ? profile.name : undefined}
-        attention={needsYouLine(true)}
-        outside={tiler.outside().length}
-        keys={keys}
-        onHome={() => target.summon(steadPane.kind)}
-        onNextNeed={() => target.nextNeedsYou()}
-        onGoTo={() => target.openPalette()}
-        onBringInside={() => target.bringPanesInside()}
-        onKeys={() => target.toggleHelp()}
-      />
-      <Yard
-        on={yard.control.on()}
-        settings={settingPanes.beside()}
-        heldBack={yard.heldBack()}
-        foldedAway={yard.foldedAway()}
-        inside={yard.inside()}
-        withdrawn={yard.withdrawn}
-        card={yard.card()}
-        railActive={yard.control.railActive()}
-        reducedMotion={yard.reducedMotion()}
-        shell={shell}
-        ownerOf={yard.ownerOf}
-        panels={yard.panels}
-        lineage={yard.lineage}
-        view={yard.control.view()}
-        railAt={yard.control.railAt()}
-        onEnter={enterFromTheYard}
-        opensOutside={standsAsHub()}
-        onAnswer={yard.answer}
-        onClearSignal={yard.clearSignal}
-        onOpen={yard.open}
-        onInteract={yard.interacted}
-        onToggleView={yard.control.toggleView}
-        onWalk={yard.walkFrom}
-        onRestore={yard.restore}
-        onRailLeft={yard.control.railLeftFor}
-        onReturn={yard.control.leaveRail}
-      >
-        {stageView}
-      </Yard>
+    <div
+      class="kw-workspace"
+      ref={workspaceRoot}
+      data-front={onTheGround() ? "ground" : undefined}
+      data-leader={leaderArmed() ? "" : undefined}
+      style={{ "--kw-quiet-room": onTheGround() ? `${seats().town.width}px` : undefined }}
+    >
+      <Show when={!onTheGround()}>
+        <TopBar
+          mode={topBar.mode()}
+          home={steadIsTheFront ? profile.name : undefined}
+          homeSays={props.goHome === undefined ? undefined : homeWords.mark}
+          attention={needsYouLine(true)}
+          outside={tiler.outside().length}
+          keys={keys}
+          onHome={() =>
+            props.goHome === undefined ? target.summon(steadPane.kind) : props.goHome()
+          }
+          onNextNeed={() => target.nextNeedsYou()}
+          onGoTo={() => target.openPalette()}
+          onBringInside={() => target.bringPanesInside()}
+          onKeys={() => target.toggleHelp()}
+        />
+      </Show>
+      <div class="kw-workspace-row">
+        <Yard
+          on={yard.control.on()}
+          settings={besideTheHub()}
+          heldBack={yard.heldBack()}
+          foldedAway={yard.foldedAway()}
+          inside={yard.inside()}
+          withdrawn={yard.withdrawn}
+          card={yard.card()}
+          railActive={yard.control.railActive()}
+          reducedMotion={yard.reducedMotion()}
+          shell={shell}
+          ownerOf={yard.ownerOf}
+          panels={yard.panels}
+          lineage={yard.lineage}
+          view={yard.control.view()}
+          railAt={yard.control.railAt()}
+          onEnter={enterFromTheYard}
+          opensOutside={standsAsHub()}
+          onAnswer={yard.answer}
+          onClearSignal={yard.clearSignal}
+          onOpen={yard.open}
+          onInteract={yard.interacted}
+          onToggleView={yard.control.toggleView}
+          onWalk={yard.walkFrom}
+          onRestore={yard.restore}
+          onRailLeft={yard.control.railLeftFor}
+          onReturn={yard.control.leaveRail}
+        >
+          {stageView}
+        </Yard>
+        <Show when={feedInTheConsole()} keyed>
+          {(feed) => (
+            <Show
+              when={!onTheGround() || seats().feed !== undefined}
+              fallback={
+                <Show when={seats().rows}>
+                  {(seat) => (
+                    <div class="kw-ground-rows" style={rectStyle(seat())}>
+                      <TrustCard trust={trust} chord={shell.keys.chord("trust.workspace")} />
+                      <FeedRows
+                        shell={homeOfTheFeed()}
+                        most={frontLook.rows.shown}
+                        keys={feedKeys}
+                        looked={standsNow() === "in-front"}
+                        say={say}
+                      />
+                    </div>
+                  )}
+                </Show>
+              }
+            >
+              <FeedColumn
+                feed={feed}
+                keys={feedKeys}
+                looked={standsNow() === "in-front"}
+                reducedMotion={yard.reducedMotion()}
+                creatures={() => homeOfTheFeed().client.creatures()}
+                nameOf={(creature) => shell.creatureNames?.nameOf(creature)}
+                host={props.host}
+                places={steadPlaces}
+                standsOut={standsOutAsAWindow}
+                seat={onTheGround() ? seats().feed : undefined}
+                leader={leaderArmed()}
+                lead={
+                  <Show when={onTheGround()}>
+                    <TrustCard trust={trust} chord={shell.keys.chord("trust.workspace")} />
+                  </Show>
+                }
+                chordsOf={(action) => keys.describeAll(action)}
+                say={say}
+              />
+            </Show>
+          )}
+        </Show>
+      </div>
       <PaneShelf
         items={shelfItems()}
         hint={keys.describe("pane.unshelve")}
         onReturn={(id) => act(tiler.focus(id))}
       />
-      <TrustCard trust={trust} chord={shell.keys.chord("trust.workspace")} />
+      <Show when={!onTheGround() || feedInTheConsole() === undefined}>
+        <TrustCard trust={trust} chord={shell.keys.chord("trust.workspace")} />
+      </Show>
       <OpenFailureCard
         notice={props.openFailure}
         onConnect={() => shell.openPane(connectingPane)}
       />
       <Show when={props.appFault}>{(fault) => <AppFaultCard fault={fault()} />}</Show>
-      <NeedsYouStrip line={needsYouLine(strip.shown() && topBar.mode() !== "attention")} />
-      <StatusLine
-        serverLabel={standingLine(props.standing, props.serverLabel)}
-        serverLost={isLost(props.standing)}
-        folder={props.workspace}
-        model={inferenceWords(props.store.controlsOf(focusedSession()))}
-        projection={focusedProjection()}
-        usage={telemetry(focusedProjection(), props.store.controls.readings(focusedSession()).cost)}
-        preset={props.store.controls.state.preset}
-        trust={trustStatusItem(trust, shell.keys.chord("trust.workspace"))}
-        leader={leaderArmed() ? keys.leader() : undefined}
-        chain={chaining() ? chainHint(keys) : undefined}
-        notice={notice()}
-        gap={props.store.state.gap}
-        lost={props.store.state.lost}
-        update={update}
-        topBar={topBar}
-      />
+      <Show
+        when={onTheGround()}
+        fallback={
+          <>
+            <NeedsYouStrip line={needsYouLine(strip.shown() && topBar.mode() !== "attention")} />
+            <StatusLine
+              serverLabel={standingLine(props.standing, props.serverLabel)}
+              serverLost={isLost(props.standing)}
+              folder={props.workspace}
+              model={inferenceWords(props.store.controlsOf(focusedSession()))}
+              projection={focusedProjection()}
+              usage={telemetry(
+                focusedProjection(),
+                props.store.controls.readings(focusedSession()).cost,
+              )}
+              preset={props.store.controls.state.preset}
+              trust={trustStatusItem(trust, shell.keys.chord("trust.workspace"))}
+              leader={leaderArmed() ? keys.leader() : undefined}
+              chain={chaining() ? chainHint(keys) : undefined}
+              notice={notice()}
+              gap={props.store.state.gap}
+              lost={props.store.state.lost}
+              update={update}
+              topBar={topBar}
+            />
+          </>
+        }
+      >
+        <QuietLine
+          warn={
+            isLost(props.standing) ? standingLine(props.standing, props.serverLabel) : undefined
+          }
+          leader={leaderArmed() ? keys.leader() : undefined}
+          legend={leaderLegend()}
+          chain={chaining() ? chainHint(keys) : undefined}
+          notice={notice()}
+          gap={props.store.state.gap}
+          lost={props.store.state.lost}
+          update={update}
+        />
+      </Show>
       <Switch>
         <Match when={paletteOpen()}>
           {(open) => (
@@ -1850,6 +2406,12 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 }
 
 export const layerChangeMs = 160;
+
+export const noFeedHere = "this console has no feed";
+
+function settingsOfItsSet(item: FeedItem): string[] {
+  return item.set?.things.flatMap((thing) => thing.setting ?? []) ?? [];
+}
 
 function markedNotice(count: number): string {
   const carry = count === 1 ? "carries" : "carry";

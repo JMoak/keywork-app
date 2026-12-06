@@ -47,6 +47,13 @@ export {
   serverFeed,
 } from "./feed.ts";
 export {
+  type FeedItemsClient,
+  type FeedPageAsked,
+  feedChangeOf,
+  feedItemOperations,
+  feedItemRoutes,
+} from "./feed-items.ts";
+export {
   type HonoursClient,
   honourChangeOf,
   honourKey,

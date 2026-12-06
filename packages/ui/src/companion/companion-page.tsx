@@ -5,6 +5,10 @@ import { type AskPick, askKeyPick, cardKeys } from "../page/ask-card.tsx";
 import { type AnswerBy, admitsAnswer } from "../page/ask-card-guard.ts";
 import { askingWhy, askWhy, readWhyKeys, stopAskingWhy } from "../page/ask-card-why.ts";
 import { steadName } from "../panes/stead/copy.ts";
+import { companionBubbleItem, passingLineMs } from "../small-stead/companion-item.ts";
+import { panelKeys } from "../small-stead/keys.ts";
+import { talkWords } from "../small-stead/talk.ts";
+import { TalkLineView } from "../small-stead/talk-line.tsx";
 import { wearRememberedTheme } from "../theme/wardrobe.ts";
 import { accessibleName } from "./announce.ts";
 import {
@@ -33,11 +37,14 @@ import { insideWithHysteresis, unionMask } from "./hit-test.ts";
 import {
   type ChoreAccept,
   type CompanionConditions,
+  type CompanionItem,
   type CompanionPort,
   type CompanionSnapshot,
   type HitMask,
+  type NeedsYouBubble as NeedsYouBubbleShape,
   type NudgeStep,
   restingConditions,
+  type TeamSnapshot,
   type Tier,
 } from "./port.ts";
 import {
@@ -48,6 +55,7 @@ import {
   type Renderer,
   tokensFromStyle,
 } from "./renderer.ts";
+import { type AtRest, shownAtRest } from "./rest.ts";
 import { bubbleShown } from "./snapshot.ts";
 import { groundRow, teamRows, zoomFor } from "./team-figures.ts";
 import { TeamStrip, type TeamStripHandle } from "./team-strip.tsx";
@@ -73,6 +81,7 @@ export interface CompanionPageProps {
 
 export const greetCooldownMs = 2000;
 export const wakeupReportEveryMs = 10_000;
+export const lingersForMs = 700;
 
 export function browserPageHost(): PageHost {
   return {
@@ -117,6 +126,15 @@ export function CompanionPage(props: CompanionPageProps) {
   const [strip, setStrip] = createSignal<TeamStripHandle>();
   const [airUnderFeet, setAirUnderFeet] = createSignal(0);
   const [wording, setWording] = createSignal<string>();
+  const [lingering, setLingering] = createSignal(false);
+  const [keysWithin, setKeysWithin] = createSignal(false);
+  const [windowHasKeys, setWindowHasKeys] = createSignal(true);
+  const [talking, setTalking] = createSignal(false);
+  const [sent, setSent] = createSignal<string>();
+  let draft = "";
+  let line: HTMLInputElement | undefined;
+  let lingerTimer: unknown;
+  let sentTimer: unknown;
   let stage: HTMLDivElement | undefined;
   let creature: HTMLButtonElement | undefined;
   let canvas: HTMLCanvasElement | undefined;
@@ -143,8 +161,22 @@ export function CompanionPage(props: CompanionPageProps) {
   const still = () => conditions().still || reducedMotion();
   const team = () => snapshot()?.team;
   const steadOut = () => snapshot()?.steadOut === true;
+  const fed = () => snapshot()?.item !== undefined;
+  const askedFor = () =>
+    !talking() && (hovering() || lingering() || dragging() || (keysWithin() && windowHasKeys()));
+  const atRest = createMemo(
+    (): AtRest =>
+      shownAtRest({
+        fed: fed(),
+        askedFor: askedFor(),
+        team: team(),
+        current: snapshot()?.creature.slug,
+      }),
+  );
+  const standingTeam = createMemo<TeamSnapshot>((last) => atRest().team ?? last, noTeam);
+  const canTalk = () => fed() && props.port.talk !== undefined;
   const desire = (): Tier => {
-    if (dragging() || hovering() || strip()?.lively() === true) return "interact";
+    if (dragging() || hovering() || talking() || strip()?.lively() === true) return "interact";
     return reacting() ? "active" : "ambient";
   };
   const tier = () => effectiveTier(conditions().ceiling, desire());
@@ -152,9 +184,24 @@ export function CompanionPage(props: CompanionPageProps) {
   const tokens = createMemo(() =>
     tokensFromStyle(host.readToken, snapshot()?.creature.hueStop, conditions().forcedColors),
   );
+  const itemShown = companionBubbleItem({
+    item: () => snapshot()?.item ?? undefined,
+    pointerOver: hovering,
+  });
+  const fedItem = (): CompanionItem | undefined =>
+    snapshot()?.item === undefined ? undefined : itemShown();
   const bubble = () => {
     const current = snapshot();
-    return conditions().quiet || current === undefined ? undefined : bubbleShown(current);
+    if (conditions().quiet || current === undefined) return undefined;
+    if (current.item === undefined) return bubbleShown(current);
+    const item = itemShown();
+    const words = sent();
+    if (words !== undefined && item?.needsYou !== true) return bubbleOfHisWords(current, words);
+    return item === undefined ? undefined : bubbleOfItem(item);
+  };
+  const forTheItem = (): { item?: string } => {
+    const item = fedItem();
+    return item === undefined ? {} : { item: item.id };
   };
   const label = () => {
     const current = snapshot();
@@ -252,6 +299,48 @@ export function CompanionPage(props: CompanionPageProps) {
   };
 
   const open = (): void => props.port.open(snapshot()?.threadId);
+  const pressTheCreature = (): void => {
+    if (fed() && props.port.pressCreature !== undefined) props.port.pressCreature();
+    else open();
+  };
+  const openTheLine = (): void => {
+    if (talking()) return;
+    setSent(undefined);
+    setTalking(true);
+    react(greetBeat);
+    teamChanged();
+  };
+  const keysBackToTheCreature = (): void => {
+    if (document.hasFocus()) creature?.focus({ preventScroll: true });
+  };
+  const closeTheLine = (): void => {
+    if (!talking()) return;
+    setTalking(false);
+    keysBackToTheCreature();
+    teamChanged();
+    props.port.talkClosed?.();
+  };
+  const sendTheLine = (): void => {
+    const words = draft.trim();
+    draft = "";
+    if (words === "") {
+      closeTheLine();
+      return;
+    }
+    setSent(words);
+    host.clearTimeout(sentTimer);
+    sentTimer = host.setTimeout(() => setSent(undefined), passingLineMs);
+    setTalking(false);
+    keysBackToTheCreature();
+    teamChanged();
+    props.port.say?.(words);
+    react(waveBeat);
+  };
+  const openTheBubble = (): void => {
+    const item = fedItem();
+    if (item !== undefined && props.port.pressItem !== undefined) props.port.pressItem(item.id);
+    else open();
+  };
 
   const asked = (): string | undefined => bubble()?.callId;
   const wordingHere = (): boolean => wording() !== undefined && wording() === asked();
@@ -259,11 +348,17 @@ export function CompanionPage(props: CompanionPageProps) {
     const callId = asked();
     if (callId === undefined || !admitsAnswer(by)) return;
     if (pick === "deny") askWhy(callId);
-    else props.port.answer({ callId, pick });
+    else props.port.answer({ callId, pick, ...forTheItem() });
   };
   const deny = (callId: string, reason: DenyReason, note?: string): void => {
     stopAskingWhy(callId);
-    props.port.answer({ callId, pick: "deny", reason, ...(note !== undefined && { note }) });
+    props.port.answer({
+      callId,
+      pick: "deny",
+      reason,
+      ...(note !== undefined && { note }),
+      ...forTheItem(),
+    });
   };
   const giveReason = (reason: DenyReason, by: AnswerBy): void => {
     const callId = asked();
@@ -282,6 +377,7 @@ export function CompanionPage(props: CompanionPageProps) {
       callId: `chore:${chore.creature}/${chore.routineId}`,
       pick: "approve",
       accept: chore,
+      ...forTheItem(),
     });
   };
   const answerByKey = (event: KeyboardEvent): boolean => {
@@ -309,8 +405,9 @@ export function CompanionPage(props: CompanionPageProps) {
     held.closest("[data-team-key]") === null;
 
   const landKeyboard = (): void => {
-    if (restsOnAnotherControl(document.activeElement)) return;
-    if (team() !== undefined && strip() !== undefined) strip()?.land();
+    if (talking()) line?.focus({ preventScroll: true });
+    else if (restsOnAnotherControl(document.activeElement)) return;
+    else if (!fed() && team() !== undefined && strip() !== undefined) strip()?.land();
     else creature?.focus();
   };
 
@@ -348,7 +445,7 @@ export function CompanionPage(props: CompanionPageProps) {
         props.port.dragEnd();
         return;
       case "click":
-        open();
+        pressTheCreature();
         return;
       case "hold":
         react(waveBeat);
@@ -371,13 +468,21 @@ export function CompanionPage(props: CompanionPageProps) {
       lastGreet = host.now();
       react(greetBeat);
     }
+    hover(inside);
+  };
+
+  const hover = (inside: boolean): void => {
+    if (inside === hovering()) return;
+    host.clearTimeout(lingerTimer);
+    setLingering(!inside);
+    if (!inside) lingerTimer = host.setTimeout(() => setLingering(false), lingersForMs);
     setHovering(inside);
   };
 
   const onPointerLeave = (): void => {
     if (drag.kind !== "idle") return;
     setInteractive(false);
-    setHovering(false);
+    hover(false);
   };
 
   const onPointerDown = (event: PointerEvent): void => {
@@ -394,9 +499,20 @@ export function CompanionPage(props: CompanionPageProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || talking()) return;
     if (answerByKey(event)) {
       event.preventDefault();
+      return;
+    }
+    if (event.key === panelKeys.talk && canTalk()) {
+      event.preventDefault();
+      props.port.talk?.();
+      return;
+    }
+    if (event.key === menuKey && fed()) {
+      event.preventDefault();
+      const at = creature?.getBoundingClientRect();
+      props.port.openMenu({ x: Math.round(at?.left ?? 0), y: Math.round(at?.top ?? 0) });
       return;
     }
     const act = event.shiftKey ? movingKeys[event.key] : teamKeys[event.key];
@@ -449,6 +565,14 @@ export function CompanionPage(props: CompanionPageProps) {
       { defer: true },
     ),
   );
+  createEffect(
+    on(
+      () => snapshot()?.item?.arrival,
+      () => setSent(undefined),
+      { defer: true },
+    ),
+  );
+  createEffect(on([atRest, sent], () => teamChanged(), { defer: true }));
   createEffect(() => scheduler.setTier(tier(), conditions().onBattery));
   createEffect(() => scheduler.setStill(still()));
   createEffect(
@@ -476,8 +600,16 @@ export function CompanionPage(props: CompanionPageProps) {
       props.port.onSnapshot(receive),
       props.port.onConditions(setConditions),
       props.port.onSteadKey(askForStead),
-      host.onWindowFocus?.(landKeyboard) ?? (() => undefined),
-      host.onWindowBlur?.(() => strip()?.rest()) ?? (() => undefined),
+      props.port.onTalk?.(openTheLine) ?? (() => undefined),
+      host.onWindowFocus?.(() => {
+        setWindowHasKeys(true);
+        landKeyboard();
+      }) ?? (() => undefined),
+      host.onWindowBlur?.(() => {
+        setWindowHasKeys(false);
+        strip()?.rest();
+        closeTheLine();
+      }) ?? (() => undefined),
     ];
     onCleanup(() => {
       for (const stop of stops) stop();
@@ -486,6 +618,8 @@ export function CompanionPage(props: CompanionPageProps) {
   onCleanup(() => {
     scheduler.stop();
     host.clearTimeout(holdTimer);
+    host.clearTimeout(lingerTimer);
+    host.clearTimeout(sentTimer);
     if (flushHandle !== undefined) host.cancelAnimationFrame(flushHandle);
   });
 
@@ -496,6 +630,8 @@ export function CompanionPage(props: CompanionPageProps) {
       role="application"
       aria-label="companion"
       data-hover={hovering() ? "" : undefined}
+      data-calm={fed() ? "" : undefined}
+      data-asked={askedFor() ? "" : undefined}
       data-plate={conditions().reducedTransparency ? "" : undefined}
       data-forced-colors={conditions().forcedColors ? "" : undefined}
       data-tier={tier()}
@@ -508,11 +644,55 @@ export function CompanionPage(props: CompanionPageProps) {
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onContextMenu={onContextMenu}
+      onFocusIn={() => setKeysWithin(true)}
+      onFocusOut={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || stage?.contains(next) !== true) setKeysWithin(false);
+      }}
     >
-      <Show when={bubble()} fallback={<span />}>
+      <Show when={talking()}>
+        <TalkLineView
+          name={snapshot()?.creature.name ?? "the companion"}
+          draft={draft}
+          who={tokens().identity[0]}
+          tail="below"
+          tailAt={tailOverTheCreature(conditions().scale, canvas?.clientWidth)}
+          style={{
+            width: `calc(${bubbleWidthPx}px * var(--kw-companion-scale))`,
+            "max-width": "calc(100vw - 48px)",
+            "margin-inline": "24px",
+          }}
+          held={(input) => {
+            line = input;
+          }}
+          onTyped={(text) => {
+            draft = text;
+          }}
+          onSend={sendTheLine}
+          onClose={closeTheLine}
+          onLeft={() => {
+            if (document.hasFocus()) closeTheLine();
+          }}
+        />
+      </Show>
+      <Show
+        when={talking() ? undefined : bubble()}
+        fallback={
+          <Show when={!talking()}>
+            <span />
+          </Show>
+        }
+      >
         {(needs) => (
           <NeedsYouBubble
             bubble={needs()}
+            label={
+              sent() !== undefined && fedItem()?.needsYou !== true
+                ? "your words"
+                : fedItem() === undefined || fedItem()?.needsYou === true
+                  ? undefined
+                  : "newest item"
+            }
             keys={cardKeys}
             wording={wordingHere()}
             onAnswer={answer}
@@ -522,35 +702,37 @@ export function CompanionPage(props: CompanionPageProps) {
             onOverturn={(overturn) =>
               props.port.answer({ callId: `decided:${overturn.recordId}`, pick: "deny", overturn })
             }
-            onOpen={open}
+            onOpen={openTheBubble}
           />
         )}
       </Show>
       <div class="kw-companion-floor">
-        <Show when={team()}>
-          {(standing) => (
-            <div
-              class="kw-companion-team"
-              style={{
-                "margin-bottom": `${airUnderFeet() - airUnderTheTeam(conditions().scale, host.devicePixelRatio())}px`,
+        <Show when={atRest().team !== undefined}>
+          <div
+            class="kw-companion-team"
+            style={{
+              "margin-bottom": `${airUnderFeet() - airUnderTheTeam(conditions().scale, host.devicePixelRatio())}px`,
+            }}
+          >
+            <TeamStrip
+              ref={(handle) => {
+                setStrip(handle);
+                onCleanup(() => setStrip(undefined));
               }}
-            >
-              <TeamStrip
-                ref={setStrip}
-                team={standing()}
-                current={snapshot()?.creature.slug}
-                scale={conditions().scale}
-                still={still()}
-                quiet={conditions().quiet}
-                forcedColors={conditions().forcedColors}
-                host={host}
-                onChoose={(slug) => props.port.choose(slug)}
-                onWhereItLives={(slug) => props.port.askForStead({ creature: slug })}
-                onHatch={() => props.port.hatch()}
-                onChanged={teamChanged}
-              />
-            </div>
-          )}
+              team={standingTeam()}
+              egg={atRest().egg}
+              current={snapshot()?.creature.slug}
+              scale={conditions().scale}
+              still={still()}
+              quiet={conditions().quiet}
+              forcedColors={conditions().forcedColors}
+              host={host}
+              onChoose={(slug) => props.port.choose(slug)}
+              onWhereItLives={(slug) => props.port.askForStead({ creature: slug })}
+              onHatch={() => props.port.hatch()}
+              onChanged={teamChanged}
+            />
+          </div>
         </Show>
         <button
           ref={creature}
@@ -561,7 +743,7 @@ export function CompanionPage(props: CompanionPageProps) {
           aria-keyshortcuts="Enter Space"
           tabIndex={conditions().keyboardReachable ? 0 : -1}
           onClick={(event) => {
-            if (event.detail === 0) open();
+            if (event.detail === 0) pressTheCreature();
           }}
         >
           <canvas ref={canvas} class="kw-companion-canvas" hidden={unavailable()} />
@@ -570,45 +752,102 @@ export function CompanionPage(props: CompanionPageProps) {
               appearance unavailable
             </span>
           </Show>
-          <Badge
-            activeThreads={snapshot()?.activeThreads ?? 0}
-            finishedUnseen={snapshot()?.finishedUnseen ?? 0}
-            waiting={snapshot()?.waiting ?? 0}
-          />
+          <Show when={atRest().badge}>
+            <Badge
+              activeThreads={snapshot()?.activeThreads ?? 0}
+              finishedUnseen={snapshot()?.finishedUnseen ?? 0}
+              waiting={snapshot()?.waiting ?? 0}
+            />
+          </Show>
         </button>
       </div>
       <div class="kw-companion-controls">
-        <button
-          type="button"
-          class="kw-companion-control"
-          data-hit
-          aria-keyshortcuts="Enter"
-          onClick={open}
+        <Show
+          when={!fed()}
+          fallback={
+            <Show when={askedFor() && !talking()}>
+              <button
+                type="button"
+                class="kw-companion-mark"
+                data-hit
+                tabIndex={-1}
+                aria-label={intoTheSmallStead}
+                title={intoTheSmallStead}
+                aria-pressed={steadOut()}
+                aria-keyshortcuts="Space"
+                onClick={askForStead}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M9.5 3.5h3v3M12.5 3.5 9 7M6.5 12.5h-3v-3M3.5 12.5 7 9" />
+                </svg>
+              </button>
+            </Show>
+          }
         >
-          talk <kbd>enter</kbd>
-        </button>
-        <button
-          type="button"
-          class="kw-companion-control"
-          data-hit
-          aria-pressed={steadOut()}
-          aria-keyshortcuts="Space"
-          onClick={askForStead}
-        >
-          {steadName} <kbd>space</kbd>
-        </button>
-        <button
-          type="button"
-          class="kw-companion-control"
-          data-hit
-          aria-haspopup="menu"
-          onClick={(event) => props.port.openMenu({ x: event.clientX, y: event.clientY })}
-        >
-          menu
-        </button>
+          <button
+            type="button"
+            class="kw-companion-control"
+            data-hit
+            aria-keyshortcuts="Enter"
+            onClick={open}
+          >
+            talk <kbd>enter</kbd>
+          </button>
+          <button
+            type="button"
+            class="kw-companion-control"
+            data-hit
+            aria-pressed={steadOut()}
+            aria-keyshortcuts="Space"
+            onClick={askForStead}
+          >
+            {steadName} <kbd>space</kbd>
+          </button>
+          <button
+            type="button"
+            class="kw-companion-control"
+            data-hit
+            aria-haspopup="menu"
+            onClick={(event) => props.port.openMenu({ x: event.clientX, y: event.clientY })}
+          >
+            menu
+          </button>
+        </Show>
       </div>
     </div>
   );
+}
+
+function bubbleOfItem(item: CompanionItem): NeedsYouBubbleShape {
+  return {
+    title: item.title,
+    line: item.line,
+    callId: item.callId,
+    answers: item.answers,
+    accept: item.accept,
+  };
+}
+
+// His own words, standing where the creature's answer will, until its item takes their place.
+function bubbleOfHisWords(snapshot: CompanionSnapshot, words: string): NeedsYouBubbleShape {
+  return {
+    title: `${snapshot.creature.name} · ${words}`,
+    line: talkWords.working,
+    callId: undefined,
+    answers: [],
+  };
+}
+
+const noTeam: TeamSnapshot = { kit: "", pitch: 0, members: [] };
+
+export const intoTheSmallStead = `Open as the small ${steadName}`;
+export const menuKey = "m";
+const bubbleWidthPx = 240;
+const creatureWidthPx = 96;
+
+function tailOverTheCreature(sizePercent: number, drawn: number | undefined): number {
+  const scale = sizePercent / 100;
+  return Math.round(bubbleWidthPx * scale - (drawn ?? creatureWidthPx * scale) / 2);
 }
 
 function grants(pick: AskPick): boolean {
@@ -619,6 +858,7 @@ type KeyAct = "reveal" | "before" | "after" | "leave" | "home" | NudgeStep;
 
 export const teamKeys: Readonly<Record<string, KeyAct>> = {
   " ": "reveal",
+  [panelKeys.companion]: "reveal",
   ArrowLeft: "before",
   ArrowRight: "after",
   Escape: "leave",

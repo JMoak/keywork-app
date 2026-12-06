@@ -1,4 +1,9 @@
-import { keyworkProfile, type ProductProfile, topBarModes } from "@keywork-app/product";
+import {
+  displayNameOf,
+  keyworkProfile,
+  type ProductProfile,
+  topBarModes,
+} from "@keywork-app/product";
 
 export type MenuAction =
   | "open-folder"
@@ -9,6 +14,7 @@ export type MenuAction =
   | "about"
   | "screen-stop"
   | "top-bar"
+  | "show-console"
   | "quit";
 
 export type MenuRole =
@@ -60,7 +66,7 @@ export function menuModel(input: MenuInput): readonly MenuItemModel[] {
       recentMenu(input.recents, item),
       { kind: "separator" },
       item("Close Window", "close-window"),
-      ...(mac ? [] : [{ kind: "separator" } as const, item("Quit", "quit")]),
+      ...(mac ? [] : [{ kind: "separator" } as const, item(quitLabel(profile), "quit")]),
     ]),
     submenu("Edit", roles("undo", "redo", "cut", "copy", "paste", "selectAll")),
     submenu("View", [
@@ -124,8 +130,12 @@ function appMenu(
     { kind: "separator" },
     ...roles("hide", "hideOthers", "unhide"),
     { kind: "separator" },
-    item("Quit", "quit"),
+    item(quitLabel(profile), "quit"),
   ]);
+}
+
+export function quitLabel(profile: ProductProfile): string {
+  return profile.closing === "hides" ? `Quit ${displayNameOf(profile)}` : "Quit";
 }
 
 function aboutLabel(profile: ProductProfile): string {

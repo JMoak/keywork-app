@@ -51,7 +51,6 @@ import { creatureSnapshot, defaultAnswers, threadOfAsk } from "../../companion/f
 import type { ChoreAccept, NeedsYouBubble } from "../../companion/port.ts";
 import { bubbleShown } from "../../companion/snapshot.ts";
 import { CompanionSwitchRow } from "../../companion/switch.tsx";
-import { hostFetch } from "../../host/transport.ts";
 import type { BindingSpec } from "../../keys/keymap.ts";
 import type { Rect } from "../../layout/index.ts";
 import { createOnboardingController } from "../../onboarding/controller.ts";
@@ -59,11 +58,12 @@ import { OnboardingOnTheStead, onboardingActionId } from "../../onboarding/index
 import { type AskChords, type AskPick, denialFor } from "../../page/ask-card.tsx";
 import { type AnswerBy, admitsAnswer } from "../../page/ask-card-guard.ts";
 import { readWhyKeys } from "../../page/ask-card-why.ts";
+import { acceptHeldChore } from "../../shell/accept-chore.ts";
 import { answerHeldAsk, askingRun, type HeldAsk } from "../../shell/answer-ask.ts";
+import { frontLook } from "../../shell/front.ts";
 import { useKeyboardScope } from "../../shell/keyboard-claim.ts";
 import { modelsReadingOf } from "../../shell/models.ts";
 import {
-  choreAcceptedLine,
   failedSessionsAmong,
   heldChoresAmong,
   type NeedsYouItem,
@@ -73,7 +73,10 @@ import {
 import { needsYouCount } from "../../shell/needs-you-ledger.ts";
 import type { AwayNotice } from "../../shell/notifications.ts";
 import { decidedAmong, overturnStanding } from "../../shell/overturn.ts";
-import { choresOverFetch } from "../chores/port.ts";
+import { enteredWork } from "../../small-stead/entered.ts";
+import { figureMovesOf } from "../../small-stead/figure-moves.ts";
+import { latestThere } from "../../small-stead/latest-there.ts";
+import { TownMarks } from "../../small-stead/marks.tsx";
 import { projectNotOpenLine } from "../creature/copy.ts";
 import { projectOf } from "../creature/ledger.ts";
 import { ledgerSourceOf } from "../creature/ledger-book.ts";
@@ -136,6 +139,14 @@ import {
   whatAreYouDoing,
 } from "./copy.ts";
 import { HomeOpening } from "./creature-home.tsx";
+import {
+  createKeysHeld,
+  framedIn,
+  type HandAct,
+  pointsAtTheTown,
+  sameRoom,
+  TownHand,
+} from "./ground.tsx";
 import { clockOffsetMinutes, createHabitatWorld, houseOffsetMinutes } from "./habitat.ts";
 import { coatOf } from "./herd.ts";
 import {
@@ -264,6 +275,24 @@ export const steadPane = definePane<SteadSpec>({
       "the town by night, by day, by the clock or as the app is themed",
       "stead-light",
       "draw the town by night, by day, by the house clock, or as the app theme has it",
+    ),
+    "stead.eye": steadAction(
+      "e",
+      "where the eye rests: level, raised, or as the town asks",
+      "stead-eye",
+      "rest the eye level with the town, raised above it, or wherever the town's size asks",
+    ),
+    "stead.corners": steadAction(
+      "c",
+      "rest the turned town on its corners, or square on",
+      "stead-corners",
+      "rest the turned town on its corners, two sides at once, or square on again",
+    ),
+    "stead.project": steadAction(
+      "p",
+      "open a project to send work to",
+      "open-project",
+      "choose a folder to open as a project your creatures can work in",
     ),
     "stead.back": steadAction(
       "escape",
@@ -457,7 +486,7 @@ function SteadPane(props: PaneProps<SteadSpec>) {
 }
 
 function ConnectedStead(props: PaneProps<SteadSpec> & { readonly scope: SteadHomeScope }) {
-  const shell = { ...shellForStead(props.shell, props.scope), rebind: props.shell.rebind };
+  const shell = shellForStead(props.shell, props.scope, { rebind: props.shell.rebind });
   const pane = createMemo(() => parsePaneSpec(props.scope.presentedPane?.()));
   return (
     <Show when={pane()} keyed fallback={<Stead {...props} shell={shell} />}>
@@ -548,6 +577,24 @@ function Stead(props: PaneProps<SteadSpec>) {
   followTheMill(habitat, modelsReadingOf(props.shell), waiting);
   const kit = createMemo((): Kit => kitNamed(preference().kit ?? "") ?? firstKit);
   const [controls, setControls] = createSignal<BlockWorldControls>();
+  const ground = createMemo(() => props.shell.ground?.());
+  const room = createMemo(() => ground()?.room, undefined, { equals: sameRoom });
+  const keysHeld = createKeysHeld(
+    () => props.focused,
+    () => root,
+  );
+  const [pointing, setPointing] = createSignal(false);
+  const pointedAt = (event: PointerEvent): void => {
+    const held = room();
+    if (held === undefined || root === undefined) return;
+    const box = root.getBoundingClientRect();
+    const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+    setPointing(pointsAtTheTown(held, x, y, frontLook.handBandPx));
+  };
+  const framing = createMemo(() => {
+    const held = room();
+    return held === undefined ? undefined : framedIn(held);
+  });
   const [mapShown, setMapShown] = createSignal(false);
   const [mapControls, setMapControls] = createSignal<MapControls>();
   const toggleMap = (): void => (mapShown() ? mapControls()?.stepIn() : void setMapShown(true));
@@ -608,7 +655,18 @@ function Stead(props: PaneProps<SteadSpec>) {
   createEffect(() => {
     if (porchCard() === "away" && away() === undefined) closePorchCard();
   });
-  const opensProject = createProjectOpener(props.shell, setNotice, sites);
+  const townsWork = enteredWork(createMemo(() => props.shell.feedItems?.view()));
+  const figureMoves = figureMovesOf(townsWork);
+  const opensProject = createProjectOpener(
+    props.shell,
+    setNotice,
+    sites,
+    latestThere({
+      feed: () => props.shell.feedItems,
+      surfaces: props.shell.host.surfaces,
+      onPage: (place) => props.shell.steadPlaces?.onPage(place),
+    }),
+  );
   const facing = createFacing({
     board: props.shell.steadPlaces,
     controls,
@@ -657,7 +715,7 @@ function Stead(props: PaneProps<SteadSpec>) {
     if (standing.said() !== undefined) return standing.said();
     if (notice() !== undefined) return notice();
     const waiting = porch();
-    if (waiting?.kind === "upkeep") return undefined;
+    if (waiting?.kind === "upkeep" || carriedByTheFeed(waiting)) return undefined;
     if (waiting?.kind === "chore") {
       return waiting.bubble.accept === undefined
         ? choreOpensHint(keyToTheChore())
@@ -670,6 +728,7 @@ function Stead(props: PaneProps<SteadSpec>) {
   const askedOnTheLine = (): ThreadAtThePorch | QuestionAtThePorch | undefined => {
     const standing = porch();
     const asking = notice() === undefined && heldAsk() !== undefined && !wordingHere();
+    if (carriedByTheFeed(standing)) return undefined;
     return asking && (standing?.kind === "thread" || standing?.kind === "question")
       ? standing
       : undefined;
@@ -842,6 +901,117 @@ function Stead(props: PaneProps<SteadSpec>) {
   );
   const nextStyle = (): void => remember({ kit: after(kits, kit()).id });
   const nextLight = (): void => remember({ light: after(lights, preference().light) });
+  const nextEye = (): void => remember({ eye: after(eyes, preference().eye) });
+  const turnCorners = (): void => remember({ corners: preference().corners !== true });
+  const openProject = (): void => {
+    const open = props.shell.steadHome?.openProject;
+    if (open === undefined) setNotice(noProjectsHere);
+    else open();
+  };
+  const carriedByTheFeed = (standing: Porch | undefined): boolean => {
+    const feed = ground() === undefined ? undefined : props.shell.feedItems;
+    if (feed === undefined || feed.store.standing() === "unserved") return false;
+    return (
+      standing?.kind === "thread" || standing?.kind === "question" || standing?.kind === "chore"
+    );
+  };
+  const handActs = (): HandAct[] => {
+    const chord = props.shell.keys.chord;
+    const settings = notifications?.settings();
+    return [
+      {
+        group: "look",
+        label: "◀",
+        spoken: "turn the stead a quarter to the left",
+        onPress: () => controls()?.turn(-1),
+      },
+      {
+        group: "look",
+        label: "▶",
+        spoken: "turn the stead a quarter to the right",
+        onPress: () => controls()?.turn(1),
+      },
+      {
+        group: "look",
+        label: eyeWords[preference().eye ?? "town"],
+        spoken: eyeSpoken(preference().eye),
+        key: chord("stead.eye"),
+        pressed: preference().eye !== undefined,
+        onPress: nextEye,
+      },
+      {
+        group: "look",
+        label: "on corners",
+        spoken: "rest the turned town on its corners",
+        key: chord("stead.corners"),
+        pressed: preference().corners === true,
+        onPress: turnCorners,
+      },
+      {
+        group: "town",
+        label: mapShown() ? "the town" : "the map",
+        spoken: mapSpoken(mapShown()),
+        key: chord("stead.map"),
+        onPress: toggleMap,
+      },
+      {
+        group: "town",
+        label: kit().name,
+        spoken: styleSpoken(kit().name),
+        key: chord("stead.style"),
+        onPress: nextStyle,
+      },
+      {
+        group: "town",
+        label: lightWords[preference().light ?? "theme"],
+        spoken: lightSpoken(preference().light),
+        key: chord("stead.light"),
+        onPress: nextLight,
+      },
+      ...(settings === undefined
+        ? []
+        : [
+            {
+              group: "town" as const,
+              label: quietActLabel(quiet(), offsetMinutes),
+              spoken: quietActSpoken(quiet(), offsetMinutes),
+              key: chord("stead.quiet"),
+              pressed: porchCard() === "quiet",
+              onPress: toggleQuietCard,
+            },
+          ]),
+      ...(away() === undefined
+        ? []
+        : [
+            {
+              group: "town" as const,
+              label: awayWords.note,
+              spoken: noteSpoken(),
+              key: chord("stead.note"),
+              pressed: porchCard() === "away",
+              onPress: openNote,
+            },
+          ]),
+      ...(props.shell.steadHome?.openProject === undefined
+        ? []
+        : [
+            {
+              group: "more" as const,
+              label: "open project",
+              spoken: "open a project to send work to",
+              key: chord("stead.project"),
+              onPress: openProject,
+            },
+          ]),
+      {
+        group: "more",
+        label: "everything",
+        spoken: "everything else: find a pane or a command",
+        key: chord("palette.go"),
+        onPress: () => ground()?.more(),
+      },
+    ];
+  };
 
   const at = (slug: string | undefined): void => {
     if (slug === undefined || slug === "") return void setCursor(undefined);
@@ -877,6 +1047,12 @@ function Stead(props: PaneProps<SteadSpec>) {
         return nextStyle();
       case "stead.light":
         return nextLight();
+      case "stead.eye":
+        return nextEye();
+      case "stead.corners":
+        return turnCorners();
+      case "stead.project":
+        return openProject();
       case "stead.down":
         return step(1);
       case "stead.up":
@@ -950,7 +1126,7 @@ function Stead(props: PaneProps<SteadSpec>) {
   };
   const bubbleAtThePorch = (): Exclude<Porch, UpkeepAtThePorch> | undefined => {
     const standing = porch();
-    return standing?.kind === "upkeep" ? undefined : standing;
+    return standing?.kind === "upkeep" || carriedByTheFeed(standing) ? undefined : standing;
   };
   const workshopCreature = (): string | undefined => {
     const place = pointed();
@@ -994,53 +1170,66 @@ function Stead(props: PaneProps<SteadSpec>) {
       tabIndex={-1}
       ref={root}
       data-hit={hovered() ? "" : undefined}
+      data-ground={ground() === undefined ? undefined : ""}
+      data-held={ground() !== undefined && keysHeld() ? "" : undefined}
+      data-pointing={ground() !== undefined && pointing() ? "" : undefined}
+      data-leader={ground()?.leader === true ? "" : undefined}
+      onPointerMove={pointedAt}
+      onPointerLeave={() => setPointing(false)}
+      style={{
+        "--kw-town-room-x": room() === undefined ? undefined : `${room()?.x}px`,
+        "--kw-town-room-width": room() === undefined ? undefined : `${room()?.width}px`,
+        "--kw-town-room-foot": roomFoot(room()),
+      }}
     >
-      <div class="kw-ov-head">
-        <span class="kw-ov-head-lead">{head()}</span>
-        <span class="kw-stead-looks" data-native-activation>
-          <KeyAct
-            label={mapShown() ? "the town" : "the map"}
-            chord={props.shell.keys.chord("stead.map")}
-            spoken={mapSpoken(mapShown())}
-            onPress={toggleMap}
-          />
-          <Show when={notifications?.settings()}>
+      <Show when={ground() === undefined}>
+        <div class="kw-ov-head">
+          <span class="kw-ov-head-lead">{head()}</span>
+          <span class="kw-stead-looks" data-native-activation>
             <KeyAct
-              label={quietActLabel(quiet(), offsetMinutes)}
-              chord={props.shell.keys.chord("stead.quiet")}
-              spoken={quietActSpoken(quiet(), offsetMinutes)}
-              pressed={porchCard() === "quiet"}
-              onPress={toggleQuietCard}
+              label={mapShown() ? "the town" : "the map"}
+              chord={props.shell.keys.chord("stead.map")}
+              spoken={mapSpoken(mapShown())}
+              onPress={toggleMap}
             />
-          </Show>
-          <Show when={away()}>
+            <Show when={notifications?.settings()}>
+              <KeyAct
+                label={quietActLabel(quiet(), offsetMinutes)}
+                chord={props.shell.keys.chord("stead.quiet")}
+                spoken={quietActSpoken(quiet(), offsetMinutes)}
+                pressed={porchCard() === "quiet"}
+                onPress={toggleQuietCard}
+              />
+            </Show>
+            <Show when={away()}>
+              <KeyAct
+                label={awayWords.note}
+                chord={props.shell.keys.chord("stead.note")}
+                spoken={noteSpoken()}
+                pressed={porchCard() === "away"}
+                onPress={openNote}
+              />
+            </Show>
             <KeyAct
-              label={awayWords.note}
-              chord={props.shell.keys.chord("stead.note")}
-              spoken={noteSpoken()}
-              pressed={porchCard() === "away"}
-              onPress={openNote}
+              label={kit().name}
+              chord={props.shell.keys.chord("stead.style")}
+              spoken={styleSpoken(kit().name)}
+              onPress={nextStyle}
             />
-          </Show>
-          <KeyAct
-            label={kit().name}
-            chord={props.shell.keys.chord("stead.style")}
-            spoken={styleSpoken(kit().name)}
-            onPress={nextStyle}
-          />
-          <KeyAct
-            label={lightWords[preference().light ?? "theme"]}
-            chord={props.shell.keys.chord("stead.light")}
-            spoken={lightSpoken(preference().light)}
-            onPress={nextLight}
-          />
-        </span>
-      </div>
-      <CompanionSwitchRow
-        switch={props.shell.companion?.toggle()}
-        creatures={residents().length}
-        chord={props.shell.keys.chord("companion.toggle")}
-      />
+            <KeyAct
+              label={lightWords[preference().light ?? "theme"]}
+              chord={props.shell.keys.chord("stead.light")}
+              spoken={lightSpoken(preference().light)}
+              onPress={nextLight}
+            />
+          </span>
+        </div>
+        <CompanionSwitchRow
+          switch={props.shell.companion?.toggle()}
+          creatures={residents().length}
+          chord={props.shell.keys.chord("companion.toggle")}
+        />
+      </Show>
       <BlockWorld
         world={world()}
         focused={props.focused}
@@ -1061,11 +1250,15 @@ function Stead(props: PaneProps<SteadSpec>) {
         board={props.shell.steadPlaces}
         held={cursor()}
         keepClear={keptClear()}
+        framing={framing()}
+        cardsWithin={room()}
+        figureMoves={figureMoves()}
         onSiteCardYield={setSiteCardYields}
         onPick={pick}
         onHover={(hit) => setHovered(hit !== undefined)}
         onControls={setControls}
       >
+        <TownMarks work={townsWork} controls={controls()} />
         <Show when={cursorRect()}>
           {(rect) => (
             <span
@@ -1210,6 +1403,7 @@ function Stead(props: PaneProps<SteadSpec>) {
               offsetMinutes={offsetMinutes}
               waiting={needYou()}
               worked={workedInTheBar(place())}
+              foot={ground() === undefined}
               onPress={(face) => press({ place: place(), face })}
             />
           )}
@@ -1224,19 +1418,27 @@ function Stead(props: PaneProps<SteadSpec>) {
         focused={props.focused}
         creatures={residents().length}
         stored={preference().lands}
+        room={room()}
         keep={(lands) => remember({ lands })}
         onControls={setMapControls}
         onOpen={(land) => setOut(parcelsOn(land), { kind: "store" })}
         onLeft={() => setMapShown(false)}
       />
-      <TownControls
-        eye={preference().eye}
-        corners={preference().corners === true}
-        side={controls()?.side() ?? "front"}
-        onEye={(chosen) => remember({ eye: chosen })}
-        onCorners={(on) => remember({ corners: on })}
-        onTurn={(steps) => controls()?.turn(steps)}
-      />
+      <Show
+        when={room()}
+        fallback={
+          <TownControls
+            eye={preference().eye}
+            corners={preference().corners === true}
+            side={controls()?.side() ?? "front"}
+            onEye={(chosen) => remember({ eye: chosen })}
+            onCorners={(on) => remember({ corners: on })}
+            onTurn={(steps) => controls()?.turn(steps)}
+          />
+        }
+      >
+        {(held) => <TownHand room={held()} acts={handActs()} keysShown={keysHeld()} />}
+      </Show>
       <OnboardingOnTheStead
         shell={props.shell}
         controller={onboarding}
@@ -1247,7 +1449,7 @@ function Stead(props: PaneProps<SteadSpec>) {
       >
         <EmptyState line={steadPane.emptyState(props.shell.keys)} />
       </Show>
-      <Show when={props.shell.steadHome} keyed>
+      <Show when={ground() === undefined ? props.shell.steadHome : undefined} keyed>
         {(scope) => (
           <Show when={currentCreature()?.slug} keyed>
             {(slug) => (
@@ -1301,6 +1503,7 @@ interface PlaceBarProps {
   readonly offsetMinutes: number;
   readonly waiting: number;
   readonly worked: string | undefined;
+  readonly foot: boolean;
   onPress(face: Face | undefined): void;
 }
 
@@ -1312,7 +1515,7 @@ function PlaceBar(props: PlaceBarProps) {
       class="kw-stead-place"
       aria-label={placeName(props.place, props.world)}
       data-native-activation
-      data-stage-foot
+      data-stage-foot={props.foot ? "" : undefined}
     >
       <span class="kw-stead-place-words" title={telling() || undefined}>
         <span class="kw-stead-place-name">{placeName(props.place, props.world)}</span>
@@ -1425,6 +1628,24 @@ export const lightWords: Readonly<Record<NonNullable<SteadSpec["light"]> | "them
   day: "by day",
   clock: "by the clock",
 };
+
+export const eyes = [undefined, "level", "raised"] as const;
+
+export const eyeWords: Readonly<Record<NonNullable<SteadSpec["eye"]> | "town", string>> = {
+  town: "eye by the town",
+  level: "level eye",
+  raised: "raised eye",
+};
+
+export function eyeSpoken(eye: SteadSpec["eye"]): string {
+  return `${eyeWords[eye ?? "town"]}: press for the next`;
+}
+
+function roomFoot(room: { y: number; height: number } | undefined): string | undefined {
+  return room === undefined ? undefined : `${room.y + room.height}px`;
+}
+
+export const noProjectsHere = "A project is opened from the stead's own home.";
 
 export function styleSpoken(style: string): string {
   return `building style ${style}: press for the next`;
@@ -1628,12 +1849,6 @@ function lastPart(directory: string): string {
       .split(/[\\/]/)
       .at(-1) ?? directory
   );
-}
-
-async function acceptHeldChore(shell: ShellSeams, accept: ChoreAccept): Promise<string> {
-  const chores = choresOverFetch(hostFetch(shell.host, shell.workspace));
-  const answer = await chores.accept(accept.creature, accept.routineId, accept.digest);
-  return answer.ok ? choreAcceptedLine(accept.routineId) : answer.error;
 }
 
 function steadAction(

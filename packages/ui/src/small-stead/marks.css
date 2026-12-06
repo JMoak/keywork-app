@@ -1,0 +1,224 @@
+.kw-town-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.kw-town-mark {
+  --kw-town-mark-tone: var(--kw-text-dim);
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--kw-panel);
+  box-shadow: 0 0 0 1px var(--kw-panel);
+  color: var(--kw-town-mark-tone);
+}
+
+.kw-town-mark {
+  transition: opacity 400ms ease-out;
+}
+
+.kw-town-mark[data-rests] {
+  opacity: 0;
+}
+
+.kw-town-mark[data-state="needs-you"] {
+  --kw-town-mark-tone: var(--kw-terminal-yellow);
+}
+
+.kw-town-mark[data-state="delivered"] {
+  --kw-town-mark-tone: var(--kw-success);
+}
+
+.kw-town-mark[data-state="stopped"] {
+  --kw-town-mark-tone: var(--kw-error);
+}
+
+.kw-town-mark[data-state="working"] {
+  --kw-town-mark-tone: var(--kw-accent);
+}
+
+.kw-town-mark[data-state="earned"] {
+  --kw-town-mark-tone: var(--kw-terminal-yellow);
+}
+
+.kw-town-mark-toward {
+  width: 4px;
+  height: 7px;
+  fill: currentColor;
+}
+
+.kw-town-mark[data-edge] {
+  z-index: 1;
+  width: 22px;
+  border-radius: 5px;
+  grid-auto-flow: column;
+  gap: 1px;
+  border: 1px solid var(--kw-town-mark-tone);
+}
+
+.kw-town-mark[data-edge="left"] .kw-town-mark-toward {
+  order: -1;
+  transform: scaleX(-1);
+}
+
+.kw-town-mark[data-edge="top"] .kw-town-mark-toward {
+  order: -1;
+  transform: rotate(-90deg);
+}
+
+.kw-town-mark-reveal {
+  position: absolute;
+  inset: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kw-town-mark[data-rests] .kw-town-mark-reveal {
+  pointer-events: none;
+}
+
+.kw-state-glyph {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+
+.kw-state-glyph-cut {
+  fill: none;
+  stroke: var(--kw-panel);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kw-state-glyph-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+
+.kw-state-glyph[data-state="working"] .kw-state-glyph-dot {
+  animation: kw-town-mark-working 1260ms steps(1) infinite;
+}
+
+.kw-state-glyph[data-state="working"] .kw-state-glyph-dot:nth-child(2) {
+  animation-delay: 420ms;
+}
+
+.kw-state-glyph[data-state="working"] .kw-state-glyph-dot:nth-child(3) {
+  animation-delay: 840ms;
+}
+
+@keyframes kw-town-mark-working {
+  0% {
+    opacity: 1;
+  }
+  33% {
+    opacity: 0.38;
+  }
+}
+
+.kw-town-mark-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--kw-town-mark-reach);
+  height: var(--kw-town-mark-reach);
+  border: 1.5px solid var(--kw-town-mark-tone);
+  border-radius: 50%;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.4);
+  animation: kw-town-mark-ring 1500ms ease-out 2;
+}
+
+@keyframes kw-town-mark-ring {
+  0% {
+    opacity: 0.75;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.6);
+  }
+}
+
+.kw-town-mark[data-move="nod"] {
+  animation: kw-town-mark-nod 1000ms ease-in-out 3;
+}
+
+.kw-town-mark[data-move="shake"] {
+  animation: kw-town-mark-shake 1500ms linear 2;
+}
+
+.kw-town-mark[data-move="breathe"] {
+  animation: kw-town-mark-breathe 1200ms ease-in-out 3;
+}
+
+.kw-town-mark[data-move="hop"] {
+  animation: kw-town-mark-hop 380ms ease-out 1;
+}
+
+@keyframes kw-town-mark-nod {
+  0%,
+  24%,
+  100% {
+    translate: 0 0;
+  }
+  12% {
+    translate: 0 3px;
+  }
+}
+
+@keyframes kw-town-mark-shake {
+  0%,
+  23%,
+  100% {
+    translate: 0 0;
+  }
+  4% {
+    translate: 2.5px 0;
+  }
+  11% {
+    translate: -2px 0;
+  }
+  19% {
+    translate: 1px 0;
+  }
+}
+
+@keyframes kw-town-mark-breathe {
+  50% {
+    scale: 1.25;
+  }
+}
+
+@keyframes kw-town-mark-hop {
+  60% {
+    translate: 0 -5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kw-town-marks .kw-town-mark {
+    transition: none;
+  }
+
+  .kw-town-marks .kw-town-mark,
+  .kw-town-marks .kw-state-glyph .kw-state-glyph-dot {
+    animation: none;
+  }
+
+  .kw-town-marks .kw-town-mark-ring {
+    display: none;
+  }
+}

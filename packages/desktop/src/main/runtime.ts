@@ -14,10 +14,15 @@ import { join, resolve } from "node:path";
 import { type ConsoleClient, keyworkClient } from "@keywork-app/client";
 import type { SessionRow } from "@keywork-app/protocol";
 import { keyworkNight } from "@keywork-app/ui/theme";
-import { app, BrowserWindow, dialog, protocol } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, protocol } from "electron";
 import { hostChannels } from "../shared/channels.ts";
 import { inputHelperPathFor, moverPathFor } from "../shared/sidecar.ts";
-import { startElectronCompanion, startForegroundFeed } from "./companion/index.ts";
+import {
+  type CompanionService,
+  startElectronCompanion,
+  startForegroundFeed,
+} from "./companion/index.ts";
+import { defaultShortcut } from "./companion/preferences.ts";
 import {
   launchFrom,
   type OpenRequest,
@@ -34,6 +39,7 @@ import { installApplicationMenu, trayMark } from "./native.ts";
 import { guardEveryNavigation } from "./navigation-electron.ts";
 import { prepareSharedRuntime } from "./node-consent-electron.ts";
 import { appUserModelIdFor } from "./notify.ts";
+import { watchPauses } from "./pauses-electron.ts";
 import { aboutBox } from "./product.ts";
 import { interruptWork, mayQuit, workAcross } from "./quit.ts";
 import {
@@ -45,13 +51,16 @@ import {
   wireScreen,
 } from "./screen/index.ts";
 import { type DesktopShell, desktopShell } from "./shell.ts";
-import { startElectronSurfaces } from "./surfaces/index.ts";
+import { type ElectronSmallStead, startElectronSmallStead } from "./small-stead/electron.ts";
+import { type SharedKey, sharedKey } from "./small-stead/key.ts";
+import { type StanceWatch, watchStance } from "./stance-electron.ts";
+import { type ScreenRect, startElectronSurfaces } from "./surfaces/index.ts";
 import { wireSurroundings } from "./surroundings-electron.ts";
 import { fileSeams } from "./system.ts";
 import { trayModel } from "./tray.ts";
 import { startUpdater } from "./updater-electron.ts";
 import { userDataDirFor, userDataSourcesOf } from "./user-data.ts";
-import { windowStateBook } from "./window-state.ts";
+import { firstWindowState, windowStateBook } from "./window-state.ts";
 import { quitGate } from "./windows.ts";
 import type { WorkspaceHost } from "./workspace.ts";
 
@@ -66,6 +75,7 @@ export function startDesktop(profile: ProductProfile): void {
     "close-window": "CmdOrCtrl+Shift+W",
     reload: "CmdOrCtrl+R",
     "toggle-devtools": "CmdOrCtrl+Shift+I",
+    ...(profile.closing === "hides" && { quit: "CmdOrCtrl+Q" }),
   };
 
   const invocation = launchFrom(process.argv, process.defaultApp === true);
@@ -74,6 +84,9 @@ export function startDesktop(profile: ProductProfile): void {
   else app.quit();
 
   function launch(): void {
+    let stance: StanceWatch | undefined;
+    let companion: CompanionService | undefined;
+    let smallStead: ElectronSmallStead | undefined;
     const surfaces = startElectronSurfaces({
       platform: process.platform,
       sessionType: process.env.XDG_SESSION_TYPE,
@@ -84,8 +97,20 @@ export function startDesktop(profile: ProductProfile): void {
         said: process.env.KEYWORK_PANES_MOVER,
         exists: existsSync,
       }),
+      worksBehind: profile.worksBehind,
+      stance: profile.worksBehind
+        ? {
+            inFront: () => stance?.now().stands !== "behind",
+            keptFree: () => [...keptFreeBy(companion), ...(smallStead?.keptFree() ?? [])],
+          }
+        : undefined,
     });
-    guardEveryNavigation(surfaces.door);
+    guardEveryNavigation({
+      surfaces: surfaces.door,
+      get smallStead() {
+        return smallStead?.door;
+      },
+    });
     nameTheAppForToasts();
     registerProtocolClient(protocolHandlerFor(invocation));
     prepareScreenBeforeReady({ commandLine: app.commandLine, protocol });
@@ -112,11 +137,34 @@ export function startDesktop(profile: ProductProfile): void {
       const desktop = desktopShell({
         profile,
         workspaces,
-        states: windowStateBook(join(userData, "windows.json"), fileSeams),
+        states: windowStateBook(
+          join(userData, "windows.json"),
+          fileSeams,
+          firstWindowState(profile),
+        ),
         platform: process.platform,
         onLastWindowClosing: process.platform === "darwin" ? undefined : () => app.quit(),
       });
       const dev = !app.isPackaged;
+      let key: SharedKey | undefined;
+      if (profile.worksBehind) {
+        smallStead = startElectronSmallStead({
+          platform: process.platform,
+          userData,
+          backdrop: keyworkNight.tokens.background,
+          consoles: desktop.consoles,
+          showConsole: () => desktop.showConsole(),
+        });
+        key = sharedKey(globalShortcut, {
+          chord: () => companion?.preferences().shortcut ?? defaultShortcut,
+          heard: () => {
+            if (smallStead?.heardTheKey() !== true) desktop.showConsole();
+          },
+          takenByThePanel: () => smallStead?.heardTheKey() === true,
+          log: (line) => console.warn(line),
+        });
+        key.review();
+      }
       const tray = trayMark(process.platform);
       const foreground = startForegroundFeed(process.platform);
       const signaling = {
@@ -165,7 +213,22 @@ export function startDesktop(profile: ProductProfile): void {
         preload: join(import.meta.dirname, "../preload/companion.js"),
         sessionType: process.env.XDG_SESSION_TYPE,
         foreground,
+        shortcuts: key?.forTheCompanion,
       });
+      void companionReady.then((service) => {
+        companion = service;
+        key?.review();
+        service.onPresenceChanged(() => key?.review());
+      });
+      const standing = watchStance({
+        foreground,
+        consoles: desktop.consoles,
+        onConsolesChanged: desktop.onConsolesChanged,
+        holdsPane: (contents) => surfaces.door.holds(contents),
+      });
+      stance = standing;
+      standing.onChange(() => surfaces.standingChanged());
+      const pauses = watchPauses({ foreground, consoles: desktop.consoles });
 
       const act = (action: MenuAction, payload?: string): void => {
         void perform(action, payload, desktop, screen);
@@ -205,6 +268,10 @@ export function startDesktop(profile: ProductProfile): void {
           await desktop.leave();
           await interruptWorkStoppingWithTheApp(workspaces);
           host.abortRelays();
+          standing.dispose();
+          pauses.dispose();
+          smallStead?.dispose();
+          key?.dispose();
           surfaces.dispose();
           (await companionReady).dispose();
           surroundings.dispose();
@@ -320,10 +387,10 @@ export function startDesktop(profile: ProductProfile): void {
         focused?.close();
         return;
       case "reload":
-        consoleOf(focused)?.webContents.reload();
+        consoleOf(focused, desktop)?.webContents.reload();
         return;
       case "toggle-devtools":
-        consoleOf(focused)?.webContents.toggleDevTools();
+        consoleOf(focused, desktop)?.webContents.toggleDevTools();
         return;
       case "about":
         await dialog.showMessageBox(aboutBox(aboutInfo(), profile));
@@ -332,7 +399,10 @@ export function startDesktop(profile: ProductProfile): void {
         await screen.host.sharer.endAll("local-user");
         return;
       case "top-bar":
-        consoleOf(focused)?.webContents.send(hostChannels.topBarChosen, payload);
+        consoleOf(focused, desktop)?.webContents.send(hostChannels.topBarChosen, payload);
+        return;
+      case "show-console":
+        desktop.showConsole();
         return;
       case "quit":
         app.quit();
@@ -340,6 +410,18 @@ export function startDesktop(profile: ProductProfile): void {
   }
 }
 
-function consoleOf(focused: BrowserWindow | null): BrowserWindow | null {
-  return focused?.getParentWindow() ?? focused;
+// A pane outside is owned by its console, or by a window that is never shown and has no page;
+// a key pressed in one of those reaches the console the keeper last used.
+function consoleOf(focused: BrowserWindow | null, desktop: DesktopShell): BrowserWindow | null {
+  const owner: unknown = focused?.getParentWindow();
+  if (owner === null || owner === undefined) return focused;
+  if (owner instanceof BrowserWindow) return owner;
+  const recent = desktop.windows.mostRecentlyActive();
+  return recent === undefined ? null : BrowserWindow.fromId(recent);
+}
+
+function keptFreeBy(companion: CompanionService | undefined): readonly ScreenRect[] {
+  const window = companion?.window();
+  if (window === undefined || window.isDestroyed() || !window.isVisible()) return [];
+  return [window.getBounds()];
 }

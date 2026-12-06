@@ -52,6 +52,9 @@ export interface SurfaceWindowLike {
   nativeHandle(): string;
   sourceId(): string;
   moveAbove(sourceId: string): void;
+  moveTop(): void;
+  // In the band of windows kept above every other, or back at the top of the ordinary ones.
+  setAlwaysOnTop(on: boolean): void;
   getBounds(): ScreenRect;
   setBounds(bounds: ScreenRect): void;
   setPosition(x: number, y: number): void;
@@ -71,6 +74,7 @@ export interface SurfaceWindowLike {
   drawnAfterResize?(since?: PixelSize): Promise<PixelSize | undefined>;
   hide(): void;
   focus(): void;
+  isFocused(): boolean;
   isVisible(): boolean;
   isMaximized(): boolean;
   isDestroyed(): boolean;
@@ -79,7 +83,7 @@ export interface SurfaceWindowLike {
   onCloseRequested(listener: (request: CloseRequest) => void): void;
 }
 
-export type ConsoleSignal = "reframed" | "grabbed" | "unloaded" | "closed";
+export type ConsoleSignal = "reframed" | "grabbed" | "focused" | "unloaded" | "closed";
 
 export interface PixelSize {
   readonly width: number;
@@ -94,6 +98,8 @@ export interface ConsoleWindowLike {
   contentBounds(): ScreenRect;
   isMaximized(): boolean;
   isMinimized(): boolean;
+  isVisible(): boolean;
+  isFocused(): boolean;
   setBounds(bounds: ScreenRect): void;
   maximize(): void;
   unmaximize(): void;

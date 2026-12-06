@@ -146,6 +146,7 @@ export function firstFound<Item, Found>(
 }
 
 function overTheConsole(desk: Desk, from: number): readonly Ground[] {
+  if (desk.behind !== undefined) return [];
   const { gap } = outsideMetrics;
   const insideTheConsole = grownBy(consoleOn(desk), -gap);
   const onTheDisplay = grownBy(desk.workArea, -gap);

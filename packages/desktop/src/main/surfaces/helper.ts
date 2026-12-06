@@ -108,7 +108,9 @@ export interface PanesHelper {
   craft(): Stagecraft;
   glide(id: number, durationMs: number, journeys: readonly Journey[]): void;
   play(id: number, roles: readonly Role[]): void;
-  plan(id: number, parts: readonly PlanPart[]): void;
+  // Marked `above`, the act's windows travel above every other window and land at the top of
+  // the ordinary ones; a mover that has not said it knows the word is never sent it.
+  plan(id: number, parts: readonly PlanPart[], above?: boolean): void;
   gesture(id: number, motions: readonly Motion[]): void;
   painted(window: string, size: { readonly width: number; readonly height: number }): void;
   release(window: string): void;
@@ -116,21 +118,32 @@ export interface PanesHelper {
   sync(): void;
   watch(watcher: HelperWatcher): void;
   retire(why: string): void;
+  // The mover is lost: its process ended, or it stopped answering. One that can be started again
+  // is; otherwise it is retired.
+  lose(why: string): void;
   close(): void;
 }
 
+// How many times in a session a mover that was lost is started again; past that the session goes
+// on without one, so a mover that keeps failing cannot keep the app busy starting it.
+export const moverStartsAgainAtMost = 5;
+
 // A mover that does not know the newer protocol ends, or greets with its usage, when started in
-// it; `asBefore` starts it again as it has always been started, once.
+// it; `asBefore` starts it again as it has always been started, once. A mover that served and was
+// then lost is started again by `afresh`, the way it was started the first time; whatever it had
+// under way is finished without it meanwhile, as when it is retired.
 export function panesHelper(
   pipes: HelperPipes,
   parentPid: number,
   tell: (news: string) => void = () => undefined,
   asBefore?: () => HelperPipes,
+  afresh?: () => HelperPipes,
 ): PanesHelper {
   let state: "starting" | "serving" | "over" = "starting";
   let watcher: HelperWatcher | undefined;
   let speaking = pipes;
   let startAgain = asBefore;
+  let startsLeft = afresh === undefined ? 0 : moverStartsAgainAtMost;
   let craft: Stagecraft = noStagecraft;
 
   const close = (): void => {
@@ -147,12 +160,35 @@ export function panesHelper(
     watcher?.retired();
   };
 
+  const lose = (why: string): void => {
+    if (state !== "serving" || afresh === undefined || startsLeft === 0) {
+      retire(why);
+      return;
+    }
+    startsLeft -= 1;
+    const lost = speaking;
+    state = "starting";
+    craft = noStagecraft;
+    startAgain = asBefore;
+    watcher?.retired();
+    try {
+      listenTo(afresh());
+    } catch {
+      state = "over";
+      lost.kill();
+      tell(`the panes mover is retired for this session: ${why}, and it would not start again`);
+      return;
+    }
+    lost.kill();
+    tell(`the panes mover is started again: ${why}`);
+  };
+
   const say = (line: string): void => {
     if (state !== "serving") return;
     try {
       speaking.write(line);
     } catch {
-      retire("it could not be written to");
+      lose("it could not be written to");
     }
   };
 
@@ -196,6 +232,13 @@ export function panesHelper(
     else if (word === "stats") watcher?.synced();
     else if (word === "refused") refused(rest[0], rest[1]);
     else if (word === "in-place") tell(`the panes mover played ${rest[0]} in place (${rest[1]})`);
+    else if (word === "knows") learned(rest);
+  };
+
+  const learned = (words: readonly string[]): void => {
+    if (!craft.wholeActs || !words.includes(aboveWord)) return;
+    craft = { ...craft, above: true };
+    watcher?.greeted?.();
   };
 
   const listenTo = (next: HelperPipes): void => {
@@ -208,7 +251,7 @@ export function panesHelper(
     next.onClosed(() => {
       if (speaking !== next) return;
       if (state === "starting") failedToStart("its process ended");
-      else retire("its process ended");
+      else lose("its process ended");
     });
   };
   listenTo(pipes);
@@ -219,7 +262,10 @@ export function panesHelper(
     glide: (id, durationMs, journeys) =>
       say(`glide ${id} ${durationMs} ${journeys.map(journeyWord).join(" ")}`),
     play: (id, roles) => say(`play ${id} ${roles.map(roleWord).join(" ")}`),
-    plan: (id, parts) => say(`plan ${id} ${parts.map(partWord).join(" ")}`),
+    plan: (id, parts, above) => {
+      const marked = above === true && craft.above === true ? ` ${aboveWord}` : "";
+      say(`plan ${id}${marked} ${parts.map(partWord).join(" ")}`);
+    },
     gesture: (id, motions) => say(`gesture ${id} ${motions.map(motionWord).join(" ")}`),
     painted: (window, { width, height }) => {
       if (craft.scaled) say(`painted ${window} ${Math.round(width)},${Math.round(height)}`);
@@ -231,6 +277,7 @@ export function panesHelper(
       watcher = next;
     },
     retire,
+    lose,
     close,
   };
 }
@@ -264,6 +311,10 @@ export function helperPipes(path: string, withArguments: readonly string[] = [])
 // The helper answers `stats` only after every command before it has taken effect, which makes
 // the pair the one round trip the protocol has.
 const syncRequest = "stats";
+
+// The word a mover that knows it lists after its greeting, on a line of its own: `knows above`.
+// Older movers refuse a whole plan that carries it.
+const aboveWord = "above";
 
 // Colouring a frame is refused where the desktop cannot do it (before Windows 11), and that
 // says nothing about whether the window can be moved.

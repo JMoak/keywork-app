@@ -2,6 +2,7 @@ import type { PoseName, Skin } from "@keywork-app/habitat";
 import { aspects, front } from "@keywork-app/habitat/block";
 import { gazeTurns } from "@keywork-app/habitat/skins";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { onConsoleShownChange, pageUnseen } from "../../host/page-shown.ts";
 import {
   createRenderer,
   loadSkin,
@@ -87,8 +88,7 @@ export function PortraitView(props: PortraitProps) {
     stopBreathing();
     const held = portrait();
     if (held === undefined || still()) return;
-    const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-    if (hidden) return;
+    if (pageUnseen(canvas)) return;
     const next = idleFrameAfter(held.skin, frame());
     timer = setTimeout(() => {
       setFrame(next.frame);
@@ -146,6 +146,7 @@ export function PortraitView(props: PortraitProps) {
       watchMedia(forcedColorsQuery, paint),
       watchMedia(reducedMotionQuery, () => setStill(turned !== undefined || reducedMotionActive())),
       listen(document, "visibilitychange", breathe),
+      onConsoleShownChange(breathe),
     ];
     onCleanup(() => {
       for (const stop of stops) stop();

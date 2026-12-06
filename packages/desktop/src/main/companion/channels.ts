@@ -33,6 +33,18 @@ export const companionChannels = {
   steadGone: "companion:stead-gone",
   steadKey: "companion:stead-key",
   release: "companion:release",
+  pressItem: "companion:press-item",
+  itemPressed: "companion:item-pressed",
+  summoned: "companion:summoned",
+  summonAsBefore: "companion:summon-as-before",
+  pressCreature: "companion:press-creature",
+  creaturePressed: "companion:creature-pressed",
+  talk: "companion:talk",
+  talkLine: "companion:talk-line",
+  talkOpened: "companion:talk-opened",
+  talkClosed: "companion:talk-closed",
+  say: "companion:say",
+  sayRequested: "companion:say-requested",
 } as const;
 
 export type PresenceMode = "floating" | "tray" | "pane" | "notification";
@@ -62,6 +74,43 @@ export interface NeedsYouBubble {
   answers: readonly AnswerPick[];
   accept?: ChoreAccept | undefined;
   overturn?: OverturnOffer | undefined;
+}
+
+// The feed's newest item about any creature, as the companion's bubble shows it: what needs him
+// stays until answered; anything else passes. `arrival` changes each time it arrives again, and
+// `arrivedAt` says when, by this machine's clock, so a companion that comes back later does not
+// pass it again.
+export interface CompanionItem {
+  id: string;
+  arrival: string;
+  arrivedAt?: number | undefined;
+  title: string;
+  line: string;
+  needsYou: boolean;
+  callId: string | undefined;
+  answers: readonly AnswerPick[];
+  accept?: ChoreAccept | undefined;
+}
+
+// A press on the companion's item: its windows come out of the companion, where it stands.
+export interface ItemPress {
+  id: string;
+  from: { x: number; y: number; width: number; height: number };
+}
+
+// A press on the companion's creature. Only the console's page knows the feed: it sets out the
+// creature's latest work from where the companion stands, or, with nothing ready, asks for the
+// line to talk to it.
+export interface CreaturePress {
+  from: { x: number; y: number; width: number; height: number };
+}
+
+// The global key, pressed while the companion holds it and is showing: the console goes to what
+// needs him first, as the small stead does, and hands back to the key's old way when there is
+// nothing to open there. `focused` is whether the companion had the keyboard when it was pressed.
+export interface Summoned {
+  from: { x: number; y: number; width: number; height: number };
+  focused: boolean;
 }
 
 export interface ChoreAccept {
@@ -141,6 +190,8 @@ export interface CompanionSnapshot {
   decided?: HeldDecision | undefined;
   crate?: boolean | undefined;
   waiting?: number | undefined;
+  // Where the feed drives the bubble: its item, or null with nothing to show.
+  item?: CompanionItem | null | undefined;
 }
 
 export interface CompanionConditions {
@@ -182,6 +233,7 @@ export type AnswerReason = "unsafe" | "not-now" | "other";
 export interface AnswerRequest {
   callId: string;
   pick: AnswerPick;
+  item?: string | undefined;
   reason?: AnswerReason | undefined;
   note?: string | undefined;
   accept?: ChoreAccept | undefined;

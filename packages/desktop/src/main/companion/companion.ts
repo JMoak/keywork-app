@@ -4,14 +4,17 @@ import {
   type AnswerRequest,
   type CompanionConditions,
   type CompanionSnapshot,
+  type CreaturePress,
   companionChannels,
   type DragDelta,
   type HitMask,
+  type ItemPress,
   type MenuRequest,
   type NudgeStep,
   type Presence,
   type SteadAsk,
   type SteadRequest,
+  type Summoned,
   type Tier,
 } from "./channels.ts";
 import { type SamplerPorts, startCpuSampler } from "./cpu-sampler.ts";
@@ -156,6 +159,7 @@ export interface CompanionService {
   dispose(): void;
 }
 
+export const wordsStandForMs = 5_000;
 export const cursorNearDip = 64;
 export const cursorPollNearMs = 33;
 export const cursorPollFarMs = 500;
@@ -190,6 +194,10 @@ class CompanionRuntime {
   mask: HitMask | undefined;
   mouse: MouseMode = "forwarding";
   keyboardReturns = false;
+  lineOpen = false;
+  lineTookTheKeyboard = false;
+  roomForWords = false;
+  wordsTimer: unknown;
   summoned = false;
   wakeups = 0;
   rendererTier: Tier = "hidden";
@@ -330,7 +338,8 @@ class CompanionRuntime {
   }
 
   needsBubble(snapshot: CompanionSnapshot): boolean {
-    const waiting = snapshot.needsYou !== undefined || snapshot.heldChore !== undefined;
+    const fed = snapshot.item !== undefined && snapshot.item !== null;
+    const waiting = fed || snapshot.needsYou !== undefined || snapshot.heldChore !== undefined;
     return waiting && !this.prefs.quiet;
   }
 
@@ -384,9 +393,18 @@ class CompanionRuntime {
       this.summoned = true;
       await this.setHidden(false);
       this.summoned = false;
-    } else if (window.isFocused()) {
-      window.webContents.send(companionChannels.steadKey, undefined);
-    } else this.holdKeyboard();
+    } else if (this.latest?.item !== undefined) {
+      // Only the console's page knows the feed: it opens what needs him, else hands back here.
+      const summoned: Summoned = { from: window.getBounds(), focused: window.isFocused() };
+      this.ports.console.send(companionChannels.summoned, summoned);
+    } else this.summonAsBefore(window.isFocused());
+  }
+
+  summonAsBefore(focused: boolean): void {
+    const window = this.window;
+    if (window?.isVisible() !== true) return;
+    if (focused) window.webContents.send(companionChannels.steadKey, undefined);
+    else this.holdKeyboard();
   }
 
   holdKeyboard(): void {
@@ -397,6 +415,46 @@ class CompanionRuntime {
   releaseKeyboard(): void {
     const window = this.window;
     if (window?.isFocused() === true) window.blur();
+  }
+
+  // The line to talk to the creature opens only at his press or key. The window takes the
+  // keyboard for the length of the line, and room for the line and for his words after it.
+  openTalk(): void {
+    const window = this.window;
+    if (window?.isVisible() !== true) return;
+    if (!this.lineOpen) this.lineTookTheKeyboard = !window.isFocused();
+    this.lineOpen = true;
+    this.ports.clock.clearTimeout(this.wordsTimer);
+    this.roomForWords = true;
+    this.mover?.fit();
+    this.holdKeyboard();
+    window.webContents.send(companionChannels.talkOpened, undefined);
+  }
+
+  // The keyboard goes back where it was: to his other work when the line took it from there; it
+  // stays with the companion when the companion already had it.
+  closeTalk(): void {
+    if (!this.lineOpen) return;
+    this.lineOpen = false;
+    if (this.lineTookTheKeyboard) this.releaseKeyboard();
+    this.lineTookTheKeyboard = false;
+    this.wordsTimer = this.ports.clock.setTimeout(() => {
+      this.roomForWords = false;
+      this.enqueue(() => this.mover?.fit());
+    }, wordsStandForMs);
+  }
+
+  say(text: string): void {
+    if (typeof text === "string" && text.trim() !== "")
+      this.ports.console.send(companionChannels.sayRequested, text);
+    this.closeTalk();
+  }
+
+  pressCreature(): void {
+    const window = this.window;
+    if (window === undefined) return;
+    const press: CreaturePress = { from: window.getBounds() };
+    this.ports.console.send(companionChannels.creaturePressed, press);
   }
 
   setContext(patch: Partial<TierContext>): void {
@@ -522,7 +580,7 @@ class CompanionRuntime {
   sizeOn(displayScale: number): Size {
     const team = this.latest?.team;
     return windowSizeFor(this.prefs.size, {
-      bubble: this.latestNeedsBubble(),
+      bubble: this.latestNeedsBubble() || this.roomForWords,
       displayScale,
       ...(team !== undefined && { team: { members: team.members.length, pitch: team.pitch } }),
     });
@@ -577,6 +635,10 @@ class CompanionRuntime {
     this.paintReported = false;
     this.mouse = "forwarding";
     this.keyboardReturns = false;
+    this.lineOpen = false;
+    this.lineTookTheKeyboard = false;
+    this.roomForWords = false;
+    this.ports.clock.clearTimeout(this.wordsTimer);
     this.context = { ...this.context, windowShown: false, foregroundBusy: false };
     this.controller.update({ foregroundBusy: false });
   }
@@ -755,12 +817,40 @@ class CompanionRuntime {
       pet(() => this.releaseKeyboard()),
     );
     ipc.on(
+      companionChannels.pressItem,
+      pet((id: string) => this.pressItem(id)),
+    );
+    ipc.on(
+      companionChannels.pressCreature,
+      pet(() => this.pressCreature()),
+    );
+    ipc.on(
+      companionChannels.talk,
+      pet(() => this.openTalk()),
+    );
+    ipc.on(
+      companionChannels.talkLine,
+      console(() => this.openTalk()),
+    );
+    ipc.on(
+      companionChannels.talkClosed,
+      pet(() => this.closeTalk()),
+    );
+    ipc.on(
+      companionChannels.say,
+      pet((text: string) => this.say(text)),
+    );
+    ipc.on(
       companionChannels.stead,
       this.petOrConsole((ask: SteadAsk) => this.askForStead(ask)),
     );
     ipc.handle(
       companionChannels.steadAway,
       console(() => this.holdKeyboard()),
+    );
+    ipc.on(
+      companionChannels.summonAsBefore,
+      console((focused: boolean) => this.summonAsBefore(focused === true)),
     );
     ipc.on(
       companionChannels.steadGone,
@@ -866,6 +956,14 @@ class CompanionRuntime {
     this.ports.console.send(companionChannels.hatchRequested, undefined);
   }
 
+  // The item's windows come out of the companion where it stands; the console stays where it is.
+  pressItem(id: string): void {
+    const window = this.window;
+    if (window === undefined || typeof id !== "string") return;
+    const press: ItemPress = { id, from: window.getBounds() };
+    this.ports.console.send(companionChannels.itemPressed, press);
+  }
+
   askForStead(ask: SteadAsk | undefined): void {
     const window = this.window;
     if (window === undefined) return;
@@ -896,6 +994,7 @@ class CompanionRuntime {
 
   dispose(): void {
     this.ports.clock.clearTimeout(this.warmTimer);
+    this.ports.clock.clearTimeout(this.wordsTimer);
     this.disarm();
     this.destroyWindow();
     this.ports.ipc.release();

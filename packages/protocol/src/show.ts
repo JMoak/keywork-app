@@ -65,7 +65,8 @@ export type IsoTime = string;
 
 export type SettingUntil = "seen" | "rests" | IsoTime;
 
-export const settingStates = ["live", "seen", "pinned", "dismissed", "withdrawn"] as const;
+// Since contract 1.44 a setting may be kept "ready" on its feed item, not out.
+export const settingStates = ["live", "seen", "pinned", "dismissed", "withdrawn", "ready"] as const;
 
 export type SettingState = (typeof settingStates)[number];
 
@@ -193,7 +194,21 @@ export interface ShowSettled {
   by: ShowSettledBy;
   // How the pane leaves, when the session named a mood in `withdraw`.
   mood?: Mood | undefined;
+  // Since contract 1.44: the keeper took it back into its feed item. Nothing is settled;
+  // `show.ready` follows with the setting kept under the same id.
+  ready?: true | undefined;
 }
+
+// Since contract 1.44: a setting kept ready on its feed item and not out.
+export interface ShowReady {
+  setting: Setting;
+}
+
+export interface ShowFront {
+  front: boolean;
+}
+
+export const showFrontBody = ["front"] as const;
 
 export const arrangementShapes = [
   "grid",
@@ -346,6 +361,7 @@ export const showRoutes = [
   { method: "POST", path: "/show", operationId: "openSetting" },
   { method: "POST", path: "/show/{id}/answer", operationId: "answerSetting" },
   { method: "DELETE", path: "/show/{id}/signal", operationId: "clearSignal" },
+  { method: "PUT", path: "/show/front", operationId: "reportFront" },
   {
     method: "PUT",
     path: "/sessions/{sessionId}/settings/placements",

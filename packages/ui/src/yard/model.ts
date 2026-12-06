@@ -53,6 +53,7 @@ import { wakeWhenTheYardChanges } from "./wake.ts";
 export interface YardModelSeams {
   readonly shell: ShellSeams;
   readonly home: Accessor<ShellSeams | undefined>;
+  readonly visited?: Accessor<readonly ShellSeams[]> | undefined;
   readonly focusedThread: Accessor<string | undefined>;
   readonly windowFocused: Accessor<boolean>;
   readonly reducedMotion: Accessor<boolean>;
@@ -72,6 +73,7 @@ export interface YardModel {
   attend(notice: AttendNotice): void;
   withdrawn(id: string): boolean;
   shellOf(setting: Pick<YardSetting, "id">): ShellSeams;
+  own(ids: readonly string[], shell: ShellSeams): void;
   ownerOf(setting: YardSetting): string;
   raiseByHand(setting: YardSetting): void;
   restorePlot(plot: PlotCard): void;
@@ -109,12 +111,12 @@ export function createYardModel(seams: YardModelSeams): YardModel {
   const attention = createAttentionFeed();
   const { world, clock, step } = createYardWorld(seams, keeperContext, attention);
   const yard = createMemo(() => yardOf(world.state()));
-  const home = followHome(seams.home, world, (batch) => {
+  const apart = followApart(seams.home, seams.visited ?? (() => []), world, (batch) => {
     withdrawals.note(batch);
     step();
   });
   const shellOf = (setting: Pick<YardSetting, "id">): ShellSeams =>
-    home.owns(setting.id) ? (seams.home() ?? seams.shell) : seams.shell;
+    apart.owner(setting.id) ?? seams.shell;
 
   return {
     settings: () => Object.values(yard().settings).filter(stillShown),
@@ -128,6 +130,7 @@ export function createYardModel(seams: YardModelSeams): YardModel {
     attend: attention.attend,
     withdrawn: withdrawals.has,
     shellOf,
+    own: apart.own,
     ownerOf: (setting) => {
       const owner = ownerOf(setting);
       if (owner.kind === "creature") return world.state().creatures[owner.slug]?.name ?? owner.slug;
@@ -222,36 +225,52 @@ function createYardWorld(
   return { world, clock, step };
 }
 
-interface HomeSource {
-  owns(id: string): boolean;
+interface ApartSource {
+  owner(id: string): ShellSeams | undefined;
+  own(ids: readonly string[], shell: ShellSeams): void;
 }
 
-function followHome(
+// What the servers apart from this console's own set out: the creatures' home while a project is
+// open here, and any bound project's server reached for a feed item's windows. Each setting is
+// answered and reported where it was made.
+function followApart(
   home: Accessor<ShellSeams | undefined>,
+  visited: Accessor<readonly ShellSeams[]>,
   world: HabitatWorld,
   projected: (batch: readonly BusEnvelope[]) => void,
-): HomeSource {
-  const [owned, setOwned] = createSignal<ReadonlySet<string>>(new Set());
-  const own = (ids: readonly string[]): void => {
-    if (ids.length > 0) setOwned((held) => new Set([...held, ...ids]));
+): ApartSource {
+  const [owned, setOwned] = createSignal<ReadonlyMap<string, ShellSeams>>(new Map());
+  const own = (ids: readonly string[], shell: ShellSeams): void => {
+    if (ids.length > 0)
+      setOwned((held) => new Map([...held, ...ids.map((id) => [id, shell] as const)]));
   };
-  const adopt = (batch: readonly BusEnvelope[]): void => {
-    const shows = showEventsIn(batch);
-    if (shows.length === 0) return;
-    own(proposedIn(shows));
-    world.update((held) => projectAll(held, shows));
-    projected(shows);
-  };
+  const adoptFrom =
+    (shell: ShellSeams) =>
+    (batch: readonly BusEnvelope[]): void => {
+      const shows = showEventsIn(batch);
+      if (shows.length === 0) return;
+      own(proposedIn(shows), shell);
+      world.update((held) => projectAll(held, shows));
+      projected(shows);
+    };
   const homeFeed = createMemo(() => home()?.feed);
   createEffect(
     on(homeFeed, (feed) => {
       const shell = untrack(home);
       if (feed === undefined || shell === undefined) return;
-      onCleanup(feed.subscribe(adopt));
-      void seatHome(shell, world, own);
+      onCleanup(feed.subscribe(adoptFrom(shell)));
+      void seatHome(shell, world, (ids) => own(ids, shell));
     }),
   );
-  return { owns: (id) => owned().has(id) };
+  createEffect(
+    on(visited, (shells) => {
+      for (const shell of shells) {
+        onCleanup(shell.feed.subscribe(adoptFrom(shell)));
+        void seatSettings(shell, world, (ids) => own(ids, shell));
+      }
+    }),
+  );
+  return { owner: (id) => owned().get(id), own };
 }
 
 async function seatHome(
@@ -259,11 +278,19 @@ async function seatHome(
   world: HabitatWorld,
   own: (ids: readonly string[]) => void,
 ): Promise<void> {
-  const [listed, creatures] = await Promise.all([
-    askQuietly(() => shell.client.settings()),
+  const [, creatures] = await Promise.all([
+    seatSettings(shell, world, own),
     askQuietly(() => shell.client.creatures()),
   ]);
   if (Array.isArray(creatures)) world.update((held) => seatCreatures(held, creatures));
+}
+
+async function seatSettings(
+  shell: ShellSeams,
+  world: HabitatWorld,
+  own: (ids: readonly string[]) => void,
+): Promise<void> {
+  const listed = await askQuietly(() => shell.client.settings());
   if (!Array.isArray(listed)) return;
   const live = listed.filter(stillShown);
   own(live.map((setting) => setting.id));

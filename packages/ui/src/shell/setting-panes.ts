@@ -82,15 +82,27 @@ export interface SettingPanes {
   setOutAgain(seats: ReadonlyMap<PaneId, ScreenRect>): void;
   setOutByHand(setting: YardSetting): boolean;
   restore(): Promise<void>;
+  holdForAPress(sessionId: string): () => void;
+  keepOffTheRail(ids: readonly string[]): () => void;
 }
 
-export type Leaving = "asked" | "arranged" | "shaped" | "returned" | "grown" | "crowds" | "opened";
+export type Leaving =
+  | "asked"
+  | "arranged"
+  | "shaped"
+  | "returned"
+  | "grown"
+  | "crowds"
+  | "opened"
+  | "pressed";
 
 export const replacementGraceMs = 80;
 
 export const smallMovesFreshForMs = 5_000;
 
 export const arrangementsRemembered = 64;
+
+export const offTheRailAtMostMs = 5_000;
 
 export const sizeNamed: Readonly<Record<SettingSize, SizeName>> = {
   card: "card",
@@ -115,6 +127,8 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     new Set([...putAwayByTheKeeper, ...foundNoRoom]),
   );
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
+  const [pressing, setPressing] = createSignal<ReadonlyMap<string, number>>(new Map());
+  const [goingIn, setGoingIn] = createSignal<ReadonlySet<string>>(new Set());
   const opening = new Map<string, Promise<PaneId | undefined>>();
   const departing = new Map<string, ReturnType<typeof setTimeout>>();
   const moods = new Map<string, Mood>();
@@ -153,9 +167,11 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     held: ReadonlyMap<string, Leaving>,
   ): Leaving | undefined => {
     if (keptBeside().has(setting.id)) return undefined;
+    if (pressing().has(setting.sessionId) && outside.reachesOutside) return "pressed";
     if (arrangedOut().has(setting.id) && outside.reachesOutside)
       return leavingToBeArranged(setting);
-    return held.get(setting.id) ?? reasonToLeave(setting);
+    const kept = held.get(setting.id);
+    return (kept === "pressed" ? undefined : kept) ?? reasonToLeave(setting);
   };
 
   const leaving = createMemo<ReadonlyMap<string, Leaving>>(
@@ -171,7 +187,10 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
   );
 
   const drawnElsewhere = (setting: Pick<Setting, "id">): boolean =>
-    leaving().has(setting.id) || dismissed().has(setting.id) || paneOf(setting.id) !== undefined;
+    leaving().has(setting.id) ||
+    dismissed().has(setting.id) ||
+    goingIn().has(setting.id) ||
+    paneOf(setting.id) !== undefined;
 
   const beside = createMemo<readonly YardSetting[]>(
     () => seams.settings().filter((setting) => !drawnElsewhere(setting)),
@@ -186,7 +205,7 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     const { seat, size, weight } = setting;
     return {
       origin: keepers ? "keeper" : "creature",
-      focus: keepers,
+      focus: hisOwnOpening(why),
       follows: true,
       last,
       company: setting.sessionId,
@@ -317,8 +336,41 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
   const setOff = (id: string): void => {
     const setting = settingOf(id);
     const why = leaving().get(id);
-    if (setting === undefined || why === undefined || dismissed().has(id)) return;
+    if (setting === undefined || why === undefined || why === "pressed" || dismissed().has(id))
+      return;
     void standOutside(setting, why);
+  };
+
+  const holdForAPress = (sessionId: string): (() => void) => {
+    setPressing((held) => new Map([...held, [sessionId, (held.get(sessionId) ?? 0) + 1]]));
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      setPressing((held) => {
+        const left = (held.get(sessionId) ?? 1) - 1;
+        const next = new Map(held);
+        if (left > 0) next.set(sessionId, left);
+        else next.delete(sessionId);
+        return next;
+      });
+    };
+  };
+
+  const backOnTheRailWhenSettled = (ids: readonly string[]): void => {
+    setGoingIn((held) => {
+      const left = [...held].filter((id) => !ids.includes(id));
+      return left.length === held.size ? held : new Set(left);
+    });
+  };
+
+  const keepOffTheRail = (ids: readonly string[]): (() => void) => {
+    setGoingIn((held) => new Set([...held, ...ids]));
+    const atMost = setTimeout(() => backOnTheRailWhenSettled(ids), offTheRailAtMostMs);
+    return () => {
+      clearTimeout(atMost);
+      backOnTheRailWhenSettled(ids);
+    };
   };
 
   createEffect(() => {
@@ -340,6 +392,7 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
 
   const departs = (id: string): void => {
     setDismissed((held) => without(held, id));
+    setGoingIn((held) => without(held, id));
     setArrangedOut((held) => without(held, id));
     noLongerOnTheRail(id);
     if (paneOf(id) === undefined || departing.has(id)) return;
@@ -463,6 +516,7 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     await Promise.all(
       named
         .filter((setting) => paneOf(setting.id) === undefined)
+        .filter((setting) => leaving().get(setting.id) !== "pressed")
         .map((setting) => standOutside(setting, leaving().get(setting.id) ?? "arranged")),
     );
     const standing = named.flatMap((setting) => {
@@ -695,10 +749,19 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     setOutAgain,
     setOutByHand,
     restore,
+    holdForAPress,
+    keepOffTheRail,
   };
 }
 
 const noStandings: ReadonlyMap<PaneId, Placed> = new Map();
+
+// Only what he opened himself takes the keyboard: a card he opened from the rail, or a thing he
+// opened from a pane standing outside. Nothing else that goes out does, his own settings set out
+// again or for room included.
+function hisOwnOpening(why: Leaving): boolean {
+  return why === "opened" || why === "grown";
+}
 
 function risesFromItsPlace({ placeChosen }: Pick<Setting, "placeChosen">): boolean {
   return placeChosen !== undefined;

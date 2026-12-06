@@ -23,6 +23,14 @@ describe("a diff set out for the keeper", () => {
     expect(panelTitleOf(change)).toBe("the math change · every change in the session");
   });
 
+  it("shows only what one delivery changed when its ref is the route that serves that", () => {
+    const ref = "/sessions/thread-1/changes/file?path=src%2Fplan.md&delivery=7dda";
+    expect(satelliteOf(aSetting({ what: { kind: "diff", ref } }))).toEqual({
+      kind: "pane",
+      spec: { kind: "diff", sessionId: "thread-1", path: "src/plan.md", delivery: "7dda" },
+    });
+  });
+
   it("takes a ref as a path only when it reads like one", () => {
     expect(["src/math.ts", "README.md", "packages/ui"].map(namesAPath)).toEqual([true, true, true]);
     expect(["the math change", "change-1", "https://example.com/a.ts"].map(namesAPath)).toEqual([

@@ -1,3 +1,4 @@
+import { isSmallSteadFrame } from "./small-stead/channels.ts";
 import { isSurfaceFrame, surfacePageUrl } from "./surfaces/channels.ts";
 
 export type NavigationVerdict =
@@ -5,7 +6,7 @@ export type NavigationVerdict =
   | { kind: "refuse" }
   | { kind: "hand-off"; url: string };
 
-export type WindowOpenVerdict = NavigationVerdict | { kind: "surface" };
+export type WindowOpenVerdict = NavigationVerdict | { kind: "surface" } | { kind: "small-stead" };
 
 export function navigationVerdict(
   target: string,
@@ -25,6 +26,7 @@ export function windowOpenVerdict(
 ): WindowOpenVerdict {
   if (!isAppPage(opener)) return refuse;
   if (target === surfacePageUrl && isSurfaceFrame(frameName)) return surface;
+  if (target === surfacePageUrl && isSmallSteadFrame(frameName)) return smallStead;
   return handedToTheBrowser(target);
 }
 
@@ -44,6 +46,8 @@ const follow: NavigationVerdict = { kind: "follow" };
 const refuse: NavigationVerdict = { kind: "refuse" };
 
 const surface: WindowOpenVerdict = { kind: "surface" };
+
+const smallStead: WindowOpenVerdict = { kind: "small-stead" };
 
 function handedToTheBrowser(target: string): NavigationVerdict {
   return isWebLink(target) ? { kind: "hand-off", url: target } : refuse;

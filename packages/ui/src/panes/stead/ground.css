@@ -1,0 +1,113 @@
+.kw-stead[data-ground] {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+.kw-stead[data-ground] > .kw-stead-block {
+  --kw-stead-place-room: 0px;
+  position: absolute;
+  inset: 0;
+  width: auto;
+  min-height: 0;
+  background: none;
+}
+
+.kw-town-hand {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px 0;
+  border: 0;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--kw-tempo-quick);
+}
+.kw-stead[data-ground][data-pointing] .kw-town-hand,
+.kw-stead[data-ground][data-held] .kw-town-hand,
+.kw-stead[data-ground][data-leader] .kw-town-hand {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.kw-town-hand > button {
+  margin: 0;
+  padding: 0 0.75ch;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  white-space: nowrap;
+  color: var(--kw-text-mid);
+  background: none;
+  cursor: pointer;
+}
+.kw-town-hand > button[data-starts] {
+  margin-left: 1.5ch;
+}
+.kw-town-hand > button:hover {
+  color: var(--kw-text);
+  background: color-mix(in srgb, var(--kw-text) 9%, transparent);
+}
+.kw-town-hand > button[aria-pressed="true"] {
+  color: var(--kw-accent);
+}
+.kw-town-hand > button:focus-visible {
+  outline: 2px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+.kw-town-hand kbd {
+  display: none;
+  margin-left: 0.75ch;
+  font: inherit;
+  color: var(--kw-text-dim);
+  opacity: 0.8;
+}
+.kw-town-hand[data-keys] kbd {
+  display: inline;
+}
+
+.kw-stead[data-ground] .kw-stead-place {
+  inset: var(--kw-town-room-foot, auto) auto auto var(--kw-town-room-x, 0px);
+  transform: translateY(-100%);
+  box-sizing: border-box;
+  justify-content: center;
+  width: var(--kw-town-room-width, 100%);
+  padding: 0 16px;
+  border: 0;
+  background: none;
+}
+.kw-stead[data-ground] .kw-stead-place button {
+  padding: 0.1rem 0.6rem;
+  border: 0;
+  background: color-mix(in srgb, var(--kw-text) 7%, transparent);
+}
+.kw-stead[data-ground] .kw-stead-place button:hover {
+  background: color-mix(in srgb, var(--kw-text) 14%, transparent);
+}
+
+.kw-stead[data-ground] > .kw-ov-line {
+  position: absolute;
+  left: var(--kw-town-room-x, 0px);
+  top: 40px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: var(--kw-town-room-width, 100%);
+  margin: 0;
+  padding: 0 16px;
+  text-align: center;
+  color: var(--kw-text-mid);
+}
+
+@media (forced-colors: active) {
+  .kw-town-hand > button[aria-pressed="true"] {
+    text-decoration: underline;
+  }
+}

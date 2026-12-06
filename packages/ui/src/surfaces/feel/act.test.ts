@@ -286,6 +286,37 @@ describe("the console in the act", () => {
   });
 });
 
+describe("a set the keeper pressed", () => {
+  const item: ScreenRect = { x: 1560, y: 860, width: 320, height: 56 };
+
+  it("unfolds out of what he pressed, every window of it, in the mood given", () => {
+    const entering = seatsFor(3).map((pane) => ({
+      show: showOf(pane),
+      origin: "pressed" as const,
+      from: item,
+    }));
+    const { act } = composedAct(sceneOf("eager", { entering }));
+    for (const part of act.parts) {
+      expect(part.entering?.how).toMatchObject({ style: "unfold", from: item, bounce: 0.15 });
+    }
+  });
+
+  it("folds back into it as one act, all gone within half a second", () => {
+    const leaving = seatsFor(3).map(({ id, seat }) => ({
+      id,
+      from: seat,
+      origin: "pressed" as const,
+      into: item,
+    }));
+    const { act } = composedAct(sceneOf("brisk", { leaving }));
+    for (const part of act.parts) {
+      expect(part.leaving?.style).toBe("fold");
+      expect(part.to).toEqual(item);
+    }
+    expect(Math.max(...act.parts.map(landsAt))).toBeLessThanOrEqual(timing.restWithinMs);
+  });
+});
+
 function stepped(from: ScreenRect, to: ScreenRect, going: "aside" | "home") {
   return { from, to, maximized: false, going };
 }

@@ -1,3 +1,4 @@
+import type { ProductProfile } from "@keywork-app/product";
 import { z } from "zod";
 import type { FileSeams } from "./recents.ts";
 
@@ -33,7 +34,15 @@ export interface WindowStateBook {
   write(key: string, state: WindowState): Promise<void>;
 }
 
-export function windowStateBook(file: string, seams: FileSeams): WindowStateBook {
+export function firstWindowState(profile: Pick<ProductProfile, "firstStand">): WindowState {
+  return { ...defaultWindowState, maximized: profile.firstStand === "covering" };
+}
+
+export function windowStateBook(
+  file: string,
+  seams: FileSeams,
+  first: WindowState = defaultWindowState,
+): WindowStateBook {
   const load = async (): Promise<Record<string, WindowState>> => {
     const text = await seams.readText(file);
     if (text === undefined) return {};
@@ -41,7 +50,7 @@ export function windowStateBook(file: string, seams: FileSeams): WindowStateBook
     return parsed.success ? parsed.data.windows : {};
   };
   return {
-    read: async (key) => (await load())[key] ?? defaultWindowState,
+    read: async (key) => (await load())[key] ?? first,
     write: async (key, state) => {
       const windows = { ...(await load()), [key]: state };
       const temporary = `${file}.tmp`;
@@ -58,6 +67,18 @@ export function windowStateKey(
   if (workspace === undefined) return frontDoorKey;
   const slashed = workspace.replace(/\\/g, "/").replace(/\/+$/, "");
   return platform === "win32" ? slashed.toLowerCase() : slashed;
+}
+
+// The keys a console's place is kept under: the workspace it shows, and for a console that opened
+// at home under a profile that starts there, home's own as well, so a project opened from home,
+// or reached from it, never takes home's place away.
+export function placeKeysOf(
+  shows: string | undefined,
+  openedAtHome: boolean,
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  const key = windowStateKey(shows, platform);
+  return openedAtHome && key !== frontDoorKey ? [frontDoorKey, key] : [key];
 }
 
 export interface Display {

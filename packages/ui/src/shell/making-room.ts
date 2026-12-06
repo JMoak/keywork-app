@@ -23,6 +23,8 @@ export interface RoomMakerSeams {
   motion(): MotionPrefs;
   panesOutside(): number;
   say(line: string): void;
+  // Whether the console may step aside at all: not while it is the ground the panes stand over.
+  stepsAside?(): boolean;
 }
 
 export interface RoomMaker {
@@ -53,6 +55,7 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
   const [craft, setCraft] = createSignal<Stagecraft>(noStagecraft);
   let watchingTheKeeper = false;
   let restoring = true;
+  let consoleAway = false;
   let lastStep: Promise<unknown> = Promise.resolve();
   let waiting:
     | { readonly step: ConsoleStep; readonly alone: ReturnType<typeof setTimeout> }
@@ -147,8 +150,11 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
     return { ...desk, console: move.to.bounds, consoleMaximized: move.to.maximized };
   };
 
+  const staysOnTheGround = (): boolean => seams.stepsAside?.() === false;
+
   const roomFor = async (asked: RoomAsked): Promise<Desk> => {
     const desk = (await port?.desk().catch(() => undefined)) ?? asked.desk;
+    if (desk.behind !== undefined || staysOnTheGround()) return asked.desk;
     const { on: makesRoom, spell } = held();
     if (makesRoom && spell !== undefined && homeward !== undefined) {
       return becomeTheHub(asked.company, desk, spell.home);
@@ -173,7 +179,7 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
 
   const returnWhenNoneIsOutside = (): Promise<void> =>
     inTurn(async () => {
-      if (seams.panesOutside() === 0) await goHome();
+      if (seams.panesOutside() === 0 && !consoleAway) await goHome();
     });
 
   const standAgainAsTheHub = async (spell: Spell): Promise<void> => {
@@ -185,7 +191,7 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
 
   const settleIn = async (): Promise<void> => {
     const { spell } = held();
-    const nothingToHub = port === undefined || seams.panesOutside() === 0;
+    const nothingToHub = port === undefined || seams.panesOutside() === 0 || staysOnTheGround();
     if (spell !== undefined && nothingToHub) await goHome();
     else if (spell !== undefined && !spell.keepers) await standAgainAsTheHub(spell);
     watchingTheKeeper = true;
@@ -199,7 +205,16 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
     keep({ ...held(), spell: { ...spell, keepers: true } });
   };
 
-  const stopWatching = port?.onDeskChanged(theKeeperMovedIt);
+  const cameForward = (desk: Desk): void => {
+    const wasAway = consoleAway;
+    consoleAway = desk.behind !== undefined;
+    if (wasAway && !consoleAway && !restoring) void returnWhenNoneIsOutside();
+  };
+
+  const stopWatching = port?.onDeskChanged((desk) => {
+    cameForward(desk);
+    theKeeperMovedIt(desk);
+  });
   const stopHearingOfCraft = port?.onCraftChanged?.(setCraft);
   port?.craft?.().then(setCraft, () => undefined);
   onCleanup(() => {
@@ -213,6 +228,15 @@ export function createRoomMaker(seams: RoomMakerSeams): RoomMaker {
       () => seams.panesOutside() === 0,
       (noneOutside) => {
         if (noneOutside && !restoring) void returnWhenNoneIsOutside();
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      staysOnTheGround,
+      (grounded) => {
+        if (grounded && !restoring) void inTurn(goHome);
       },
       { defer: true },
     ),

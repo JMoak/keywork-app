@@ -1,3 +1,5 @@
+import type { PaneSpecBase } from "../../panes/registry.ts";
+import type { SetOutAs, SetPressed, SetTakenAs, SetTakenIn } from "../../shell/pressed-sets.ts";
 import type { ScreenRect, SurfaceId } from "../port.ts";
 
 export const surfacesPerfHookName = "__keyworkPanesOutsidePerf";
@@ -5,6 +7,8 @@ export const surfacesPerfRequest = "keywork:panes-outside-perf";
 
 export interface SurfacesPerfHook {
   popOutside(): Promise<PoppedOutside>;
+  readonly setOutSet?: ((set: SetPressed<PaneSpecBase>) => Promise<SetOutAs>) | undefined;
+  readonly takeInSet?: ((set: SetTakenIn<PaneSpecBase>) => Promise<SetTakenAs>) | undefined;
 }
 
 export interface PoppedOutside {

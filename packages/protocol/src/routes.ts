@@ -11,6 +11,7 @@ import {
   ruleClassBody,
 } from "./creatures.ts";
 import { deliveryRoutes } from "./deliveries.ts";
+import { feedRoutes } from "./feed.ts";
 import { honourRoutes } from "./honours.ts";
 import { ledgerRoutes } from "./ledger.ts";
 import { lifecycleRoutes } from "./lifecycle.ts";
@@ -23,13 +24,19 @@ import { promiseAnswerBody, promiseRoutes } from "./promises.ts";
 import { routineFileBody, routineRoutes } from "./routines.ts";
 import { sceneRoutes } from "./scenes.ts";
 import { hunkVerdictBody, promptInjectionBody } from "./sessions.ts";
-import { placementsReportBody, showAnswerBody, showOpeningBody, showRoutes } from "./show.ts";
+import {
+  placementsReportBody,
+  showAnswerBody,
+  showFrontBody,
+  showOpeningBody,
+  showRoutes,
+} from "./show.ts";
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.17.0";
+export const protocolVersion = "0.18.0";
 
-export const contractVersion = "1.43";
+export const contractVersion = "1.44";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -72,6 +79,7 @@ export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   answerSetting: showAnswerBody,
   openSetting: showOpeningBody,
   reportPlacements: placementsReportBody,
+  reportFront: showFrontBody,
   changeNotifications: notificationSettingsBody,
   answerCreatureQuestion: promiseAnswerBody,
 };
@@ -176,6 +184,7 @@ export const routes = [
   ...notificationRoutes,
   ...promiseRoutes,
   ...deliveryRoutes,
+  ...feedRoutes,
 ] as const satisfies readonly RouteShape[];
 
 export type OperationId = (typeof routes)[number]["operationId"];

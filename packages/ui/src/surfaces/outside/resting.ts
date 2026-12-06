@@ -19,6 +19,7 @@ import {
 } from "../feel/patterns.ts";
 import type { Desk, ScreenRect, SurfaceId } from "../port.ts";
 import { areaHolding, presetSize, type SizeName, sizeLadder } from "./grid.ts";
+import { heldBeside, sizingAreaOf } from "./ground.ts";
 import { roomsToDealOn } from "./stage.ts";
 
 export interface Seeking {
@@ -119,7 +120,7 @@ export function besideItsParent(
   const largestFirst = arrivalSizes
     .slice(0, wanted + 1)
     .toReversed()
-    .map((name) => presetSize(name, area, kind));
+    .map((name) => heldBeside(desk, presetSize(name, area, kind)));
   const taken = [desk.console, ...standing];
   return largestFirst.flatMap((size) => seatBesidePane(desk, parent, size, taken) ?? [])[0];
 }
@@ -135,7 +136,7 @@ export function arisenBeside(
   const largestFirst = arrivalSizes
     .slice(0, wanted + 1)
     .toReversed()
-    .map((name) => presetSize(name, area, kind));
+    .map((name) => heldBeside(desk, presetSize(name, area, kind)));
   return seatedBeside(desk, parent, largestFirst, standing);
 }
 
@@ -222,8 +223,8 @@ function wayFor(
   taken: readonly ScreenRect[],
   taste: Taste,
 ): Way | undefined {
-  const ladder = ladderFor(desk.workArea, seeking, taste);
-  const roomy = aLonePaneToWorkIn(seeking, desk.workArea) ? ladder.slice(0, roomyRungs) : [];
+  const ladder = ladderFor(desk, seeking, taste);
+  const roomy = aLonePaneToWorkIn(seeking, sizingAreaOf(desk)) ? ladder.slice(0, roomyRungs) : [];
   const atItsSize =
     firstFound(roomy, (rung) => {
       const ways = waysAtTheirSize({ desk, ladder: [rung], standing: taken });
@@ -249,7 +250,7 @@ function troupeWay(
   const sought: Sought = {
     desk,
     clear: roomsToDealOn(desk, taken),
-    ladder: ladderFor(desk.workArea, seeking, taste),
+    ladder: ladderFor(desk, seeking, taste),
     shapes: shapesFor(troupe, seeking),
     standing: taken,
     led: isLed(seeking),
@@ -302,7 +303,8 @@ function isLed(seeking: readonly Seeking[]): boolean {
   return seeking.some((pane) => (pane.weight ?? 0) >= paneWeights.leads);
 }
 
-function ladderFor(area: ScreenRect, seeking: readonly Seeking[], taste: Taste): Wanted[][] {
+function ladderFor(desk: Desk, seeking: readonly Seeking[], taste: Taste): Wanted[][] {
+  const area = sizingAreaOf(desk);
   const wanted = seeking.map((pane) =>
     arrivalSizes.indexOf(pane.wanted ?? sizeWanted(pane.kind, pane.measured, area)),
   );
@@ -311,7 +313,7 @@ function ladderFor(area: ScreenRect, seeking: readonly Seeking[], taste: Taste):
   return Array.from({ length: largest + 1 }, (_, down) =>
     seeking.map((pane, index) => {
       const rung = Math.min(wanted[index] ?? 0, largest - down);
-      const size = presetSize(arrivalSizes[rung] ?? "card", area, pane.kind);
+      const size = heldBeside(desk, presetSize(arrivalSizes[rung] ?? "card", area, pane.kind));
       return { id: pane.id, size, weight: weights[index], stands: pane.stands };
     }),
   );

@@ -99,6 +99,23 @@ describe("how one window arrives, by where it comes from and then by its mood", 
     });
   });
 
+  it("unfolds from the thing the keeper pressed whatever the mood, in the mood's own bounce", () => {
+    for (const mood of moods) {
+      expect(arrives("pressed", mood)).toMatchObject({ style: "unfold", from: "pressed" });
+    }
+    expect(arrives("pressed", "calm")).toEqual({
+      style: "unfold",
+      from: "pressed",
+      bounce: 0,
+      leans: false,
+    });
+    expect(arrives("pressed", "playful")).toMatchObject({ bounce: 0.3 });
+    expect(arrives("pressed", "brisk", { scaled: false })).toMatchObject({
+      style: "lift",
+      from: "pressed",
+    });
+  });
+
   it("falls back from a pop to a fade and lift in place, and leaves a glide as it is", () => {
     const inPlace = { scaled: false };
     expect(arrives("nowhere", "brisk", inPlace)).toMatchObject({ style: "lift", from: "seat" });

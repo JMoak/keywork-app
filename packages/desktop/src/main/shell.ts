@@ -3,10 +3,12 @@ import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { BrowserWindow, screen } from "electron";
 import { hostChannels } from "../shared/channels.ts";
 import { appPageArgument } from "./app-page.ts";
+import { type ConsoleCloses, whenAConsoleCloses } from "./closing.ts";
 import { markImage } from "./native.ts";
 import { windowTitle } from "./product.ts";
 import { trayModel } from "./tray.ts";
 import {
+  placeKeysOf,
   positionOn,
   type WindowState,
   type WindowStateBook,
@@ -17,6 +19,8 @@ import type { WorkspaceHost } from "./workspace.ts";
 
 export interface DesktopShell {
   readonly windows: WindowRegistry;
+  consoles(): readonly BrowserWindow[];
+  onConsolesChanged(listener: () => void): () => void;
   openWindow(workspace?: string): Promise<BrowserWindow>;
   openPath(path: string): Promise<void>;
   bindWindow(windowId: number, workspace: string): Promise<void>;
@@ -39,16 +43,43 @@ export interface ShellSeams {
 export function desktopShell(seams: ShellSeams): DesktopShell {
   const windows = windowRegistry();
   const consoleWindows = new Set<number>();
+  const openedAtHome = new Set<number>();
+  const consolesWatched = new Set<() => void>();
   const { workspaces, states, profile = keyworkProfile } = seams;
   let leaving = false;
 
-  const remember = (window: BrowserWindow): Promise<void> =>
-    states
-      .write(windowStateKey(windows.workspaceOf(window.id), seams.platform), stateOf(window))
-      .catch(() => undefined);
+  const consoles = (): BrowserWindow[] =>
+    [...consoleWindows].flatMap((id) => BrowserWindow.fromId(id) ?? []);
+
+  const consolesChanged = (): void => {
+    for (const listener of [...consolesWatched]) listener();
+  };
+
+  const watchShowing = (window: BrowserWindow): void => {
+    window.on("show", consolesChanged);
+    window.on("hide", consolesChanged);
+    window.on("minimize", consolesChanged);
+    window.on("restore", consolesChanged);
+  };
+
+  const remember = async (window: BrowserWindow): Promise<void> => {
+    const state = stateOf(window);
+    const shows = windows.workspaceOf(window.id);
+    for (const key of placeKeysOf(shows, openedAtHome.has(window.id), seams.platform)) {
+      await states.write(key, state).catch(() => undefined);
+    }
+  };
 
   const closesTheLastWindow = (windowId: number): boolean =>
     consoleWindows.size === 1 && consoleWindows.has(windowId);
+
+  const closes = (window: BrowserWindow): ConsoleCloses =>
+    whenAConsoleCloses({
+      closing: profile.closing,
+      leaving,
+      lastConsole: closesTheLastWindow(window.id),
+      quitsWithTheLast: seams.onLastWindowClosing !== undefined,
+    });
 
   const releaseIfLast = async (
     release: { workspace: string; lastWindow: boolean } | undefined,
@@ -83,22 +114,30 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
     const window = createWindow(remembered, profile);
     windows.add(window.id, workspace);
     consoleWindows.add(window.id);
+    if (workspace === undefined && profile.startup === "creature") openedAtHome.add(window.id);
+    watchShowing(window);
     window.on("page-title-updated", (event) => {
       event.preventDefault();
       window.setTitle(titleFor(window.id));
     });
     window.on("focus", () => windows.focused(window.id));
     window.on("close", (event) => {
-      if (leaving) return;
-      if (seams.onLastWindowClosing !== undefined && closesTheLastWindow(window.id)) {
-        event.preventDefault();
-        seams.onLastWindowClosing();
+      const closing = closes(window);
+      if (closing === "closes") {
+        if (!leaving) void remember(window);
         return;
       }
-      void remember(window);
+      event.preventDefault();
+      if (closing === "quits") seams.onLastWindowClosing?.();
+      else {
+        void remember(window);
+        window.hide();
+      }
     });
     window.on("closed", () => {
       consoleWindows.delete(window.id);
+      openedAtHome.delete(window.id);
+      consolesChanged();
       void releaseIfLast(windows.remove(window.id));
     });
     window.once("ready-to-show", () => {
@@ -127,6 +166,11 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
 
   return {
     windows,
+    consoles,
+    onConsolesChanged: (listener) => {
+      consolesWatched.add(listener);
+      return () => consolesWatched.delete(listener);
+    },
     openWindow,
     openPath: async (path) => {
       const placement = windows.placeFor(path);
@@ -158,8 +202,7 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
     },
     leave: async () => {
       leaving = true;
-      const open = [...consoleWindows].flatMap((id) => BrowserWindow.fromId(id) ?? []);
-      await Promise.all(open.map(remember));
+      await Promise.all(consoles().map(remember));
     },
     broadcast: (channel, payload) => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
@@ -183,6 +226,7 @@ function createWindow(remembered: WindowState, profile: ProductProfile): Browser
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: !profile.worksBehind,
     },
   });
 }

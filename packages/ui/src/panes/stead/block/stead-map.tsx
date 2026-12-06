@@ -1,6 +1,7 @@
 import type { Appearance, Kit, Land, LandMemory } from "@keywork-app/habitat/block";
 import { Show } from "solid-js";
 import { useProductProfile } from "../../../chrome/product.ts";
+import type { Rect } from "../../../layout/index.ts";
 import type { ShellSeams } from "../../registry.ts";
 import type { BlockWorldControls } from "./block-world.tsx";
 import { createLands, type KeptLands, machineSeamsOf } from "./machines.ts";
@@ -16,6 +17,7 @@ export interface SteadMapProps {
   readonly focused: boolean;
   readonly creatures: number;
   readonly stored: LandMemory | undefined;
+  readonly room?: Rect | undefined;
   keep(memory: KeptLands): void;
   onControls(controls: MapControls): void;
   onOpen(land: Land): void;
@@ -40,6 +42,7 @@ export function SteadMap(props: SteadMapProps) {
           side={town().side()}
           focused={props.focused}
           creatures={props.creatures}
+          room={props.room}
           product={capitalised(profile.name)}
           onControls={(controls) => props.onControls(controls)}
           onPress={(land) => props.onOpen(land)}
