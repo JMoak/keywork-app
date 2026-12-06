@@ -93,7 +93,15 @@ export const companionPreferencesSchema = z
       .nullable()
       .default(null)
       .describe(
-        "The creature last chosen, by slug; exists so the companion after a restart is the one the keeper was last with, and null until a choice is made.",
+        "The creature last chosen anywhere, by slug: a conversation opened, a place chosen, a figure pressed, the companion's menu. It exists so the companion after a restart is the one the keeper was last with when nothing needs him, and is null until a choice is made. Only the keeper's own choice writes it, never a creature coming to need him.",
+      ),
+    staysAs: z
+      .string()
+      .min(1)
+      .nullable()
+      .default(null)
+      .describe(
+        "The creature the companion stays as, by slug, or null. Null, the default, lets the creature that most recently came to need the keeper take the companion's spot. A slug keeps one familiar face there, relaying what the others need; only the keeper's choice at the companion (its menu, the switch-creature command, a figure pressed there) changes it, never a conversation opened elsewhere and never need. It is stored apart from the creature last chosen so that choosing elsewhere cannot move it, and it is kept when that creature is boarded up or removed, so it holds again if the creature returns.",
       ),
     motion: z
       .enum(["system", "reduce", "full"])

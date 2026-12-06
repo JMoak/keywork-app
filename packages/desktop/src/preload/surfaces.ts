@@ -43,6 +43,8 @@ export function surfacesPort(ipc: SurfacesIpc): SurfacesPort {
         onTop === true ? ({ bottomToTop, onTop } satisfies Restack) : bottomToTop,
       ) as Promise<void>,
     frame: (id, frame) => ipc.invoke(surfaceChannels.frame, { id, frame }) as Promise<void>,
+    backdrop: (id, backdrop) =>
+      ipc.invoke(surfaceChannels.backdrop, { id, backdrop }) as Promise<void>,
     moveConsole: (move) => ipc.invoke(surfaceChannels.moveConsole, move) as Promise<ConsoleMoved>,
     onLeaving: subscribe<null>(surfaceChannels.leaving),
     onEvent: subscribe<SurfaceEvent>(surfaceChannels.event),

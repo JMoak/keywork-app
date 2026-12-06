@@ -8,7 +8,6 @@ describe("companionMenu", () => {
       quiet: false,
       size: 125,
       creatures: [{ slug: "pip", name: "Pip" }],
-      current: "pip",
     });
     expect(items.map((item) => ("label" in item ? item.label : "—"))).toEqual([
       "Open the console",
@@ -38,8 +37,8 @@ describe("companionMenu", () => {
     });
   });
 
-  it("offers Switch creature only when there is more than one", () => {
-    const items = companionMenu({
+  it("offers Companion only when there is more than one: whoever needs you, or one creature it stays as", () => {
+    const state = {
       still: false,
       quiet: false,
       size: 100,
@@ -47,15 +46,36 @@ describe("companionMenu", () => {
         { slug: "pip", name: "Pip" },
         { slug: "moss", name: "Moss" },
       ],
-      current: "moss",
-    });
-    const switcher = items.find(
-      (item) => item.kind === "submenu" && item.label === "Switch creature",
-    );
-    if (switcher?.kind !== "submenu") throw new Error("no switcher");
-    expect(switcher.items).toEqual([
+    };
+    const choicesOf = (items: ReturnType<typeof companionMenu>) => {
+      const who = items.find((item) => item.kind === "submenu" && item.label === "Companion");
+      if (who?.kind !== "submenu") throw new Error("no choice of who stands");
+      return who.items;
+    };
+    const need = {
+      kind: "choice",
+      label: "Whoever needs you",
+      action: "switch-creature",
+      payload: "whoever-needs-you",
+    };
+    expect(choicesOf(companionMenu(state))).toEqual([
+      { ...need, chosen: true },
+      { kind: "choice", label: "Pip", action: "switch-creature", payload: "pip", chosen: false },
+      { kind: "choice", label: "Moss", action: "switch-creature", payload: "moss", chosen: false },
+    ]);
+    expect(choicesOf(companionMenu({ ...state, staysAs: "moss" }))).toEqual([
+      { ...need, chosen: false },
       { kind: "choice", label: "Pip", action: "switch-creature", payload: "pip", chosen: false },
       { kind: "choice", label: "Moss", action: "switch-creature", payload: "moss", chosen: true },
     ]);
+    expect(choicesOf(companionMenu({ ...state, staysAs: "gone" }))[0]).toEqual({
+      ...need,
+      chosen: true,
+    });
+    expect(
+      companionMenu({ ...state, creatures: [{ slug: "pip", name: "Pip" }] }).some(
+        (item) => item.kind === "submenu" && item.label === "Companion",
+      ),
+    ).toBe(false);
   });
 });

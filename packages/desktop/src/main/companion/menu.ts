@@ -20,9 +20,15 @@ export interface CompanionMenuState {
   quiet: boolean;
   size: number;
   creatures: readonly { slug: string; name: string }[];
-  current: string | undefined;
+  // The creature the companion stays as; nobody while it is whoever needs him.
+  staysAs?: string | undefined;
   steadOut?: boolean | undefined;
 }
+
+// The choice beside the creatures' names; the console reads the same word.
+export const followsNeed = "whoever-needs-you";
+export const followsNeedLabel = "Whoever needs you";
+export const whoStandsLabel = "Companion";
 
 export const sizeStops: readonly number[] = [50, 75, 100, 125, 150, 200];
 export const defaultSize = 100;
@@ -40,7 +46,7 @@ export function companionMenu(state: CompanionMenuState): CompanionMenuItem[] {
     { kind: "toggle", label: "Still", action: "still", checked: state.still },
     { kind: "toggle", label: "Quiet", action: "quiet", checked: state.quiet },
     { kind: "submenu", label: "Size", items: sizeItems(state.size) },
-    ...switchCreature(state),
+    ...whoStands(state),
     { kind: "separator" },
     { kind: "action", label: "Settings…", action: "settings" },
   ];
@@ -62,19 +68,32 @@ function sizeItems(size: number): CompanionMenuItem[] {
   ];
 }
 
-function switchCreature(state: CompanionMenuState): CompanionMenuItem[] {
+// One group of choices with no line between them: the menu marks exactly one of a group.
+function whoStands(state: CompanionMenuState): CompanionMenuItem[] {
   if (state.creatures.length < 2) return [];
+  const staysAs = state.creatures.find(({ slug }) => slug === state.staysAs)?.slug;
   return [
     {
       kind: "submenu",
-      label: "Switch creature",
-      items: state.creatures.map(({ slug, name }) => ({
-        kind: "choice",
-        label: name,
-        action: "switch-creature",
-        payload: slug,
-        chosen: slug === state.current,
-      })),
+      label: whoStandsLabel,
+      items: [
+        {
+          kind: "choice",
+          label: followsNeedLabel,
+          action: "switch-creature",
+          payload: followsNeed,
+          chosen: staysAs === undefined,
+        },
+        ...state.creatures.map(
+          ({ slug, name }): CompanionMenuItem => ({
+            kind: "choice",
+            label: name,
+            action: "switch-creature",
+            payload: slug,
+            chosen: slug === staysAs,
+          }),
+        ),
+      ],
     },
   ];
 }

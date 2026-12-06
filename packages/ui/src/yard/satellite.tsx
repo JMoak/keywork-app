@@ -4,6 +4,7 @@ import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { PaneFrame } from "../chrome/pane-frame.tsx";
 import type { Rect } from "../layout/index.ts";
 import type { PaneSpec, ShellSeams } from "../panes/index.ts";
+import type { Outfit } from "../theme/attire.ts";
 import { watchInteractions } from "./attention.ts";
 import { agentMarkLabel } from "./copy.ts";
 import { linkOpened, panelShell, shellReading } from "./openings.ts";
@@ -25,6 +26,9 @@ export interface SatelliteSlotProps {
   onOpen(what: SettingSubject): void;
   onInteract(): void;
   onClearSignal?: (() => void) | undefined;
+  outfit?: Outfit | undefined;
+  onTurnOver?: (() => void) | undefined;
+  turnOverTitle?: string | undefined;
 }
 
 export function SatelliteSlot(props: SatelliteSlotProps) {
@@ -104,6 +108,9 @@ export function SatelliteSlot(props: SatelliteSlotProps) {
         signal={props.setting.signal}
         signalWhy={props.setting.why}
         onClearSignal={props.onClearSignal}
+        outfit={props.outfit}
+        onTurnOver={props.onTurnOver}
+        turnOverTitle={props.turnOverTitle}
       >
         <SettingBody
           paneId={paneId()}

@@ -66,6 +66,7 @@ export interface YardSurface {
   enter(setting: YardSetting, way: PanelWay): void;
   answer(setting: YardSetting, outcome: KeeperShowOutcome): void;
   clearSignal(setting: YardSetting): void;
+  clearTheme(setting: Pick<YardSetting, "id">): Promise<boolean>;
   open(from: YardSetting, what: SettingSubject): void;
   restore(plot: PlotCard): void;
   openFromPanel(spec: PaneSpec): boolean;
@@ -214,6 +215,7 @@ export function createYardSurface(options: YardSurfaceOptions): YardSurface {
     },
     answer,
     clearSignal,
+    clearTheme: model.clearTheme,
     open,
     restore: (plot) => {
       model.restorePlot(plot);

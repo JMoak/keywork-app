@@ -9,21 +9,45 @@ export interface ItemFacts {
   answersFor(session: string, callId: string): readonly AnswerPick[];
 }
 
+// The item his bubble shows while he is with the companion, and whether it needed him then.
+export interface HeldItem {
+  readonly id: string;
+  readonly needsYou: boolean;
+}
+
 // The item the companion's bubble shows: the newest that needs him, else the one that arrived
-// last on the feed. Only items about a creature.
+// last on the feed. Only items about a creature. While he is with the companion it keeps the
+// item it shows him, until that one is answered or leaves the feed.
 export function companionItemAmong(
   items: readonly FeedItem[],
   arrived: FeedItem | undefined,
+  held?: HeldItem,
 ): FeedItem | undefined {
-  const needing = items
-    .filter((item) => item.creature !== null && needsHim(item))
-    .reduce<FeedItem | undefined>(
-      (newest, item) => (newest === undefined || item.stateAt > newest.stateAt ? item : newest),
-      undefined,
-    );
+  const kept = stillShown(items, held);
+  if (kept !== undefined) return kept;
+  const needing = needingHim(items)[0];
   if (needing !== undefined) return needing;
   if (arrived === undefined) return undefined;
   return items.find((item) => item.id === arrived.id);
+}
+
+function stillShown(items: readonly FeedItem[], held: HeldItem | undefined): FeedItem | undefined {
+  const item = held === undefined ? undefined : items.find((each) => each.id === held.id);
+  if (item === undefined || item.creature === null) return undefined;
+  return held?.needsYou === true && !needsHim(item) ? undefined : item;
+}
+
+export function needingHim(items: readonly FeedItem[]): FeedItem[] {
+  return items
+    .filter((item) => item.creature !== null && needsHim(item))
+    .sort((a, b) => (a.stateAt < b.stateAt ? 1 : a.stateAt > b.stateAt ? -1 : 0));
+}
+
+// How many more need him than the one the bubble shows; nothing to count while it shows a
+// passing line.
+export function moreNeedingHim(items: readonly FeedItem[], shown: FeedItem | undefined): number {
+  if (shown === undefined || !needsHim(shown)) return 0;
+  return needingHim(items).filter((item) => item.id !== shown.id).length;
 }
 
 export function companionItemOf(item: FeedItem, facts: ItemFacts): CompanionItem {
@@ -35,6 +59,7 @@ export function companionItemOf(item: FeedItem, facts: ItemFacts): CompanionItem
   const state = stateWords[item.state];
   return {
     id: item.id,
+    creature,
     arrival: `${item.id} ${item.stateAt} ${item.line?.since ?? ""}`,
     title: once.title ? `${name} · ${item.title}` : name,
     line: said === undefined ? state : needs === null ? `${state} · ${said}` : said,
@@ -123,7 +148,7 @@ export function companionBubbleItem(seams: PassingSeams): Accessor<CompanionItem
   };
 }
 
-const stateWords: Readonly<Record<FeedState, string>> = {
+export const stateWords: Readonly<Record<FeedState, string>> = {
   working: "working",
   "needs-you": "needs you",
   delivered: "delivered",

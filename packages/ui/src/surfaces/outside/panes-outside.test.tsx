@@ -4,6 +4,9 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { arrivalFadesAfterMs } from "../../chrome/signals.ts";
 import type { LifecycleState } from "../../chrome/stamp.ts";
+import type { Theme } from "../../theme/schema.ts";
+import { keyworkDay } from "../../theme/themes.ts";
+import { dressElement } from "../../theme/variables.ts";
 import type { ConsoleStep } from "../feel/act.ts";
 import type { OutsideKind } from "../feel/arrange.ts";
 import { dealsToTry } from "../feel/arrangements.ts";
@@ -75,6 +78,7 @@ function bench(
   const glides: Glide[] = [];
   const stacks: SurfaceId[][] = [];
   const frames: Array<[SurfaceId, string | undefined]> = [];
+  const backdrops: Array<[SurfaceId, string]> = [];
   const refusals: string[] = [];
   const faults: string[] = [];
   const refusing = (what: string): Promise<never> =>
@@ -96,6 +100,10 @@ function bench(
       frames.push([id, frame]);
       return Promise.resolve();
     },
+    backdrop: (id, backdrop) => {
+      backdrops.push([id, backdrop]);
+      return Promise.resolve();
+    },
     ...(restacks && {
       stack: (bottomToTop: readonly SurfaceId[]) => {
         stacks.push([...bottomToTop]);
@@ -115,7 +123,7 @@ function bench(
   });
   cleanups.push(outside.dispose, desktop.closeEverything);
   const idOf = (key: string): SurfaceId => shows.find((show) => show.title === key)?.id ?? key;
-  return { desktop, outside, shows, glides, stacks, frames, refusals, faults, idOf };
+  return { desktop, outside, shows, glides, stacks, frames, backdrops, refusals, faults, idOf };
 }
 
 function paneNamed(key: string, kind: OutsideKind = "note", state: LifecycleState = "idle") {
@@ -1932,5 +1940,45 @@ describe("what a pane outside says by its border", () => {
       [id, "#e0af68"],
       [id, undefined],
     ]);
+  });
+});
+
+describe("a pane outside that wears a theme of its own", () => {
+  it("arrives with its window's ground, backdrop and border ink in that theme, and keeps them in step", async () => {
+    const asked: Array<string | undefined> = [];
+    const made = await warmed(
+      bench({
+        frameInk: (signal, worn) => {
+          asked.push(worn?.name);
+          return signal === "arrived" ? worn?.tokens.accent : undefined;
+        },
+      }),
+    );
+    const [wears, setWears] = createSignal<Theme | undefined>(keyworkDay);
+    const pane = paneNamed("what changed");
+    const facts = pane.tenant.facts;
+    dressElement(pane.body, keyworkDay);
+    await made.outside.send(
+      { ...pane.tenant, facts: () => ({ ...facts(), wears: wears() }) },
+      byACreature,
+    );
+    const ground = pane.body.closest<HTMLElement>(".kw-outside");
+    expect(made.shows[0]?.backdrop).toBe(keyworkDay.tokens.background);
+    expect(made.shows[0]?.frame).toBe(keyworkDay.tokens.accent);
+    expect(ground?.dataset.theme).toBe(keyworkDay.name);
+    expect(ground?.style.getPropertyValue("--kw-background")).toBe(keyworkDay.tokens.background);
+    expect(asked.every((name) => name === keyworkDay.name)).toBe(true);
+    setWears(undefined);
+    expect(made.backdrops).toEqual([[made.shows[0]?.id, "backdrop-token"]]);
+  });
+
+  it("leaves the window's ground in the window's own theme for a pane that wears none", async () => {
+    const made = await warmed(bench());
+    const pane = paneNamed("notes");
+    await made.outside.send(pane.tenant, byHand);
+    const ground = pane.body.closest<HTMLElement>(".kw-outside");
+    expect(ground?.hasAttribute("data-theme")).toBe(false);
+    expect(ground?.style.getPropertyValue("--kw-background")).toBe("");
+    expect(made.backdrops).toEqual([]);
   });
 });

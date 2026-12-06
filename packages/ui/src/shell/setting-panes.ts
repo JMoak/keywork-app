@@ -68,6 +68,7 @@ export interface SettingPanesSeams {
   crowds(): boolean;
   opensOutside?(): boolean;
   facing?(place: SteadPlace, creature: string | null): Promise<void> | undefined;
+  themeNotShown?(setting: YardSetting, pane: PaneId | undefined): string | undefined;
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
   readonly storageKey?: string | undefined;
 }
@@ -625,6 +626,14 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
     setting: YardSetting,
     standings: ReadonlyMap<PaneId, Placed>,
   ): Whereabouts => {
+    const stands = whereItStands(setting, standings);
+    return { ...stands, note: stands.note ?? seams.themeNotShown?.(setting, paneOf(setting.id)) };
+  };
+
+  const whereItStands = (
+    setting: YardSetting,
+    standings: ReadonlyMap<PaneId, Placed>,
+  ): Whereabouts => {
     const { id } = setting;
     const pane = paneOf(id);
     if (pane === undefined) {
@@ -700,7 +709,10 @@ export function createSettingPanes(seams: SettingPanesSeams): SettingPanes {
   const whereEachStands = createMemo(() =>
     seams
       .settings()
-      .map((setting) => `${setting.id} ${whereaboutsOf(setting, noStandings).where}`)
+      .map((setting) => {
+        const { where, note } = whereaboutsOf(setting, noStandings);
+        return `${setting.id} ${where} ${note ?? ""}`;
+      })
       .join("\n"),
   );
   const whichAreOut = createMemo(() => seams.settings().map(idOf).join(" "));

@@ -10,6 +10,7 @@ import {
   isSurfaceRefusal,
   type ModelCandidate,
   type PromiseChoiceId,
+  type Setting,
 } from "@keywork-app/protocol";
 import {
   type Accessor,
@@ -42,6 +43,7 @@ import { useProductProfile } from "../chrome/product.ts";
 import { afterTheLeader, type LegendKey, QuietLine } from "../chrome/quiet-line.tsx";
 import { readingMs } from "../chrome/reading-time.ts";
 import { gapCells } from "../chrome/root-attributes.ts";
+import { sessionName } from "../chrome/session-name.ts";
 import type { PaneSignal } from "../chrome/signals.ts";
 import { StatusLine } from "../chrome/status-line.tsx";
 import { telemetry } from "../chrome/telemetry.ts";
@@ -53,6 +55,7 @@ import {
   topBarUsage,
 } from "../chrome/top-bar-mode.ts";
 import { createUpdateOffer, updateCommands } from "../chrome/update-offer.ts";
+import { ownTheme } from "../chrome/wearing.ts";
 import { followCompanion } from "../companion/console.ts";
 import { createCompanionController } from "../companion/floating.ts";
 import { createSteadBeside } from "../companion/stead-beside.ts";
@@ -172,14 +175,16 @@ import {
   windowOf,
 } from "../surfaces/runtime/index.ts";
 import { attireStorageKey, createAttire, type Outfit } from "../theme/attire.ts";
+import type { Theme } from "../theme/schema.ts";
 import { keyworkNight } from "../theme/themes.ts";
-import { themeVariables } from "../theme/variables.ts";
+import { type ThemeVariables, themeVariables } from "../theme/variables.ts";
 import { createWardrobe } from "../theme/wardrobe.ts";
 import { yardToggleActionId } from "../yard/actions.ts";
 import type { PanelWay } from "../yard/entering.ts";
 import { createYardSurface, Yard } from "../yard/index.ts";
 import { reaches } from "../yard/layout.ts";
 import { panelIdAt } from "../yard/panels.ts";
+import { satellitePaneId, titleOfSetting } from "../yard/satellites.ts";
 import { acceptHeldChore } from "./accept-chore.ts";
 import { answerHeldAsk, askInReach } from "./answer-ask.ts";
 import {
@@ -260,6 +265,16 @@ import {
 } from "./tiler.ts";
 import { createTrustFlow, type TrustFlow } from "./trust.ts";
 import { TrustCard } from "./trust-card.tsx";
+import {
+  createHandTeller,
+  creatureThemesIn,
+  notShownNotes,
+  shownWhere,
+  turnOverActionId,
+  turnOverTitle,
+  windowThemePicks,
+  windowThemeWords,
+} from "./window-themes.ts";
 import "./front.css";
 
 export interface WorkspaceViewProps {
@@ -341,22 +356,56 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     const spec = tiler.spec(paneId);
     return spec !== undefined && "sessionId" in spec ? spec.sessionId : undefined;
   };
+  const creatureThemes = creatureThemesIn(storage);
+  const settingOn = (paneId: PaneId) =>
+    yard.settings().find((setting) => satellitePaneId(setting) === paneId) ??
+    settingShownBy(tiler.spec(paneId));
+  const worksIn = (paneId: PaneId): boolean => {
+    const spec = tiler.spec(paneId);
+    return spec !== undefined && definitionOf(kindWorkedIn(spec)).attire === "work";
+  };
+  const chooserOf = ({ id, creature, sessionId }: ThemedSetting): string => {
+    const held = yard.settings().find((setting) => setting.id === id);
+    if (held !== undefined) return yard.ownerOf(held);
+    if (creature !== null) return shell.creatureNames?.nameOf(creature) ?? creature;
+    const { store } = yard.shellOf({ id });
+    return sessionName(store.summary(sessionId), store.projection(sessionId));
+  };
+  const tellHisHand = createHandTeller((setting) => yard.clearTheme(setting));
   const attire = createAttire({
     wardrobe,
     storage,
     storageKey: attireStorageKey(props.workspace),
     arcOf: (paneId) => props.store.summary(sessionOfPane(paneId))?.arc,
-    dressable: (paneId) => {
-      const spec = tiler.spec(paneId);
-      return spec !== undefined && definitionOf(spec.kind).attire === "work";
-    },
+    dressable: (paneId) =>
+      worksIn(paneId) || tiler.isOutside(paneId) || settingOn(paneId) !== undefined,
     titleOf: (paneId) => {
       const spec = tiler.spec(paneId);
-      return spec === undefined ? paneId : paneTitle(spec);
+      if (spec !== undefined) return paneTitle(spec);
+      const setting = settingOn(paneId);
+      return setting === undefined ? paneId : titleOfSetting(setting);
     },
     arcTheme: (slug) => props.store.surfaces.arcTheme(slug),
     onArcWorn: (slug, theme) => recordArcTheme(slug, theme),
+    themeAsked: (paneId) => {
+      const setting = settingOn(paneId);
+      if (setting?.theme === undefined || setting.themeBy === "keeper") return undefined;
+      return { theme: setting.theme, by: chooserOf(setting) };
+    },
+    creaturesMayChoose: creatureThemes.mayChoose,
+    shownHere: (paneId) =>
+      shownWhere(windowThemePicks.shownWhere, {
+        outside: tiler.isOutside(paneId),
+        work: worksIn(paneId),
+      }),
+    onHisHand: (paneId) => tellHisHand(settingOn(paneId)),
   });
+  const turnOver = (paneId: PaneId): void => {
+    const turned = attire.turnOver(paneId);
+    if ("refused" in turned) say(turned.refused);
+  };
+  const turnOverSays = (paneId: PaneId): string =>
+    turnOverTitle(attire.outfit(paneId), keys.describe(turnOverActionId));
   const marks = createPaneMarks((paneId) => tiler.spec(paneId) !== undefined);
   const quiet = props.store.quiet;
   const drafts = createDraftLedger({ storage, key: `${profile.id}.drafts:${props.workspace}` });
@@ -985,7 +1034,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     factsOf: (pane) => paneFacts(pane),
     motion: () => ({ reducedMotion: yard.reducedMotion(), tier: "interact" }),
     backdrop: () => (wardrobe.wearing() ?? keyworkNight).tokens.background,
-    frameInk: (signal) => frameInkOf(signal),
+    frameInk: (signal, worn) => frameInkOf(signal, worn),
     chord: (action) => keys.describe(action),
     say,
     act: actBesideTheHub,
@@ -1054,6 +1103,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     crowds: unfoldingWouldCrowd,
     opensOutside: () => standsAsHub() || onTheGround(),
     facing: (place, creature) => steadPlaces.face(place, creature),
+    themeNotShown: (setting, pane) => {
+      const why = attire.notShown(pane ?? satellitePaneId(setting));
+      return why === undefined ? undefined : notShownNotes[why];
+    },
     storage,
     storageKey: `${profile.id}.put-away:${props.workspace}`,
   });
@@ -1404,6 +1457,17 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     trustWorkspace: () => void trust.accept(),
     toggleMark: toggleFocusedMark,
     clearMarks,
+    turnOverPane: () => {
+      const panel = yard.panels.inside();
+      const pane = panel === undefined ? tiler.focused() : satellitePaneId({ id: panel });
+      if (pane === undefined) say(windowThemeWords.nothingFocused);
+      else turnOver(pane);
+    },
+    toggleCreatureThemes: () => {
+      const may = !creatureThemes.mayChoose();
+      creatureThemes.allow(may);
+      say(may ? windowThemeWords.creaturesMay : windowThemeWords.creaturesMayNot);
+    },
     nextNeedsYou: () => {
       if (jumps.next() === undefined) say("nothing needs you");
     },
@@ -1960,11 +2024,13 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       state: lifecycleOf(slot),
       ordinal: ordinalsShown() ? ordinalChord(slot) : undefined,
       signal: adornmentsOf(slot).signal,
+      wears: ownTheme(attire.outfit(pane)),
     };
   };
   const inksWorn = createMemo(() => themeVariables(wardrobe.wearing() ?? keyworkNight));
-  const frameInkOf = (signal: PaneSignal): string | undefined =>
-    inksWorn()[signal === "critical" ? "--kw-error" : "--kw-terminal-yellow"];
+  const inksOf = (worn: Theme | undefined) => (worn === undefined ? inksWorn() : inksIn(worn));
+  const frameInkOf = (signal: PaneSignal, worn?: Theme): string | undefined =>
+    inksOf(worn)[signal === "critical" ? "--kw-error" : "--kw-terminal-yellow"];
   const signalClearerOf = (slot: PaneSlot): (() => void) | undefined => {
     const shown = settingShownBy(slot.spec);
     const setting = yard.settings().find((candidate) => candidate.id === shown?.id);
@@ -2067,6 +2133,10 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         if (paneBodies.get(pane) === body) paneBodies.delete(pane);
       });
     };
+    const showedASetting = view.slot.spec.kind === "setting";
+    onCleanup(() => {
+      if (showedASetting && untrack(() => tiler.spec(pane)) === undefined) attire.forget(pane);
+    });
     return (
       <div
         class="kw-slot"
@@ -2115,6 +2185,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           signal={adornmentsOf(slot()).signal}
           signalWhy={adornmentsOf(slot()).signalWhy}
           onClearSignal={signalClearerOf(slot())}
+          onTurnOver={attire.dressable(slot().id) ? () => turnOver(slot().id) : undefined}
+          turnOverTitle={turnOverSays(slot().id)}
         >
           <Dynamic
             component={definitionOf(spec().kind).component}
@@ -2270,6 +2342,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           opensOutside={standsAsHub()}
           onAnswer={yard.answer}
           onClearSignal={yard.clearSignal}
+          outfitOf={(setting) => attire.outfit(satellitePaneId(setting))}
+          onTurnOver={(setting) => turnOver(satellitePaneId(setting))}
+          turnOverSays={(setting) => turnOverSays(satellitePaneId(setting))}
           onOpen={yard.open}
           onInteract={yard.interacted}
           onToggleView={yard.control.toggleView}
@@ -2408,6 +2483,16 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
 export const layerChangeMs = 160;
 
 export const noFeedHere = "this console has no feed";
+
+type ThemedSetting = Pick<Setting, "id" | "creature" | "sessionId">;
+
+const inksByTheme = new WeakMap<Theme, ThemeVariables>();
+
+function inksIn(theme: Theme): ThemeVariables {
+  const inks = inksByTheme.get(theme) ?? themeVariables(theme);
+  inksByTheme.set(theme, inks);
+  return inks;
+}
 
 function settingsOfItsSet(item: FeedItem): string[] {
   return item.set?.things.flatMap((thing) => thing.setting ?? []) ?? [];

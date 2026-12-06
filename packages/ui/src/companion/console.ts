@@ -1,7 +1,16 @@
 import type { ConsoleClient, ServerFeed } from "@keywork-app/client";
 import { firstKit, kitNamed } from "@keywork-app/habitat/block";
 import type { FeedItem, RoutineNeed, SendBehavior } from "@keywork-app/protocol";
-import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+} from "solid-js";
 import type { Entered, FeedItems } from "../feed/index.ts";
 import { needsHim, openable } from "../feed/order.ts";
 import { askOffers } from "../page/ask-card.tsx";
@@ -22,6 +31,9 @@ import type { SessionStore } from "../shell/session-store.ts";
 import {
   companionItemAmong,
   companionItemOf,
+  type HeldItem,
+  moreNeedingHim,
+  needingHim,
   passingLineMs,
 } from "../small-stead/companion-item.ts";
 import { sayTo } from "../small-stead/talk.ts";
@@ -33,8 +45,17 @@ import {
   residents,
   threadOfAsk,
 } from "./feed.ts";
-import { type CompanionController, createCompanionController } from "./floating.ts";
-import type { ChoreAccept, CompanionHost, CompanionItem, CompanionSnapshot } from "./port.ts";
+import { type Chose, type CompanionController, createCompanionController } from "./floating.ts";
+import type {
+  ChoreAccept,
+  CompanionHold,
+  CompanionHost,
+  CompanionItem,
+  CompanionPreferences,
+  CompanionSnapshot,
+  PreferencePatch,
+} from "./port.ts";
+import { createSpot, needTaking, whoStands } from "./spot.ts";
 import type { SteadBeside } from "./stead-beside.ts";
 import { companionSwitch } from "./switch.tsx";
 import { teamOf } from "./team.ts";
@@ -116,13 +137,45 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
     offsetMinutes: houseOffsetMinutes(),
   });
   const [enabled, setEnabled] = createSignal(false);
-  const [remembered, setRemembered] = createSignal<string | null>();
+  const [kept, setKept] = createSignal<HisChoice>();
+  const [chosenHere, setChosenHere] = createSignal<string>();
+  const [staysAsHere, setStaysAsHere] = createSignal<string | null>();
+  const [passedOver, setPassedOver] = createSignal<string>();
+  const [lastTook, setLastTook] = createSignal<string>();
+  const [hold, setHold] = createSignal<CompanionHold>({ held: false });
   const [broughtForward, setBroughtForward] = createSignal<string>();
   const seated = createMemo(() => residents(world()));
-  const resident = createMemo(() => {
-    const wanted = controller.wanted() ?? remembered();
-    return seated().find((candidate) => candidate.slug === wanted) ?? seated()[0];
+  const seats = createMemo(() => seated().map((creature) => creature.slug));
+  const seatedAs = (slug: string | undefined) =>
+    seated().find((candidate) => candidate.slug === slug);
+  const chosen = (): string | undefined => chosenHere() ?? kept()?.creature ?? undefined;
+  const saidToStayAs = (): string | null => {
+    const here = staysAsHere();
+    return here === undefined ? (kept()?.staysAs ?? null) : here;
+  };
+  const staysAs = createMemo(() => {
+    const slug = saidToStayAs();
+    const creature = slug === null ? undefined : world().creatures[slug];
+    const there = creature !== undefined && creature.workshop.boardedAt === undefined;
+    return there ? creature.slug : undefined;
   });
+  const needing = createMemo(() => needingHim(seams.items?.()?.store.items() ?? []));
+  const named = createMemo(() =>
+    kept() === undefined
+      ? undefined
+      : whoStands(
+          { staysAs: staysAs(), chosen: chosen(), passedOver: passedOver(), last: lastTook() },
+          needing(),
+          seats(),
+        ),
+  );
+  const spot = createSpot({ named, held: () => hold().held });
+  const heldItem = (): HeldItem | undefined => {
+    const { held, item, needsYou } = hold();
+    return held && item !== undefined ? { id: item, needsYou: needsYou === true } : undefined;
+  };
+  const resident = createMemo(() => seatedAs(spot.standing()) ?? seatedAs(named()));
+  const his = createMemo(() => seatedAs(chosen()) ?? seated()[0]);
   const kit = createMemo(() => kitNamed(seams.stead?.kit() ?? "") ?? firstKit);
   const team = createMemo(() => teamOf(world(), kit(), now()));
   const answersFor: AnswersFor = (threadId, callId) => {
@@ -151,14 +204,18 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
     const items = seams.items?.();
     if (items === undefined) return undefined;
     const last = arrived();
-    const shown = companionItemAmong(items.store.items(), last?.item);
+    const shown = companionItemAmong(items.store.items(), last?.item, heldItem());
     const unsaid = notSent();
     if (unsaid !== undefined && (shown === undefined || !needsHim(shown))) return unsaid;
     if (shown === undefined) return null;
-    const item = companionItemOf(shown, {
-      nameOf: (slug) => world().creatures[slug]?.name ?? slug,
-      answersFor,
-    });
+    const more = moreNeedingHim(needing(), shown);
+    const item = {
+      ...companionItemOf(shown, {
+        nameOf: (slug) => world().creatures[slug]?.name ?? slug,
+        answersFor,
+      }),
+      ...(more > 0 && { more }),
+    };
     return last?.item.id === shown.id ? { ...item, arrivedAt: last.at } : item;
   };
   let published: string | undefined;
@@ -168,39 +225,68 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
 
   createEffect(() => setEnabled(toggle.enabled() === true));
   createEffect(() => controller.noteResidents(seated()));
-  createEffect(() => controller.noteFloating(enabled() ? resident()?.slug : undefined));
+  createEffect(() => controller.noteFloating(enabled() ? his()?.slug : undefined));
+  createEffect(() => controller.noteStanding(enabled() ? resident()?.slug : undefined));
   onCleanup(() => {
     controller.noteFloating(undefined);
+    controller.noteStanding(undefined);
     controller.noteResidents([]);
   });
 
   void seams.host.preferences().then(
-    (kept) => setRemembered(kept.creature ?? null),
-    () => setRemembered(null),
+    (stored) => setKept(hisChoiceIn(stored)),
+    () => setKept(nothingChosen),
   );
+  const slugAmongSeated = (said: string): string =>
+    seatedAs(said)?.slug ??
+    seated().find((candidate) => candidate.name.toLowerCase() === said.toLowerCase())?.slug ??
+    said;
+  const heChose = (chose: Chose): void => {
+    const creature = chose.creature === undefined ? undefined : slugAmongSeated(chose.creature);
+    if (chose.stays === true && seated().length > 0 && seatedAs(creature) === undefined) {
+      seams.say(noSuchCreature(chose.creature ?? ""));
+      return;
+    }
+    const before: HisChoice = { creature: chosen() ?? null, staysAs: saidToStayAs() };
+    const staysAsIt = chose.stays === true || (chose.now === true && staysAs() !== undefined);
+    batch(() => {
+      if (creature !== undefined) {
+        setChosenHere(creature);
+        setLastTook(creature);
+      }
+      if (staysAsIt && creature !== undefined) setStaysAsHere(creature);
+      if (chose.stays === false) {
+        setStaysAsHere(null);
+        setPassedOver(undefined);
+      } else if (chose.now === true) setPassedOver(needing()[0]?.stateAt);
+    });
+    spot.takeNow();
+    const patch = whatChanged(before, { creature: chosen() ?? null, staysAs: saidToStayAs() });
+    if (patch !== undefined) void seams.host.setPreferences(patch);
+  };
+  onCleanup(controller.onChose((chose) => untrack(() => heChose(chose))));
+  const taking = createMemo(() => needTaking(needing(), passedOver(), seats()), undefined, {
+    equals: (one, other) => one?.id === other?.id && one?.stateAt === other?.stateAt,
+  });
   createEffect(
-    on(
-      controller.wanted,
-      (chosen) => {
-        if (chosen === undefined || chosen === remembered()) return;
-        setRemembered(chosen);
-        void seams.host.setPreferences({ creature: chosen });
-      },
-      { defer: true },
-    ),
+    on([spot.standing, taking], ([stood, need]) => {
+      if (stood !== undefined && stood === need?.creature) setLastTook(stood);
+    }),
   );
+  onCleanup(seams.host.onHeld?.(setHold) ?? (() => undefined));
   createEffect(on(seams.currentSession, (session) => setBroughtForward(session), { defer: true }));
   createEffect(() => {
     const session = broughtForward();
     const speaker = session === undefined ? undefined : world().threads[session]?.creature;
     if (speaker === undefined) return;
     setBroughtForward(undefined);
-    controller.switchTo(speaker);
+    controller.choose(speaker);
   });
 
   createEffect(() => {
     const creature = resident();
-    if (creature === undefined || remembered() === undefined) return;
+    if (creature === undefined || kept() === undefined) return;
+    const stayedAs = staysAs();
     const snapshot: CompanionSnapshot = {
       ...creatureSnapshot(world(), creature, now(), answersFor),
       residents: seated(),
@@ -208,6 +294,7 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
       team: team(),
       steadOut: seams.stead?.shown() ?? false,
       ...itemPart(itemNow()),
+      ...(stayedAs !== undefined && { staysAs: stayedAs }),
     };
     const quiet = seams.quiet?.() === true;
     const shown = quiet ? withoutItsBubble(snapshot) : snapshot;
@@ -321,9 +408,9 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
   );
   createEffect(on(arrived, () => setNotSent(undefined), { defer: true }));
   onCleanup(
-    seams.host.onChooseRequested((chosen) => {
-      controller.switchTo(chosen);
-      void openConversationWith(chosen);
+    seams.host.onChooseRequested((pressed) => {
+      controller.chooseNow(pressed);
+      void openConversationWith(pressed);
     }),
   );
   onCleanup(seams.host.onHatchRequested(() => seams.hatch?.()));
@@ -341,4 +428,28 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
   );
   onCleanup(seams.stead?.onAway(() => void putSteadAway()) ?? (() => undefined));
   onCleanup(controller.bindStead(() => seams.host.askForStead({ creature: resident()?.slug })));
+}
+
+export function noSuchCreature(said: string): string {
+  return `No creature here is called ${said}. The companion stays as it was.`;
+}
+
+// What he chose, as the companion's preferences keep it: the creature he last chose anywhere,
+// and the one the companion stays as. Need never writes either.
+type HisChoice = Pick<CompanionPreferences, "creature" | "staysAs">;
+
+const nothingChosen: HisChoice = { creature: null, staysAs: null };
+
+function hisChoiceIn(stored: CompanionPreferences): HisChoice {
+  return { creature: stored.creature ?? null, staysAs: stored.staysAs ?? null };
+}
+
+function whatChanged(before: HisChoice, now: HisChoice): PreferencePatch | undefined {
+  const creature = now.creature !== before.creature;
+  const staysAs = now.staysAs !== before.staysAs;
+  if (!creature && !staysAs) return undefined;
+  return {
+    ...(creature && { creature: now.creature }),
+    ...(staysAs && { staysAs: now.staysAs }),
+  };
 }

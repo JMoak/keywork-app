@@ -1,25 +1,17 @@
 import type { SettingSignal } from "@keywork-app/protocol";
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  type JSX,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { createEffect, createSignal, type JSX, onCleanup, onMount, Show } from "solid-js";
 import type { ContextLevel } from "../instruments/context.ts";
 import { tierOf, type WidthTier } from "../page/tiers.ts";
 import { observeSize } from "../surfaces/runtime/realm.ts";
 import type { Outfit } from "../theme/attire.ts";
 import { identityCount } from "../theme/identities.ts";
 import type { Theme } from "../theme/schema.ts";
-import { dressElement, swapAtOnce, undressElement } from "../theme/variables.ts";
 import type { TitleBot } from "./identity.ts";
 import { chromeWeight } from "./root-attributes.ts";
 import { createTileFillStep, type LifecycleState } from "./stamp.ts";
 import { keepTabWithin } from "./tab-trap.ts";
 import { type ThemeMark, TitleRow } from "./title-row.tsx";
+import { ownTheme, wearOutfit } from "./wearing.ts";
 import "./pane-frame.css";
 
 export { type LifecycleState, stampGlyph, tileFill, tileFillStepMs } from "./stamp.ts";
@@ -47,6 +39,8 @@ export interface PaneFrameProps {
   signal?: SettingSignal | undefined;
   signalWhy?: string | undefined;
   onClearSignal?: (() => void) | undefined;
+  onTurnOver?: (() => void) | undefined;
+  turnOverTitle?: string | undefined;
   onFocus?: (() => void) | undefined;
   onGauge?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
@@ -69,19 +63,19 @@ export function PaneFrame(props: PaneFrameProps) {
     () => props.focused,
   );
   const [tier, setTier] = createSignal<WidthTier>("broadsheet");
-  const dressed = createMemo(() => ownOutfit(props.outfit));
-  const worn = (): Theme | undefined => dressed()?.theme;
-  const weight = () => worn()?.chromeWeight ?? chromeWeight();
   let frame: HTMLElement | undefined;
+  const shown = wearOutfit(
+    () => props.outfit,
+    () => frame,
+  );
+  const worn = (): Theme | undefined => ownTheme(shown());
+  const weight = () => worn()?.chromeWeight ?? chromeWeight();
   onMount(() => {
     if (frame === undefined) return;
     const focus = (): void => props.onFocus?.();
     frame.addEventListener("mousedown", focus);
     onCleanup(() => frame?.removeEventListener("mousedown", focus));
     onCleanup(followWidthTier(frame, setTier));
-  });
-  createEffect(() => {
-    if (frame !== undefined) wearOn(frame, worn());
   });
   return (
     <section
@@ -91,7 +85,7 @@ export function PaneFrame(props: PaneFrameProps) {
       }}
       class="kw-frame"
       aria-label={`${props.name} pane`}
-      data-attire={dressed()?.source}
+      data-attire={worn() === undefined ? undefined : shown()?.source}
       data-house={chromeWeight()}
       data-tier={tier()}
       data-state={shownState()}
@@ -122,7 +116,9 @@ export function PaneFrame(props: PaneFrameProps) {
         signal={props.signal}
         signalWhy={props.signalWhy}
         onClearSignal={props.onClearSignal}
-        themeMark={dressed()}
+        onTurnOver={props.onTurnOver}
+        turnOverTitle={props.turnOverTitle}
+        themeMark={themeMarkOf(shown())}
         instruments={worn()?.instruments}
         onGauge={props.onGauge}
         onClose={props.onClose}
@@ -139,25 +135,11 @@ export function PaneFrame(props: PaneFrameProps) {
   );
 }
 
-interface OwnOutfit extends ThemeMark {
-  readonly theme: Theme;
-}
-
-function ownOutfit(outfit: Outfit | undefined): OwnOutfit | undefined {
-  if (outfit === undefined || outfit.source === "window") return undefined;
-  return { theme: outfit.theme, name: outfit.theme.name, source: outfit.source };
-}
-
-function wearOn(frame: HTMLElement, theme: Theme | undefined): void {
-  if (theme === undefined) {
-    const weight = chromeWeight();
-    swapAtOnce(frame, () => {
-      frame.dataset.chrome = weight;
-    });
-    return;
-  }
-  dressElement(frame, theme);
-  onCleanup(() => undressElement(frame));
+// The keeper's own choices are named in the title row; a creature's dress adds nothing at rest.
+function themeMarkOf(outfit: Outfit | undefined): ThemeMark | undefined {
+  if (outfit === undefined || (outfit.source !== "pane" && outfit.source !== "arc"))
+    return undefined;
+  return { name: outfit.theme.name, source: outfit.source };
 }
 
 const drainMs = 240;

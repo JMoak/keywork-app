@@ -3,6 +3,7 @@ import {
   type SettingSubject,
   settingKinds,
   settingSignals,
+  settingThemeBys,
 } from "@keywork-app/protocol";
 import { createMemo, createSignal, Show } from "solid-js";
 import { z } from "zod";
@@ -34,6 +35,8 @@ const settingSpec = z.object({
       mark: z.string().optional(),
       signal: z.enum(settingSignals).optional(),
       why: z.string().optional(),
+      theme: z.string().optional(),
+      themeBy: z.enum(settingThemeBys).optional(),
     })
     .optional(),
 });
@@ -88,7 +91,7 @@ export const settingPane = definePane<SettingSpec>({
 
 export function settingSpecOf(setting: SetOut | undefined): SettingSpec {
   if (setting === undefined) return { kind: "setting" };
-  const { id, creature, sessionId, agent, mark, signal, why } = setting;
+  const { id, creature, sessionId, agent, mark, signal, why, theme, themeBy } = setting;
   const { kind, ref, title } = setting.what;
   const what = title === undefined ? { kind, ref } : { kind, ref, title };
   const shown = { id, creature, sessionId, what };
@@ -99,6 +102,8 @@ export function settingSpecOf(setting: SetOut | undefined): SettingSpec {
       ...(agent !== undefined && { agent }),
       ...(mark !== undefined && { mark }),
       ...(signal !== undefined && { signal, ...(why !== undefined && why !== "" && { why }) }),
+      ...(theme !== undefined && { theme }),
+      ...(themeBy !== undefined && { themeBy }),
     },
   };
 }

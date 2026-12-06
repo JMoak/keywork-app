@@ -95,6 +95,19 @@
 .kw-surface[data-focused] .kw-surface-body .kw-frame > .kw-frame-title {
   --kw-surface-lit: color-mix(in oklch, var(--kw-pane-hue) 10%, var(--kw-panel-lift));
 }
+.kw-surface:has(> .kw-ordinal-badge) .kw-frame-turnover,
+.kw-surface:has(.kw-frame-chain) .kw-frame-turnover {
+  visibility: hidden;
+}
+.kw-surface-body .kw-frame > .kw-frame-title:has(> .kw-frame-turnover) {
+  padding-right: calc(var(--kw-surface-reach) + var(--kw-frame-close-size));
+}
+.kw-surface-body .kw-frame > .kw-frame-title > .kw-frame-turnover {
+  right: var(--kw-surface-reach);
+}
+.kw-surface:hover .kw-frame > .kw-frame-title > .kw-frame-turnover {
+  opacity: 1;
+}
 .kw-surface-body .kw-frame > .kw-frame-title:has(> .kw-frame-chain) {
   padding-right: var(--kw-frame-close-size);
 }

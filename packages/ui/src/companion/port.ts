@@ -23,6 +23,8 @@ export interface NeedsYouBubble {
   answers: readonly AnswerPick[];
   accept?: ChoreAccept | undefined;
   overturn?: OverturnOffer | undefined;
+  // How many more need him than this one; absent when none do.
+  more?: number | undefined;
 }
 
 // The feed's newest item about any creature, as the companion's bubble shows it: what needs him
@@ -31,6 +33,8 @@ export interface NeedsYouBubble {
 // pass it again.
 export interface CompanionItem {
   id: string;
+  // Whose item it is, by slug.
+  creature?: string | undefined;
   arrival: string;
   arrivedAt?: number | undefined;
   title: string;
@@ -39,6 +43,8 @@ export interface CompanionItem {
   callId: string | undefined;
   answers: readonly AnswerPick[];
   accept?: ChoreAccept | undefined;
+  // How many more need him than this one; absent when none do.
+  more?: number | undefined;
 }
 
 // A press on the companion's item: its windows come out of the companion, where it stands.
@@ -57,6 +63,15 @@ export interface CreaturePress {
 export interface Summoned {
   from: { x: number; y: number; width: number; height: number };
   focused: boolean;
+}
+
+// He is with the companion: his pointer on it, the keyboard in it, a drag, the talk line or an
+// answer's why. `item` is the feed item its bubble shows him then, and `needsYou` whether that is
+// one that needs him.
+export interface CompanionHold {
+  held: boolean;
+  item?: string | undefined;
+  needsYou?: boolean | undefined;
 }
 
 export interface ChoreAccept {
@@ -145,6 +160,8 @@ export interface CompanionSnapshot {
   steadOut?: boolean | undefined;
   // Where the feed drives the bubble: its item, or null with nothing to show.
   item?: CompanionItem | null | undefined;
+  // The creature the companion stays as; absent while it is whoever needs him.
+  staysAs?: string | undefined;
 }
 
 export interface CompanionConditions {
@@ -235,6 +252,9 @@ export interface CompanionPort {
   onTalk?(listener: () => void): () => void;
   talkClosed?(): void;
   say?(text: string): void;
+  // He is with the companion or has left it. Who stands and what the bubble shows do not change
+  // by themselves while he is.
+  hold?(hold: CompanionHold): void;
 }
 
 export interface CompanionPreferences {
@@ -249,6 +269,7 @@ export interface CompanionPreferences {
   size: number;
   shortcut: string | null;
   creature: string | null;
+  staysAs: string | null;
   motion: MotionChoice;
   positions: Record<string, unknown>;
   selfTest?: { result: "clear" | "opaque" | "unknown"; gpu: string; at: string } | undefined;
@@ -280,6 +301,7 @@ export interface CompanionHost {
   onCreaturePressed?(listener: (press: CreaturePress) => void): () => void;
   talkLine?(): void;
   onSayRequested?(listener: (text: string) => void): () => void;
+  onHeld?(listener: (hold: CompanionHold) => void): () => void;
 }
 
 export const companionGlobal = "companionPort";

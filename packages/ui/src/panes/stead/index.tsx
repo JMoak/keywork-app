@@ -1102,7 +1102,7 @@ function Stead(props: PaneProps<SteadSpec>) {
       working: working(),
       phase: skyAt(now(), houseOffset).phase,
       clock: clockWord(now(), offsetMinutes),
-      floating: residents().find((resident) => resident.slug === props.shell.companion?.floating())
+      floating: residents().find((resident) => resident.slug === props.shell.companion?.standing())
         ?.name,
     });
   const bubbleRun = (): ToolRun | undefined => {

@@ -1,6 +1,7 @@
 import type { IpcRenderer } from "electron";
 import {
   type AnswerRequest,
+  type CompanionHold,
   type CompanionSnapshot,
   type CreaturePress,
   companionChannels,
@@ -38,6 +39,7 @@ export interface CompanionHost {
   onCreaturePressed(listener: (press: CreaturePress) => void): () => void;
   talkLine(): void;
   onSayRequested(listener: (text: string) => void): () => void;
+  onHeld(listener: (hold: CompanionHold) => void): () => void;
 }
 
 export function companionHostPort(ipc: CompanionIpc): CompanionHost {
@@ -73,5 +75,6 @@ export function companionHostPort(ipc: CompanionIpc): CompanionHost {
     onCreaturePressed: subscribe<CreaturePress>(companionChannels.creaturePressed),
     talkLine: () => ipc.send(companionChannels.talkLine),
     onSayRequested: subscribe<string>(companionChannels.sayRequested),
+    onHeld: subscribe<CompanionHold>(companionChannels.held),
   };
 }

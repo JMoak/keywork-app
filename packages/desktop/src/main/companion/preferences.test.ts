@@ -24,6 +24,11 @@ describe("companion preferences", () => {
     expect(parsePreferences(JSON.stringify({ version: 1, size: 500 }))).toEqual(defaultPreferences);
   });
 
+  it("read a file written before the companion could stay as one creature as following need", () => {
+    const older = JSON.stringify({ version: 1, enabled: true, creature: "pip" });
+    expect(parsePreferences(older)).toMatchObject({ creature: "pip", staysAs: null });
+  });
+
   it("patch within the schema and reject a bad patch loudly", () => {
     expect(patched(defaultPreferences, { size: 150, hidden: true })).toMatchObject({
       size: 150,

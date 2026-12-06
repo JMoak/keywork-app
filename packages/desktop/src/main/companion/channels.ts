@@ -45,6 +45,8 @@ export const companionChannels = {
   talkClosed: "companion:talk-closed",
   say: "companion:say",
   sayRequested: "companion:say-requested",
+  hold: "companion:hold",
+  held: "companion:held",
 } as const;
 
 export type PresenceMode = "floating" | "tray" | "pane" | "notification";
@@ -74,6 +76,8 @@ export interface NeedsYouBubble {
   answers: readonly AnswerPick[];
   accept?: ChoreAccept | undefined;
   overturn?: OverturnOffer | undefined;
+  // How many more need him than this one; absent when none do.
+  more?: number | undefined;
 }
 
 // The feed's newest item about any creature, as the companion's bubble shows it: what needs him
@@ -82,6 +86,8 @@ export interface NeedsYouBubble {
 // pass it again.
 export interface CompanionItem {
   id: string;
+  // Whose item it is, by slug.
+  creature?: string | undefined;
   arrival: string;
   arrivedAt?: number | undefined;
   title: string;
@@ -90,6 +96,8 @@ export interface CompanionItem {
   callId: string | undefined;
   answers: readonly AnswerPick[];
   accept?: ChoreAccept | undefined;
+  // How many more need him than this one; absent when none do.
+  more?: number | undefined;
 }
 
 // A press on the companion's item: its windows come out of the companion, where it stands.
@@ -111,6 +119,15 @@ export interface CreaturePress {
 export interface Summoned {
   from: { x: number; y: number; width: number; height: number };
   focused: boolean;
+}
+
+// He is with the companion: his pointer on it, the keyboard in it, a drag, the talk line or an
+// answer's why. `item` is the feed item its bubble shows him then, and `needsYou` whether that is
+// one that needs him.
+export interface CompanionHold {
+  held: boolean;
+  item?: string | undefined;
+  needsYou?: boolean | undefined;
 }
 
 export interface ChoreAccept {
@@ -192,6 +209,8 @@ export interface CompanionSnapshot {
   waiting?: number | undefined;
   // Where the feed drives the bubble: its item, or null with nothing to show.
   item?: CompanionItem | null | undefined;
+  // The creature the companion stays as; absent while it is whoever needs him.
+  staysAs?: string | undefined;
 }
 
 export interface CompanionConditions {

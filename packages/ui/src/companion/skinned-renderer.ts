@@ -26,7 +26,10 @@ export function skinnedRenderer(skin: Skin, source: () => PaletteSource): Render
       },
     };
   };
-  return Object.assign(renderer, { rows: skin.rows });
+  return Object.assign(renderer, {
+    rows: skin.rows,
+    underGround: skin.cell.height - skin.groundLine,
+  });
 }
 
 export function companionRenderer(skinId = defaultSkinId): Renderer | undefined {

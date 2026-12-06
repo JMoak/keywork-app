@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { answersNeverWait } from "../page/ask-card-guard-testing.ts";
 import { stopAskingWhy } from "../page/ask-card-why.ts";
 import { CompanionPage, type PageHost } from "./companion-page.tsx";
+import { handover } from "./handover.ts";
 import type { CompanionConditions, CompanionPort, CompanionSnapshot } from "./port.ts";
 import { restingConditions } from "./port.ts";
 import { placeholderRenderer, type Renderer } from "./renderer.ts";
@@ -48,6 +49,7 @@ function fakePort(): FakePort {
     answer: record("answer"),
     reportWakeups: record("reportWakeups"),
     release: record("release"),
+    hold: record("hold"),
   };
 }
 
@@ -138,6 +140,32 @@ const porch: CompanionSnapshot = {
   },
 };
 
+const wrenAlone: CompanionSnapshot = {
+  ...idle,
+  creature: { name: "Wren", slug: "wren", hueStop: 1 },
+  item: null,
+};
+
+const mossAsks: CompanionSnapshot = {
+  ...idle,
+  creature: { name: "Moss", slug: "moss", hueStop: 2 },
+  state: "porch",
+  stateLabel: "at the porch",
+  activeThreads: 1,
+  threadId: "t2",
+  item: {
+    id: "gate",
+    creature: "moss",
+    arrival: "gate 1",
+    title: "Moss · the gate",
+    line: "asks to run a command",
+    needsYou: true,
+    callId: "c2",
+    answers: ["approve", "deny"],
+    more: 2,
+  },
+};
+
 function mount() {
   const port = fakePort();
   const host = fakeHost();
@@ -216,6 +244,43 @@ describe("the companion page", () => {
     port.emitConditions(restingConditions);
     expect(paints).toBeGreaterThan(tucked.paints);
     expect(view.getByRole("button", { name: "pip, at the porch, 2 active threads" })).toBeTruthy();
+  });
+
+  it("plays the spot changing hands, the bubble coming only once the arriving body has landed, and changes in place with reduced motion", () => {
+    const { port, host, view } = mount();
+    const body = () => view.container.querySelector("canvas.kw-companion-canvas") as HTMLElement;
+    port.emitSnapshot(wrenAlone);
+    port.emitSnapshot(mossAsks);
+    expect(body().dataset.hands).toBe("leaving");
+    expect(view.getByRole("button", { name: "Wren, idle, 0 active threads" })).toBeTruthy();
+    expect(view.queryByText("Moss · the gate")).toBeNull();
+
+    host.advance(handover.stepsOffMs);
+    expect(body().dataset.hands).toBe("arriving");
+    expect(view.getByRole("button", { name: "Moss, at the porch, 1 active thread" })).toBeTruthy();
+    expect(view.queryByText("Moss · the gate")).toBeNull();
+
+    host.advance(handover.stepsInMs);
+    expect(body().dataset.hands).toBeUndefined();
+    expect(view.getByText("Moss · the gate")).toBeTruthy();
+    expect(view.getByText("+2")).toBeTruthy();
+    expect(view.getByText(", and 2 more need you")).toBeTruthy();
+
+    port.emitConditions({ ...restingConditions, motion: "reduce" });
+    port.emitSnapshot(wrenAlone);
+    expect(body().dataset.hands).toBeUndefined();
+    expect(view.getByRole("button", { name: "Wren, idle, 0 active threads" })).toBeTruthy();
+  });
+
+  it("says when he is with the companion, which item its bubble shows him then, and when he has left", () => {
+    const { port, host, view, calls } = mount();
+    port.emitSnapshot(mossAsks);
+    const creature = view.getByRole("button", { name: "Moss, at the porch, 1 active thread" });
+    fireEvent.focusIn(creature);
+    expect(calls("hold")).toEqual([["hold", { held: true, item: "gate", needsYou: true }]]);
+    fireEvent.focusOut(creature);
+    host.advance(1);
+    expect(calls("hold").at(-1)).toEqual(["hold", { held: false }]);
   });
 
   it("nudges with shift and arrows, goes home on Home, gives the keyboard back on Escape, opens on Enter, and asks main for the menu on right click", () => {

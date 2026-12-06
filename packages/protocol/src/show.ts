@@ -148,7 +148,22 @@ export interface Setting {
   // Since contract 1.38: the tone the mark is drawn in, only ever present with a mark; absent
   // means neutral.
   markTone?: MarkTone | undefined;
+  // Since contract 1.45: the theme the session chose for this, `twin` (the light or dark
+  // counterpart of the theme it would otherwise have) or the name of a theme the engine serves.
+  // Absent when it keeps the keeper's own; an older engine sends neither this nor `themeBy`.
+  theme?: SettingTheme | undefined;
+  // Who chose how it looks: `creature` with a `theme`; `keeper`, with no `theme`, once the keeper
+  // chose its theme himself and the console said so through `DELETE /show/{id}/theme`.
+  themeBy?: SettingThemeBy | undefined;
 }
+
+export const twinTheme = "twin";
+
+export type SettingTheme = typeof twinTheme | (string & {});
+
+export const settingThemeBys = ["creature", "keeper"] as const;
+
+export type SettingThemeBy = (typeof settingThemeBys)[number];
 
 export const placeChoices = ["named", "belongs"] as const;
 
@@ -209,6 +224,14 @@ export interface ShowFront {
 }
 
 export const showFrontBody = ["front"] as const;
+
+// Since contract 1.45: whether this console shows the theme a creature chooses for a setting. Told
+// on attach and on a change; the engine keeps it in memory only and takes it as honoured until told.
+export interface ShowTheme {
+  honoured: boolean;
+}
+
+export const showThemeBody = ["honoured"] as const;
 
 export const arrangementShapes = [
   "grid",
@@ -361,7 +384,9 @@ export const showRoutes = [
   { method: "POST", path: "/show", operationId: "openSetting" },
   { method: "POST", path: "/show/{id}/answer", operationId: "answerSetting" },
   { method: "DELETE", path: "/show/{id}/signal", operationId: "clearSignal" },
+  { method: "DELETE", path: "/show/{id}/theme", operationId: "clearTheme" },
   { method: "PUT", path: "/show/front", operationId: "reportFront" },
+  { method: "PUT", path: "/show/theme", operationId: "reportTheme" },
   {
     method: "PUT",
     path: "/sessions/{sessionId}/settings/placements",

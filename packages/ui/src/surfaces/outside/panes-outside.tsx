@@ -5,7 +5,7 @@ import type {
   SettingSignal,
   SteadPlace,
 } from "@keywork-app/protocol";
-import { type Accessor, createEffect, createSignal, type Setter } from "solid-js";
+import { type Accessor, createEffect, createSignal, on, type Setter } from "solid-js";
 import { render } from "solid-js/web";
 import {
   arrivalFadesAfterMs,
@@ -16,6 +16,8 @@ import {
 import type { LifecycleState } from "../../chrome/stamp.ts";
 import { listenForKeys } from "../../keys/listen.ts";
 import type { Direction } from "../../layout/index.ts";
+import type { Theme } from "../../theme/schema.ts";
+import { matchDress } from "../../theme/variables.ts";
 import {
   type ConsoleStep,
   composedAct,
@@ -124,6 +126,8 @@ export interface PaneFacts {
   readonly state: LifecycleState;
   readonly ordinal?: string | undefined;
   readonly signal?: SettingSignal | undefined;
+  // The theme the pane wears apart from the window's, when it wears one.
+  readonly wears?: Theme | undefined;
 }
 
 export interface Tenant {
@@ -281,7 +285,7 @@ export interface PanesOutsideOptions {
   readonly windows?: SurfaceRuntimeOptions | undefined;
   motion(): MotionPrefs;
   backdrop(): string;
-  frameInk?(signal: PaneSignal): string | undefined;
+  frameInk?(signal: PaneSignal, worn: Theme | undefined): string | undefined;
   insideHint(): string | undefined;
   refused(tenant: Tenant, why: string): void;
   desktopRefused(why: string): void;
@@ -1406,8 +1410,16 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     const { tenant } = request;
     mount.tabIndex = -1;
     const signalOn = (): PaneSignal | undefined => signalShownBy(request);
+    matchDress(tenant.body, mount);
     const dispose = render(() => {
-      createEffect(() => repaintTheFrame(request, frameInkOf(signalOn())));
+      createEffect(() => repaintTheFrame(request, frameInkOf(request, signalOn())));
+      createEffect(
+        on(
+          () => backdropOf(request),
+          () => repaintTheBackdrop(request),
+          { defer: true },
+        ),
+      );
       createEffect((before: SettingSignal | undefined) => {
         const { signal } = tenant.facts();
         if (signal !== undefined && signal !== before) signalRaisedOn(request, signal);
@@ -1536,8 +1548,17 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
     return strongestSignal(signal, state, fresh);
   };
 
-  const frameInkOf = (signal: PaneSignal | undefined): string | undefined =>
-    signal === undefined ? undefined : options.frameInk?.(signal);
+  const frameInkOf = (request: Request, signal: PaneSignal | undefined): string | undefined =>
+    signal === undefined ? undefined : options.frameInk?.(signal, request.tenant.facts().wears);
+
+  const backdropOf = (request: Request): string =>
+    request.tenant.facts().wears?.tokens.background ?? options.backdrop();
+
+  const repaintTheBackdrop = (request: Request): void => {
+    const stand = stands.get(request.tenant.key);
+    if (!request.shown() || stand?.request !== request) return;
+    port.backdrop?.(stand.pane.id, backdropOf(request)).catch(() => undefined);
+  };
 
   const repaintTheFrame = (request: Request, ink: string | undefined): void => {
     if (!request.shown() || ink === request.framedAs) return;
@@ -1562,7 +1583,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
   const showOf = (stand: Stand): SurfaceShow => {
     const { tenant, sending } = stand.request;
     const { title } = tenant.facts();
-    const frame = frameInkOf(signalOnArrival(stand.request));
+    const frame = frameInkOf(stand.request, signalOnArrival(stand.request));
     stand.request.framedAs = frame;
     return {
       id: stand.pane.id,
@@ -1570,7 +1591,7 @@ export function createPanesOutside(options: PanesOutsideOptions): PanesOutside {
       origin: sending.origin,
       focus: sending.focus,
       follows: sending.follows,
-      backdrop: options.backdrop(),
+      backdrop: backdropOf(stand.request),
       title,
       ...(frame !== undefined && { frame }),
       ...(sending.onTop === true && { onTop: true }),

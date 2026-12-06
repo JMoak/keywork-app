@@ -497,3 +497,25 @@ describe("a tucked companion", () => {
     expect(snapshots.at(-1)?.[1]).toEqual(porchSnapshot);
   });
 });
+
+describe("who holds the companion's spot", () => {
+  it("tells the console while he is with the companion and what its bubble shows, and lets go when it stops showing", async () => {
+    const ports = fakePorts({ prefs: { enabled: true } });
+    const companion = await startCompanion(ports);
+    const held = () =>
+      ports.console.sent
+        .filter(([channel]) => channel === companionChannels.held)
+        .map(([, payload]) => payload);
+    const withTheGate = { held: true, item: "gate", needsYou: true };
+
+    ports.ipc.emit(companionChannels.hold, { id: 999 }, withTheGate);
+    expect(held()).toEqual([]);
+    ports.ipc.emit(companionChannels.hold, ports.petSender(), withTheGate);
+    ports.ipc.emit(companionChannels.hold, ports.petSender(), withTheGate);
+    ports.ipc.emit(companionChannels.hold, ports.petSender(), { held: true });
+    expect(held()).toEqual([withTheGate, { held: true }]);
+
+    await companion.hide();
+    expect(held()).toEqual([withTheGate, { held: true }, { held: false }]);
+  });
+});

@@ -114,6 +114,17 @@ function overTheGround(screen: Screen, besideTaken = false) {
   return { kept, setOut, pressSet, roomAsked, cameHome, places: () => outside.places() };
 }
 
+// A pressed set's windows arrive one after another over real time, and a turn of the timer is
+// about fifteen milliseconds on Windows and about one on Linux: wait for the windows, not for turns.
+async function untilStanding(
+  places: () => ReadonlyMap<string, ScreenRect>,
+  count: number,
+): Promise<void> {
+  const deadline = performance.now() + 5_000;
+  while (places().size < count && performance.now() < deadline) await turn();
+  for (let turns = 0; turns < 3; turns += 1) await turn();
+}
+
 function overlappingPairs(rects: readonly ScreenRect[]): number {
   return rects.flatMap((one, at) => rects.slice(at + 1).filter((other) => overlaps(one, other)))
     .length;
@@ -173,7 +184,7 @@ describe("windows a creature sets out while the town is the ground", () => {
     const standing = async (pressedAs: PressedAs) => {
       const ground = overTheGround(wide);
       const arranged = await ground.pressSet(2, pressedAs);
-      for (let turns = 0; turns < 12; turns += 1) await turn();
+      await untilStanding(ground.places, 2);
       const places = [...ground.places().values()];
       const foot = ground.kept.foot as ScreenRect;
       return {

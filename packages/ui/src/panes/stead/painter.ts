@@ -3,6 +3,7 @@ import { prefersReducedMotion } from "../../chrome/stamp.ts";
 import {
   followMedia,
   inWindowOf,
+  isElement,
   mediaMatches,
   observeSize,
   pixelRatioOf,
@@ -28,6 +29,9 @@ export interface Palettes {
   readonly sky: SteadPainting["sky"];
   coat(hueStop: number): Palette;
 }
+
+// A pane may wear a theme of its own on its frame; what is painted inside follows that too.
+const paneFrame = ".kw-frame";
 
 export const forcedColorsQuery = "(forced-colors: active)";
 export const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
@@ -116,6 +120,9 @@ export function watchTheme(react: () => void, anchor?: Node): () => void {
       attributes: true,
       attributeFilter: ["data-theme", "data-appearance", "style", "class"],
     });
+    const frame = isElement(anchor) ? anchor.closest(paneFrame) : null;
+    if (frame !== null)
+      observer.observe(frame, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   });
 }

@@ -32,6 +32,7 @@ import type { ShellSeams } from "../panes/index.ts";
 import { clockOffsetMinutes } from "../panes/stead/habitat.ts";
 import { frameTick } from "../shell/frame-tick.ts";
 import { observeSize } from "../surfaces/runtime/realm.ts";
+import type { Outfit } from "../theme/attire.ts";
 import type { TrailStep } from "./actions.ts";
 import type { RailView } from "./control.ts";
 import {
@@ -103,6 +104,9 @@ export interface YardProps {
   opensOutside?: boolean | undefined;
   onAnswer(setting: YardSetting, outcome: KeeperShowOutcome): void;
   onClearSignal?: ((setting: YardSetting) => void) | undefined;
+  outfitOf?: ((setting: YardSetting) => Outfit | undefined) | undefined;
+  onTurnOver?: ((setting: YardSetting) => void) | undefined;
+  turnOverSays?: ((setting: YardSetting) => string) | undefined;
   onReturn(): void;
   children: JSX.Element;
 }
@@ -400,6 +404,13 @@ export function Yard(props: YardProps) {
                       ? undefined
                       : () => props.onClearSignal?.(shown().setting)
                   }
+                  outfit={props.outfitOf?.(shown().setting)}
+                  onTurnOver={
+                    props.onTurnOver === undefined
+                      ? undefined
+                      : () => props.onTurnOver?.(shown().setting)
+                  }
+                  turnOverTitle={props.turnOverSays?.(shown().setting)}
                 />
               )}
             </Show>

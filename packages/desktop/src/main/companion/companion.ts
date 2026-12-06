@@ -3,6 +3,7 @@ import type { BrowserWindowConstructorOptions } from "electron";
 import {
   type AnswerRequest,
   type CompanionConditions,
+  type CompanionHold,
   type CompanionSnapshot,
   type CreaturePress,
   companionChannels,
@@ -197,6 +198,7 @@ class CompanionRuntime {
   lineOpen = false;
   lineTookTheKeyboard = false;
   roomForWords = false;
+  heldByHim: CompanionHold = notHeld;
   wordsTimer: unknown;
   summoned = false;
   wakeups = 0;
@@ -450,6 +452,14 @@ class CompanionRuntime {
     this.closeTalk();
   }
 
+  // He is with the companion or has left it. Only the console's page decides who stands and what
+  // the bubble shows, so it is told; a companion that is not showing holds nothing.
+  hold(hold: CompanionHold): void {
+    if (sameHold(hold, this.heldByHim)) return;
+    this.heldByHim = hold;
+    this.ports.console.send(companionChannels.held, hold);
+  }
+
   pressCreature(): void {
     const window = this.window;
     if (window === undefined) return;
@@ -499,6 +509,7 @@ class CompanionRuntime {
 
   tuckWindow(): void {
     if (this.window === undefined) return;
+    this.hold(notHeld);
     this.context = { ...this.context, windowShown: false };
     this.wakeups = 0;
     this.sendConditions();
@@ -639,6 +650,7 @@ class CompanionRuntime {
     this.lineTookTheKeyboard = false;
     this.roomForWords = false;
     this.ports.clock.clearTimeout(this.wordsTimer);
+    this.hold(notHeld);
     this.context = { ...this.context, windowShown: false, foregroundBusy: false };
     this.controller.update({ foregroundBusy: false });
   }
@@ -841,6 +853,10 @@ class CompanionRuntime {
       pet((text: string) => this.say(text)),
     );
     ipc.on(
+      companionChannels.hold,
+      pet((hold: CompanionHold) => this.hold(holdSaid(hold))),
+    );
+    ipc.on(
       companionChannels.stead,
       this.petOrConsole((ask: SteadAsk) => this.askForStead(ask)),
     );
@@ -901,7 +917,7 @@ class CompanionRuntime {
       quiet: this.prefs.quiet,
       size: this.prefs.size,
       creatures: residentsOf(this.latest),
-      current: this.latest?.creature.slug ?? this.latest?.creature.name,
+      staysAs: this.latest?.staysAs,
       steadOut: this.latest?.steadOut,
     });
     this.ports.windows.popup(
@@ -1000,6 +1016,18 @@ class CompanionRuntime {
     this.ports.ipc.release();
     this.presenceListeners.clear();
   }
+}
+
+const notHeld: CompanionHold = { held: false };
+
+function holdSaid(said: CompanionHold | undefined): CompanionHold {
+  if (said?.held !== true) return notHeld;
+  if (typeof said.item !== "string") return { held: true };
+  return { held: true, item: said.item, needsYou: said.needsYou === true };
+}
+
+function sameHold(one: CompanionHold, other: CompanionHold): boolean {
+  return one.held === other.held && one.item === other.item && one.needsYou === other.needsYou;
 }
 
 function presenceInputsOf(prefs: CompanionPreferences) {

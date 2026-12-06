@@ -14,6 +14,7 @@ export const surfaceChannels = {
   focusConsole: "surfaces:focus-console",
   stack: "surfaces:stack",
   frame: "surfaces:frame",
+  backdrop: "surfaces:backdrop",
   moveConsole: "surfaces:move-console",
   event: "surfaces:event",
   broughtHome: "surfaces:brought-home",
@@ -261,6 +262,8 @@ export interface SurfacesPort {
   focusConsole(): Promise<void>;
   stack?(bottomToTop: readonly SurfaceId[], onTop?: boolean): Promise<void>;
   frame?(id: SurfaceId, frame: string | undefined): Promise<void>;
+  // The colour a window shows before its page has painted, as when it grows.
+  backdrop?(id: SurfaceId, backdrop: string): Promise<void>;
   moveConsole?(move: ConsoleMove): Promise<ConsoleMoved>;
   onLeaving?(listener: () => void): () => void;
   onEvent(listener: (event: SurfaceEvent) => void): () => void;

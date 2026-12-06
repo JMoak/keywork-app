@@ -39,6 +39,7 @@ import {
 import { leastRecentFirst } from "../surfaces/outside/stacking.ts";
 import type { Desk, ScreenRect, SurfacesPort } from "../surfaces/port.ts";
 import type { SurfaceRuntimeOptions } from "../surfaces/runtime/index.ts";
+import type { Theme } from "../theme/schema.ts";
 import { yardRailActionId } from "../yard/actions.ts";
 import { type OutsideEntry, refusalNotices, type Tiler } from "./tiler.ts";
 
@@ -53,7 +54,7 @@ export interface OutsidePanesSeams {
   factsOf(pane: PaneId): PaneFacts;
   motion(): MotionPrefs;
   backdrop(): string;
-  frameInk?(signal: PaneSignal): string | undefined;
+  frameInk?(signal: PaneSignal, worn: Theme | undefined): string | undefined;
   chord(action: string): string | undefined;
   say(line: string): void;
   act(verdict: Verdict): void;
@@ -147,7 +148,7 @@ export function createOutsidePanes(seams: OutsidePanesSeams): OutsidePanes {
     windows: seams.windows ?? { burst: mostOutsideAtOnce },
     motion: seams.motion,
     backdrop: seams.backdrop,
-    frameInk: (signal) => seams.frameInk?.(signal),
+    frameInk: (signal, worn) => seams.frameInk?.(signal, worn),
     insideHint: () => seams.chord(paneOutsideActionId),
     refused: (_tenant, why) => seams.say(outsideNotices.couldNotLeave(why)),
     desktopRefused,

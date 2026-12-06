@@ -30,13 +30,14 @@ import {
   showFrontBody,
   showOpeningBody,
   showRoutes,
+  showThemeBody,
 } from "./show.ts";
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.18.0";
+export const protocolVersion = "0.19.0";
 
-export const contractVersion = "1.44";
+export const contractVersion = "1.45";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -80,6 +81,7 @@ export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   openSetting: showOpeningBody,
   reportPlacements: placementsReportBody,
   reportFront: showFrontBody,
+  reportTheme: showThemeBody,
   changeNotifications: notificationSettingsBody,
   answerCreatureQuestion: promiseAnswerBody,
 };

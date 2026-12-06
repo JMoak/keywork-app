@@ -151,6 +151,8 @@ function orWindow(target: AttireTarget | undefined, notice: string): SummonedTar
 }
 
 function paneInherits(attire: Attire, id: PaneId, windowTheme: string): string {
+  const worn = attire.outfit(id);
+  if (worn.source === "creature") return worn.theme.name;
   const slug = attire.arcOf(id);
   return (slug === undefined ? undefined : attire.worn({ kind: "arc", slug })) ?? windowTheme;
 }

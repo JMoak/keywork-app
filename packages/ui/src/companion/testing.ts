@@ -22,6 +22,7 @@ export const offPreferences: CompanionPreferences = {
   size: 100,
   shortcut: null,
   creature: null,
+  staysAs: null,
   motion: "system",
   positions: {},
 };

@@ -71,6 +71,21 @@ describe("the yard's routes", () => {
     ]);
   });
 
+  it("says the keeper chose a setting's theme with DELETE /show/{id}/theme, and whether a creature's theme shows with PUT /show/theme", async () => {
+    const server = serving(() => json(200, { setting }));
+    const client = keyworkClient(ticket, { fetch: server.fetch });
+    expect(await client.clearTheme("set 1")).toBeUndefined();
+    expect(await client.reportTheme(false)).toBeUndefined();
+    expect(server.calls).toEqual([
+      { url: "http://127.0.0.1:4770/show/set%201/theme", method: "DELETE", body: undefined },
+      {
+        url: "http://127.0.0.1:4770/show/theme",
+        method: "PUT",
+        body: JSON.stringify({ honoured: false }),
+      },
+    ]);
+  });
+
   it("posts the keeper's own opening to POST /show as an unfolded child of the panel it came from", async () => {
     const opened = { ...setting, id: "set-2", what: { kind: "file", ref: "src/app.test.ts" } };
     const server = serving(() => json(200, { setting: opened }));

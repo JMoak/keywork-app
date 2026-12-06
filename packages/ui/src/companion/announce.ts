@@ -1,4 +1,5 @@
-import type { CompanionSnapshot } from "./port.ts";
+import { stateWords } from "../small-stead/companion-item.ts";
+import type { CompanionItem, CompanionSnapshot } from "./port.ts";
 import { bubbleShown } from "./snapshot.ts";
 
 export interface Announcement {
@@ -23,6 +24,14 @@ export function announcer(): Announcer {
     next: (snapshot) => {
       const before = previous;
       previous = snapshot;
+      const taking = tookTheSpotByNeed(before, snapshot);
+      if (taking !== undefined) {
+        const key = `need:${whoOf(snapshot)}:${taking.id}`;
+        if (announced.has(key)) return undefined;
+        announced.add(key);
+        announced.add(porchKeyOf(snapshot));
+        return { text: needsYouWords(snapshot.creature.name, taking), priority: "assertive" };
+      }
       if (
         before?.state === snapshot.state &&
         before.stateLabel === snapshot.stateLabel &&
@@ -33,7 +42,7 @@ export function announcer(): Announcer {
       }
       switch (snapshot.state) {
         case "porch": {
-          const key = `porch:${snapshot.threadId ?? ""}:${snapshot.needsYou?.callId ?? ""}:${choreKeyOf(snapshot)}`;
+          const key = porchKeyOf(snapshot);
           if (announced.has(key)) return undefined;
           announced.add(key);
           return { text: needsYouText(snapshot), priority: "assertive" };
@@ -46,6 +55,32 @@ export function announcer(): Announcer {
       }
     },
   };
+}
+
+// The spot changed hands to a creature whose own item needs him: he hears its name and what it
+// needs. A change he made himself, or one that relays another's item, says nothing here.
+function tookTheSpotByNeed(
+  before: CompanionSnapshot | undefined,
+  snapshot: CompanionSnapshot,
+): CompanionItem | undefined {
+  const item = snapshot.item ?? undefined;
+  if (before === undefined || whoOf(before) === whoOf(snapshot)) return undefined;
+  return item?.needsYou === true && item.creature === snapshot.creature.slug ? item : undefined;
+}
+
+export function needsYouWords(name: string, item: CompanionItem): string {
+  const about = item.title === name ? undefined : item.title.replace(`${name} · `, "");
+  const said = item.line === stateWords["needs-you"] ? undefined : item.line;
+  const what = [about, said].filter((part) => part !== undefined).join(", ");
+  return what === "" ? `${name} needs you` : `${name} needs you: ${what}`;
+}
+
+function whoOf(snapshot: CompanionSnapshot): string {
+  return snapshot.creature.slug ?? snapshot.creature.name;
+}
+
+function porchKeyOf(snapshot: CompanionSnapshot): string {
+  return `porch:${snapshot.threadId ?? ""}:${snapshot.needsYou?.callId ?? ""}:${choreKeyOf(snapshot)}`;
 }
 
 function needsYouText(snapshot: CompanionSnapshot): string {

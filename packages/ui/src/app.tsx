@@ -68,6 +68,7 @@ import {
 } from "./shell/server-standing.ts";
 import { createSessionStore, type SessionStore } from "./shell/session-store.ts";
 import { createTrustFlow, type TrustFlow } from "./shell/trust.ts";
+import { creatureThemesIn, tellTheEngineWhetherThemesShow } from "./shell/window-themes.ts";
 import { WorkspaceView } from "./shell/workspace-view.tsx";
 import { wearRememberedTheme } from "./theme/wardrobe.ts";
 import "./shell/shell.css";
@@ -558,6 +559,11 @@ async function attach(
   if (attached !== "visit") keepWatch();
   const feedItems = createFeedStore({ client, feed });
   const stopTellingTheFront = tellTheEngineWhereTheSteadStands(stance, client, feed);
+  const stopTellingOfThemes = tellTheEngineWhetherThemesShow(
+    creatureThemesIn(localStorageOrNone()),
+    client,
+    feed,
+  );
   void store.surfaces.load();
   return {
     client,
@@ -581,6 +587,7 @@ async function attach(
     close: () => {
       stopWatching?.();
       stopTellingTheFront();
+      stopTellingOfThemes();
       feedItems.dispose();
       trust?.dispose();
       store.dispose();

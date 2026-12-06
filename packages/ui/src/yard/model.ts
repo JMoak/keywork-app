@@ -42,7 +42,7 @@ import {
   houseOffsetMinutes,
   seatCreatures,
 } from "../panes/stead/habitat.ts";
-import { answerSetting, clearSignal } from "./answers.ts";
+import { answerSetting, clearSignal, clearTheme } from "./answers.ts";
 import { type AttendNotice, createAttentionFeed } from "./attention.ts";
 import { createKeeperVoice } from "./context.ts";
 import type { YardRuleBook } from "./rules.ts";
@@ -79,6 +79,7 @@ export interface YardModel {
   restorePlot(plot: PlotCard): void;
   answer(setting: YardSetting, outcome: KeeperShowOutcome): Promise<string | undefined>;
   clearSignal(setting: YardSetting): Promise<string | undefined>;
+  clearTheme(setting: Pick<YardSetting, "id">): Promise<boolean>;
 }
 
 export const withdrawalsKept = 32;
@@ -148,6 +149,7 @@ export function createYardModel(seams: YardModelSeams): YardModel {
     },
     answer: (setting, outcome) => answerSetting(shellOf(setting).client, setting.id, outcome),
     clearSignal: (setting) => clearSignal(shellOf(setting).client, setting.id),
+    clearTheme: (setting) => clearTheme(shellOf(setting).client, setting.id),
   };
 }
 

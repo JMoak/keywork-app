@@ -32,6 +32,8 @@ export interface RenderedFrame {
 export interface Renderer {
   (pose: Pose, tokens: RenderTokens, prefs: RenderPrefs): RenderedFrame;
   readonly rows?: Rows | undefined;
+  // Rows of art below the line the body stands on, where its skin says where that is.
+  readonly underGround?: number | undefined;
 }
 
 export const cell = { width: 48, height: 52 } as const;

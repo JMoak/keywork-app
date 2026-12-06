@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   type AnswerRequest,
   type CompanionConditions,
+  type CompanionHold,
   type CompanionSnapshot,
   companionChannels,
   companionGlobal,
@@ -48,6 +49,7 @@ const port = {
   onTalk: subscribe<void>(companionChannels.talkOpened),
   talkClosed: () => ipcRenderer.send(companionChannels.talkClosed),
   say: (text: string) => ipcRenderer.send(companionChannels.say, text),
+  hold: (hold: CompanionHold) => ipcRenderer.send(companionChannels.hold, hold),
 };
 
 if (servesRendererPage(process.argv, location.href)) {

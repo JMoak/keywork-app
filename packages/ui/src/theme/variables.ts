@@ -87,6 +87,24 @@ export function undressElement(element: HTMLElement): void {
   });
 }
 
+// Dresses an element as another already is: in its theme, or in none where that one wears the
+// window's.
+export function matchDress(dressed: HTMLElement, element: HTMLElement): void {
+  swapAtOnce(element, () => {
+    for (const name of Object.keys(paneVariables(keyworkNight))) {
+      const value = dressed.style.getPropertyValue(name);
+      if (value === "") element.style.removeProperty(name);
+      else element.style.setProperty(name, value);
+    }
+    element.style.colorScheme = dressed.style.colorScheme;
+    for (const attribute of Object.keys(paneAttributes(keyworkNight))) {
+      const value = dressed.dataset[attribute];
+      if (value === undefined) delete element.dataset[attribute];
+      else element.dataset[attribute] = value;
+    }
+  });
+}
+
 export function swapAtOnce(element: HTMLElement, swap: () => void): void {
   element.setAttribute(swappingAttribute, "");
   swap();

@@ -142,7 +142,7 @@ export function PortraitView(props: PortraitProps) {
     paint();
     breathe();
     const stops = [
-      watchTheme(paint),
+      watchTheme(paint, canvas),
       watchMedia(forcedColorsQuery, paint),
       watchMedia(reducedMotionQuery, () => setStill(turned !== undefined || reducedMotionActive())),
       listen(document, "visibilitychange", breathe),

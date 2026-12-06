@@ -51,6 +51,8 @@ export interface TitleRowProps {
   signal?: SettingSignal | undefined;
   signalWhy?: string | undefined;
   onClearSignal?: (() => void) | undefined;
+  onTurnOver?: (() => void) | undefined;
+  turnOverTitle?: string | undefined;
   themeMark?: ThemeMark | undefined;
   instruments?: InstrumentTier | undefined;
   onGauge?: (() => void) | undefined;
@@ -66,6 +68,7 @@ export const pinMark = "◆";
 
 export const agentMark = "■";
 export const closeMark = "×";
+export const turnOverWords = "turn over";
 
 export function tagTitle(tag: string): string {
   return `marked ${tag}`;
@@ -203,6 +206,25 @@ export function TitleRow(props: TitleRowProps) {
           <span class="kw-frame-chain" role="status">
             {hint()}
           </span>
+        )}
+      </Show>
+      <Show when={props.onTurnOver}>
+        {(turn) => (
+          <button
+            type="button"
+            class="kw-frame-turnover"
+            aria-label={props.turnOverTitle ?? turnOverWords}
+            title={props.turnOverTitle ?? turnOverWords}
+            // A press leaves the keyboard where the keeper has it.
+            on:mousedown={(event) => event.preventDefault()}
+            // Solid delegates onClick to the document its bundle loaded in; a pane outside lives in another.
+            on:click={(event) => {
+              event.stopPropagation();
+              turn()();
+            }}
+          >
+            <span class="kw-frame-turnover-mark" aria-hidden="true" />
+          </button>
         )}
       </Show>
       <Show when={props.onClose}>

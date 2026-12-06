@@ -73,6 +73,18 @@ describe("showing a pane outside", () => {
     expect(bench.service.backdrop()).toBe("paper");
   });
 
+  it("takes a new backdrop while it stands, when the pane's theme changes, and only a colour", async () => {
+    const bench = surfaceBench();
+    const window = bench.open("kw-surface:1");
+    await bench.show({ id: "kw-surface:1", bounds: beside, backdrop: "#1a1b26", title: "notes" });
+    await bench.ask(surfaceChannels.backdrop, { id: "kw-surface:1", backdrop: "#e6e7ed" });
+    expect(window.backdrop).toBe("#e6e7ed");
+    await bench.ask(surfaceChannels.backdrop, { id: "kw-surface:1", backdrop: "paper" });
+    await bench.ask(surfaceChannels.backdrop, { id: 7, backdrop: "#000000" });
+    expect(window.backdrop).toBe("#e6e7ed");
+    expect(bench.service.backdrop()).toBe("#1a1b26");
+  });
+
   it("never focuses for a creature, whatever the request says about focus", async () => {
     const bench = surfaceBench();
     const window = bench.open("kw-surface:1");

@@ -23,6 +23,13 @@ export const overturnLabel = "overturn";
 
 export const overturnChordDefault = "x";
 
+// How the bubble says that more than the one it shows need him: what is seen after its title,
+// and what is read out.
+export const moreNeedYou = {
+  seen: (more: number): string => `+${more}`,
+  said: (more: number): string => `and ${more} more ${more === 1 ? "needs" : "need"} you`,
+};
+
 export const answerLabels = pickLabels;
 
 export interface NeedsYouBubbleProps {
@@ -53,7 +60,20 @@ export function NeedsYouBubble(props: NeedsYouBubbleProps) {
       aria-label={props.label ?? "needs you"}
     >
       <button type="button" class={`${prefix()}-bubble-open`} onClick={() => props.onOpen()}>
-        <span class={`${prefix()}-bubble-title`}>{props.bubble.title}</span>
+        <Show
+          when={(props.bubble.more ?? 0) > 0 ? props.bubble.more : undefined}
+          fallback={<span class={`${prefix()}-bubble-title`}>{props.bubble.title}</span>}
+        >
+          {(more) => (
+            <span class={`${prefix()}-bubble-head`}>
+              <span class={`${prefix()}-bubble-title`}>{props.bubble.title}</span>
+              <span class={`${prefix()}-bubble-more`} title={moreNeedYou.said(more())}>
+                <span aria-hidden="true">{moreNeedYou.seen(more())}</span>
+                <span class={`${prefix()}-bubble-spoken`}>, {moreNeedYou.said(more())}</span>
+              </span>
+            </span>
+          )}
+        </Show>
         <span class={`${prefix()}-bubble-line`}>{props.bubble.line}</span>
       </button>
       <Show

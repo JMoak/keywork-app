@@ -33,10 +33,19 @@ import {
   holdMs,
   idleDrag,
 } from "./drag.ts";
+import {
+  type Handing,
+  handover,
+  lastsMs,
+  playsTheChange,
+  sameCreature,
+  steppingPose,
+} from "./handover.ts";
 import { insideWithHysteresis, unionMask } from "./hit-test.ts";
 import {
   type ChoreAccept,
   type CompanionConditions,
+  type CompanionHold,
   type CompanionItem,
   type CompanionPort,
   type CompanionSnapshot,
@@ -131,6 +140,10 @@ export function CompanionPage(props: CompanionPageProps) {
   const [windowHasKeys, setWindowHasKeys] = createSignal(true);
   const [talking, setTalking] = createSignal(false);
   const [sent, setSent] = createSignal<string>();
+  const [handing, setHanding] = createSignal<Handing>();
+  let arriving: CompanionSnapshot | undefined;
+  let handingSince = 0;
+  let handTimer: unknown;
   let draft = "";
   let line: HTMLInputElement | undefined;
   let lingerTimer: unknown;
@@ -165,19 +178,21 @@ export function CompanionPage(props: CompanionPageProps) {
   const askedFor = () =>
     !talking() && (hovering() || lingering() || dragging() || (keysWithin() && windowHasKeys()));
   const atRest = createMemo(
-    (): AtRest =>
-      shownAtRest({
-        fed: fed(),
-        askedFor: askedFor(),
-        team: team(),
-        current: snapshot()?.creature.slug,
-      }),
+    (): AtRest => shownAtRest({ fed: fed(), askedFor: askedFor(), team: team() }),
   );
   const standingTeam = createMemo<TeamSnapshot>((last) => atRest().team ?? last, noTeam);
   const canTalk = () => fed() && props.port.talk !== undefined;
+  const artPx = () =>
+    deviceScaleFor(conditions().scale, host.devicePixelRatio()) / host.devicePixelRatio();
+  const standPx = () => widestBody * artPx();
+  // Where the feed drives the companion every body stands on one line, the floor's own, so the
+  // feet stay where they were when the spot changes hands and the team never shifts.
+  const sunkPx = () => (fed() ? (renderer()?.underGround ?? 0) * artPx() : 0);
+  const airUnderTheBody = () =>
+    fed() && renderer()?.underGround !== undefined ? 0 : airUnderFeet();
   const desire = (): Tier => {
     if (dragging() || hovering() || talking() || strip()?.lively() === true) return "interact";
-    return reacting() ? "active" : "ambient";
+    return reacting() || handing() !== undefined ? "active" : "ambient";
   };
   const tier = () => effectiveTier(conditions().ceiling, desire());
   const prefs = (): MotionPrefs => ({ reducedMotion: still(), tier: tier() });
@@ -192,7 +207,7 @@ export function CompanionPage(props: CompanionPageProps) {
     snapshot()?.item === undefined ? undefined : itemShown();
   const bubble = () => {
     const current = snapshot();
-    if (conditions().quiet || current === undefined) return undefined;
+    if (conditions().quiet || current === undefined || handing() !== undefined) return undefined;
     if (current.item === undefined) return bubbleShown(current);
     const item = itemShown();
     const words = sent();
@@ -229,7 +244,11 @@ export function CompanionPage(props: CompanionPageProps) {
       leastAir = Number.POSITIVE_INFINITY;
     }
     mirror = followSnapshot(mirror, current, now, prefs(), rows());
-    const pose = shownPose(mirror.body, rows(), prefs());
+    const stepping = handing();
+    const pose =
+      stepping === undefined
+        ? shownPose(mirror.body, rows(), prefs())
+        : steppingPose(stepping, handingSince, now, rows());
     const look: Look = {
       pose,
       renderer: selected,
@@ -268,15 +287,21 @@ export function CompanionPage(props: CompanionPageProps) {
   const scheduler = tierScheduler(host, draw);
 
   const refreshMask = (frame: RenderedFrame): void => {
-    const rect = canvas?.getBoundingClientRect();
-    const offset = rect === undefined ? { x: 0, y: 0 } : { x: rect.left, y: rect.top };
-    const base = hitMaskOf(frame, 1 / host.devicePixelRatio(), offset, host.viewport());
+    const base = hitMaskOf(frame, 1 / host.devicePixelRatio(), whereItStands(), host.viewport());
     const chrome = [...(stage?.querySelectorAll("[data-hit]") ?? [])].map((element) => {
       const box = element.getBoundingClientRect();
       return { x: box.left, y: box.top, width: box.width, height: box.height };
     });
     mask = unionMask(base, chrome);
     if (conditions().wantsMask) props.port.sendMask(mask);
+  };
+
+  // Where the body stands at rest, whatever step of a change of hands it is drawn at: what a
+  // press covers follows the new body at once.
+  const whereItStands = (): { x: number; y: number } => {
+    const stand = creature?.getBoundingClientRect();
+    if (stand === undefined || canvas === undefined) return { x: 0, y: 0 };
+    return { x: stand.left + canvas.offsetLeft, y: stand.top + canvas.offsetTop };
   };
 
   const standOn = (frame: RenderedFrame): void => {
@@ -544,15 +569,67 @@ export function CompanionPage(props: CompanionPageProps) {
   let heldWhileTucked: CompanionSnapshot | undefined;
   const receive = (next: CompanionSnapshot): void => {
     if (tucked()) heldWhileTucked = next;
-    else setSnapshot(next);
+    else stand(next);
+  };
+  const changesInPlace = (): boolean =>
+    !playsTheChange({ fed: fed(), still: still(), ceiling: conditions().ceiling });
+  const stand = (next: CompanionSnapshot): void => {
+    const standing = snapshot();
+    if (handing() === "leaving") arriving = next;
+    else if (standing === undefined || sameCreature(standing, next) || changesInPlace())
+      setSnapshot(next);
+    else {
+      arriving = next;
+      play("leaving");
+    }
+  };
+  const play = (step: Handing): void => {
+    host.clearTimeout(handTimer);
+    handingSince = host.now();
+    setHanding(step);
+    handTimer = host.setTimeout(step === "leaving" ? stepIn : land, lastsMs(step));
+    teamChanged();
+  };
+  const stepIn = (): void => {
+    if (arriving !== undefined) setSnapshot(arriving);
+    arriving = undefined;
+    play("arriving");
+  };
+  const land = (): void => {
+    setHanding(undefined);
+    teamChanged();
   };
   createEffect(
     on(tucked, (isTucked) => {
-      if (isTucked || heldWhileTucked === undefined) return;
+      if (isTucked) {
+        setInteractive(false);
+        hover(false);
+        setLingering(false);
+        return;
+      }
+      if (heldWhileTucked === undefined) return;
       setSnapshot(heldWhileTucked);
       heldWhileTucked = undefined;
     }),
   );
+  const sayingWhy = () => wordingHere() || (asked() !== undefined && askingWhy(asked() ?? ""));
+  const heldByHim = createMemo(() => askedFor() || talking() || sayingWhy());
+  // The feed item the bubble shows him, or will show again once a change of hands is played.
+  const itemBehindTheBubble = (): CompanionItem | undefined => {
+    if (conditions().quiet || talking()) return undefined;
+    const item = fedItem();
+    return sent() !== undefined && item?.needsYou !== true ? undefined : item;
+  };
+  const holding = createMemo(
+    (): CompanionHold => {
+      const item = heldByHim() ? itemBehindTheBubble() : undefined;
+      if (item === undefined) return { held: heldByHim() };
+      return { held: true, item: item.id, needsYou: item.needsYou };
+    },
+    undefined,
+    { equals: sameHold },
+  );
+  createEffect(on(holding, (hold) => props.port.hold?.(hold), { defer: true }));
   readWhyKeys(
     () => stage,
     () => (wordingHere() ? undefined : asked()),
@@ -620,6 +697,7 @@ export function CompanionPage(props: CompanionPageProps) {
     host.clearTimeout(holdTimer);
     host.clearTimeout(lingerTimer);
     host.clearTimeout(sentTimer);
+    host.clearTimeout(handTimer);
     if (flushHandle !== undefined) host.cancelAnimationFrame(flushHandle);
   });
 
@@ -635,7 +713,12 @@ export function CompanionPage(props: CompanionPageProps) {
       data-plate={conditions().reducedTransparency ? "" : undefined}
       data-forced-colors={conditions().forcedColors ? "" : undefined}
       data-tier={tier()}
-      style={{ "--kw-companion-scale": String(conditions().scale / 100) }}
+      style={{
+        "--kw-companion-scale": String(conditions().scale / 100),
+        "--kw-companion-steps-off": `${handover.stepsOffMs}ms`,
+        "--kw-companion-steps-in": `${handover.stepsInMs}ms`,
+        "--kw-companion-step": `${handover.stepPx}px`,
+      }}
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
       onPointerDown={onPointerDown}
@@ -656,7 +739,7 @@ export function CompanionPage(props: CompanionPageProps) {
           draft={draft}
           who={tokens().identity[0]}
           tail="below"
-          tailAt={tailOverTheCreature(conditions().scale, canvas?.clientWidth)}
+          tailAt={tailOverTheCreature(conditions().scale, creature?.clientWidth)}
           style={{
             width: `calc(${bubbleWidthPx}px * var(--kw-companion-scale))`,
             "max-width": "calc(100vw - 48px)",
@@ -711,7 +794,7 @@ export function CompanionPage(props: CompanionPageProps) {
           <div
             class="kw-companion-team"
             style={{
-              "margin-bottom": `${airUnderFeet() - airUnderTheTeam(conditions().scale, host.devicePixelRatio())}px`,
+              "margin-bottom": `${airUnderTheBody() - airUnderTheTeam(conditions().scale, host.devicePixelRatio())}px`,
             }}
           >
             <TeamStrip
@@ -741,12 +824,19 @@ export function CompanionPage(props: CompanionPageProps) {
           data-hit={unavailable() ? "" : undefined}
           aria-label={label()}
           aria-keyshortcuts="Enter Space"
+          style={{ "min-width": fed() ? `${standPx()}px` : undefined }}
           tabIndex={conditions().keyboardReachable ? 0 : -1}
           onClick={(event) => {
             if (event.detail === 0) pressTheCreature();
           }}
         >
-          <canvas ref={canvas} class="kw-companion-canvas" hidden={unavailable()} />
+          <canvas
+            ref={canvas}
+            class="kw-companion-canvas"
+            data-hands={handing()}
+            style={{ "margin-bottom": `${-sunkPx()}px` }}
+            hidden={unavailable()}
+          />
           <Show when={unavailable()}>
             <span class="kw-companion-unavailable" role="status">
               appearance unavailable
@@ -825,6 +915,7 @@ function bubbleOfItem(item: CompanionItem): NeedsYouBubbleShape {
     callId: item.callId,
     answers: item.answers,
     accept: item.accept,
+    more: item.more,
   };
 }
 
@@ -838,12 +929,20 @@ function bubbleOfHisWords(snapshot: CompanionSnapshot, words: string): NeedsYouB
   };
 }
 
+function sameHold(one: CompanionHold, other: CompanionHold): boolean {
+  return one.held === other.held && one.item === other.item && one.needsYou === other.needsYou;
+}
+
 const noTeam: TeamSnapshot = { kit: "", pitch: 0, members: [] };
 
 export const intoTheSmallStead = `Open as the small ${steadName}`;
 export const menuKey = "m";
 const bubbleWidthPx = 240;
 const creatureWidthPx = 96;
+// The widest body there is, in art pixels, as the window is sized for it. Where the feed drives
+// the companion every body stands centred on a stand this wide, so the feet stay where they were
+// when the spot changes hands.
+export const widestBody = 83;
 
 function tailOverTheCreature(sizePercent: number, drawn: number | undefined): number {
   const scale = sizePercent / 100;

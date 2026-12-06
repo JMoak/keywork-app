@@ -138,6 +138,11 @@ interface Reframing {
   readonly frame?: unknown;
 }
 
+interface Rebacking {
+  readonly id?: unknown;
+  readonly backdrop?: unknown;
+}
+
 const drawingReportsAtMost = 90;
 const notYetDrawn: PixelSize = { width: 0, height: 0 };
 
@@ -267,6 +272,10 @@ class SurfaceHost {
     ipc.handle(
       surfaceChannels.frame,
       asked((owner, { id, frame }: Reframing) => this.reframe(owner, id, frame)),
+    );
+    ipc.handle(
+      surfaceChannels.backdrop,
+      asked((owner, { id, backdrop }: Rebacking) => this.reback(owner, id, backdrop)),
     );
     ipc.handle(
       surfaceChannels.moveConsole,
@@ -769,6 +778,11 @@ class SurfaceHost {
     if (typeof id !== "string") return;
     const surface = owner.surfaces.get(id);
     if (surface?.window.isVisible() === true) this.paint(surface, asked);
+  }
+
+  reback(owner: Owner, id: unknown, asked: unknown): void {
+    if (typeof id !== "string" || typeof asked !== "string") return;
+    if (frameColour(asked) !== undefined) owner.surfaces.get(id)?.window.setBackgroundColor(asked);
   }
 
   // A pane's own frame is the desktop's to draw. Asked for a colour it takes that colour, and

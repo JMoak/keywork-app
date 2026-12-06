@@ -6,6 +6,8 @@ export type SettingAnswers = Pick<ConsoleClient, "answerSetting">;
 
 export type SignalClearing = Pick<ConsoleClient, "clearSignal">;
 
+export type ThemeClearing = Pick<ConsoleClient, "clearTheme">;
+
 export async function answerSetting(
   answers: SettingAnswers,
   id: string,
@@ -30,6 +32,16 @@ export async function clearSignal(
     return refusal.refused === "conflict" ? undefined : unansweredLine(refusal.detail);
   } catch (cause) {
     return unansweredLine(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+// Whether the server now knows the keeper chose this one's theme. A refusal changes nothing here:
+// his choice holds in this console either way.
+export async function clearTheme(clearing: ThemeClearing, id: string): Promise<boolean> {
+  try {
+    return (await clearing.clearTheme(id)) === undefined;
+  } catch {
+    return false;
   }
 }
 

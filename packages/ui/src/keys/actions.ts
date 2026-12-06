@@ -24,6 +24,12 @@ import {
   homeAction,
   homeActionId,
 } from "../shell/front.ts";
+import {
+  creatureThemesAction,
+  creatureThemesActionId,
+  turnOverAction,
+  turnOverActionId,
+} from "../shell/window-themes.ts";
 import { smallSteadToggleAction, smallSteadToggleActionId } from "../small-stead/switch.ts";
 import {
   consoleRoomAction,
@@ -82,6 +88,8 @@ export interface ActionTarget extends OutsideHandlers {
   trustWorkspace(): void;
   toggleMark(): void;
   clearMarks(): void;
+  turnOverPane?(): void;
+  toggleCreatureThemes?(): void;
   nextNeedsYou(): void;
   returnFromNeedsYou(): void;
   toggleNeedsYouStrip(): void;
@@ -403,6 +411,8 @@ export const coreActions: Record<string, AppAction> = {
     invoke: (target) => target.clearMarks(),
     command: { name: "unmark-all", description: "unmark every marked pane" },
   },
+  [turnOverActionId]: turnOverAction,
+  [creatureThemesActionId]: creatureThemesAction,
   "needs-you.next": {
     chords: "leader n",
     help: "go to the next thing waiting on you",
