@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { type Accessor, createEffect, createSignal, Index, on, onCleanup, Show } from "solid-js";
 import type { Rect } from "../../layout/index.ts";
 import { isElement, isPageBody } from "../../surfaces/runtime/realm.ts";
 import type { StageFit, StageFraming } from "./block/block-world.tsx";
@@ -79,6 +79,8 @@ export function pointsAtTheTown(room: Rect, x: number, y: number, band: number):
 export interface HandAct {
   readonly label: string;
   readonly spoken: string;
+  readonly icon?: "isometric" | "turn";
+  readonly setting?: "height" | "angle";
   readonly key?: string | undefined;
   readonly pressed?: boolean | undefined;
   readonly group: "look" | "town" | "more";
@@ -89,6 +91,7 @@ export interface TownHandProps {
   readonly room: Rect;
   readonly acts: readonly HandAct[];
   readonly keysShown: boolean;
+  readonly band: number;
 }
 
 // The town's controls, standing on the town: they show while it is pointed at, while it holds
@@ -100,30 +103,58 @@ export function TownHand(props: TownHandProps) {
       aria-label="the town's controls"
       data-native-activation
       data-keys={props.keysShown ? "" : undefined}
+      data-narrow={props.room.width < 620 ? "" : undefined}
       style={{
         left: `${props.room.x}px`,
-        top: `${props.room.y + props.room.height}px`,
+        top: `${props.room.y + props.room.height + props.band}px`,
         width: `${props.room.width}px`,
       }}
     >
-      <For each={props.acts}>
+      <HandRow acts={props.acts.filter((act) => act.group === "look")} />
+      <HandRow acts={props.acts.filter((act) => act.group !== "look")} />
+    </fieldset>
+  );
+}
+
+function HandRow(props: Pick<TownHandProps, "acts">) {
+  return (
+    <div class="kw-town-hand-row">
+      <Index each={props.acts}>
         {(act, at) => (
           <button
             type="button"
-            tabIndex={-1}
-            aria-label={act.spoken}
-            aria-pressed={act.pressed}
-            data-starts={at() > 0 && props.acts[at() - 1]?.group !== act.group ? "" : undefined}
+            aria-label={act().spoken}
+            aria-pressed={act().pressed}
+            title={act().key ? `${act().spoken} (${act().key})` : act().spoken}
+            data-icon={act().icon}
+            data-setting={act().setting}
+            data-starts={at > 0 && props.acts[at - 1]?.group !== act().group ? "" : undefined}
             onClick={(event) => {
               event.stopPropagation();
-              act.onPress();
+              act().onPress();
             }}
           >
-            {act.label}
-            <Show when={act.key}>{(key) => <kbd>{key()}</kbd>}</Show>
+            <Show when={act().icon === "isometric"}>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 1.5 18 6v8l-8 4.5L2 14V6zM2 6l8 4.5L18 6m-8 4.5v8" />
+              </svg>
+            </Show>
+            {act().label}
+            <Show when={act().key && act().icon !== "turn"}>
+              <kbd>{act().key}</kbd>
+            </Show>
           </button>
         )}
-      </For>
-    </fieldset>
+      </Index>
+    </div>
   );
 }

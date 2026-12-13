@@ -35,7 +35,7 @@ import {
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.19.0";
+export const protocolVersion = "0.19.1";
 
 export const contractVersion = "1.45";
 

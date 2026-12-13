@@ -14,6 +14,10 @@ export const smallSteadChannels = {
   placed: "small-stead:placed",
   key: "small-stead:key",
   menu: "small-stead:menu",
+  previewFeed: "small-stead:preview-feed",
+  previewPress: "small-stead:preview-press",
+  previewResult: "small-stead:preview-result",
+  resultPress: "small-stead:result-press",
   menuChose: "small-stead:menu-chose",
 } as const;
 
@@ -45,12 +49,28 @@ export interface PanelMenuAsk {
   readonly large: boolean;
 }
 
-export type PanelMenuAction = "forward" | "companion" | "size" | "off";
+export type PanelMenuAction =
+  | "preview"
+  | "previewExplorer"
+  | "previewWorkspace"
+  | "resultClosed"
+  | "resultFailed"
+  | "previewClosed"
+  | "previewFailed"
+  | "forward"
+  | "companion"
+  | "size"
+  | "off";
 
 export interface SmallSteadPlaced {
   readonly shown: boolean;
   readonly bounds: PanelRect | undefined;
   readonly holdsKeyboard: boolean;
+}
+
+export interface PreviewPress {
+  readonly revision: number;
+  readonly token: number;
 }
 
 export interface PanelDrag {
@@ -67,6 +87,10 @@ export interface SmallSteadPort {
   keyboard(hold: boolean): Promise<SmallSteadPlaced>;
   onPlaced(listener: (placed: SmallSteadPlaced) => void): () => void;
   onKey(listener: () => void): () => void;
+  previewFeed?(scene: string | null, revision?: number): void;
+  onPreviewPress?(receive: (press: PreviewPress) => void): () => void;
+  previewResult?(scene: string | null, revision?: number): void;
+  onResultPress?(receive: (press: PreviewPress) => void): () => void;
   openMenu(ask: PanelMenuAsk): void;
   onMenu(listener: (action: PanelMenuAction) => void): () => void;
 }

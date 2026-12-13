@@ -9,14 +9,22 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   screen,
+  systemPreferences,
   type WebContents,
 } from "electron";
 import { trustedIpc } from "../app-page.ts";
 import type { DisplayLike, Point } from "../companion/placement.ts";
 import { fileSeams } from "../system.ts";
 import { smallSteadChannels } from "./channels.ts";
+import { nativeFeedHost, nativeFeedMode, previewFeed } from "./native-feed.ts";
+import { nativeFeedBounds, nativeResultBounds } from "./placement.ts";
 import { positionBook } from "./positions.ts";
-import { type SenderLike, type SmallSteadIpc, startSmallStead } from "./service.ts";
+import {
+  type PlacePreview,
+  type SenderLike,
+  type SmallSteadIpc,
+  startSmallStead,
+} from "./service.ts";
 import { type PanelMenuItem, type PanelWindowLike, panelWindowOptions } from "./window.ts";
 
 export interface ElectronSmallSteadSeams {
@@ -46,7 +54,38 @@ export function startElectronSmallStead(seams: ElectronSmallSteadSeams): Electro
       .consoles()
       .some((console) => !console.isDestroyed() && console.webContents.id === sender.id);
   const owner = hiddenOwner(seams.platform);
+  const host = nativeFeedHost(seams.platform, app.isPackaged, process.resourcesPath, process.env);
+  const { workspace, explorer, previewOnShow } = nativeFeedMode(app.isPackaged, process.env);
   const service = startSmallStead({
+    ...(host !== undefined && {
+      previewOnShow,
+      preview: (ended, pressed, panel) => {
+        const { id, workArea, scaleFactor } = screen.getDisplayMatching(panel);
+        const area = screen.dipToScreenRect(null, workArea);
+        const bounds = nativeFeedBounds(screen.dipToScreenRect(null, panel), area, scaleFactor);
+        if (!bounds) return;
+        const reserved = screen.screenToDipRect(null, bounds);
+        if (screen.getDisplayMatching(reserved).id !== id) return;
+        const reduced = () => systemPreferences.getAnimationSettings().prefersReducedMotion;
+        const result: PlacePreview = (done, act, currentPanel) => {
+          if (screen.getDisplayMatching(currentPanel).id !== id) return;
+          const slot = nativeResultBounds(screen.dipToScreenRect(null, currentPanel), bounds, area);
+          if (!slot) return;
+          const resultRect = screen.screenToDipRect(null, slot);
+          if (screen.getDisplayMatching(resultRect).id !== id) return;
+          return {
+            ...previewFeed(host, done, act, reduced(), slot, true),
+            reserved: resultRect,
+          };
+        };
+        return {
+          ...previewFeed(host, ended, pressed, reduced(), bounds, explorer),
+          reserved,
+          explorer,
+          ...(workspace && { result }),
+        };
+      },
+    }),
     screen: {
       displays: () => screen.getAllDisplays().map(displayLike),
       cursor: cursorPoint,

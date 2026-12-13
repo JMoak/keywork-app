@@ -42,7 +42,8 @@
 
 .kw-composer-row {
   display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr);
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  container-type: inline-size;
   align-items: start;
   padding: 0.5rem 0.75rem 0.5rem 0;
 }
@@ -84,6 +85,54 @@
   line-height: 1.5rem;
   caret-color: var(--kw-cursor, var(--kw-accent));
   field-sizing: content;
+}
+
+.kw-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5ch;
+  margin: -2px -4px -2px 0.5ch;
+  align-self: end;
+}
+.kw-composer-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4ch;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 0.65ch;
+  background: none;
+  color: var(--kw-text-mid);
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.kw-composer-tools button:focus-visible {
+  outline: 2px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+.kw-composer-tools .kw-composer-commands:hover {
+  color: var(--kw-text);
+  background: var(--kw-panel-lift);
+}
+.kw-composer-tools .kw-composer-send:enabled {
+  color: var(--kw-background);
+  background: var(--kw-accent);
+}
+.kw-composer-tools .kw-composer-send:enabled:hover {
+  background: var(--kw-text);
+}
+.kw-composer-tools button:disabled {
+  color: var(--kw-text-dim);
+  cursor: default;
+}
+@container (width < 23rem) {
+  .kw-composer-commands span {
+    display: none;
+  }
 }
 
 .kw-composer-input::placeholder {

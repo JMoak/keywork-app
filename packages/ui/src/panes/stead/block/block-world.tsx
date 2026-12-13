@@ -299,7 +299,6 @@ export function BlockWorld(props: BlockWorldProps) {
     { equals: sameSlugs },
   );
   const [stances, setStances] = createSignal<Stances>({});
-  const [side, setSide] = createSignal("front");
   const [layout, setLayout] = createSignal<Layout>(
     {
       rects: new Map(),
@@ -333,6 +332,8 @@ export function BlockWorld(props: BlockWorldProps) {
   const eyeWanted = (): number =>
     props.eye ?? eyeFor(scene().residents.length, buildingsOf(scene().residents, props.projects));
   let motion: CameraMotion = stillMotion(0, eyeWanted(), props.corners === true);
+  const cameraSide = (): string => (motion.corner ? "corner" : sideNameOf(restAngle(motion)));
+  const [side, setSide] = createSignal(cameraSide());
   let palette: BlockPalette | undefined;
   let shown: { picture: Picture; theme: string } | undefined;
   let painted: Town | undefined;
@@ -524,7 +525,7 @@ export function BlockWorld(props: BlockWorldProps) {
 
   const nudge = (): void => {
     lastInputAt = Date.now();
-    setSide(motion.corner ? "corner" : sideNameOf(restAngle(motion)));
+    setSide(cameraSide());
     loop.request();
   };
   const turn = (steps: number): void => {
@@ -668,6 +669,7 @@ export function BlockWorld(props: BlockWorldProps) {
         scene,
         () => props.hidden,
         () => props.focused,
+        () => props.eye,
         () => props.held,
         () => props.framing,
         () => props.figureMoves,

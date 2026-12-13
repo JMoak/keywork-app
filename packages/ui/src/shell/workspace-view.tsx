@@ -118,6 +118,7 @@ import {
   type PaletteMode,
   type PaletteState,
   paletteModeOf,
+  paletteShortcut,
 } from "../palette/palette.tsx";
 import { PaneTray } from "../palette/pane-tray.tsx";
 import {
@@ -139,6 +140,7 @@ import { holdKeysWherePressed, sendStrayKeysHome } from "../panes/keyboard-home.
 import { workingSession } from "../panes/overview/working-session.ts";
 import { settledNotice } from "../panes/posture/index.tsx";
 import {
+  type ActionCommand,
   createCloseGate,
   noUseForIt,
   type PaneActionHandler,
@@ -150,7 +152,7 @@ import type { TownGround } from "../panes/stead/ground.tsx";
 import { type SteadHomeScope, shellForStead } from "../panes/stead/home-scope.ts";
 import { type HomeConnection, homeShell } from "../panes/stead/home-shell.ts";
 import type { SteadSpec } from "../panes/stead/index.tsx";
-import { steadPane } from "../panes/stead/index.tsx";
+import { steadPane, townViewActions } from "../panes/stead/index.tsx";
 import { answerUpkeepQuestion } from "../panes/stead/upkeep-questions.ts";
 import { postureStorageKey } from "../posture/record.ts";
 import { createTrustSetup, followTrustArrival } from "../posture/trust-setup.ts";
@@ -1290,6 +1292,13 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
   const smallStead = followSmallStead({
     port: props.host.smallStead,
     worksBehind: profile.worksBehind,
+    palette: {
+      shortcut: (event) => paletteShortcut(event, keys),
+      open: (mode) => {
+        if (!disposed && overlay() === undefined)
+          target.openPalette(mode === "commands" ? "/" : undefined);
+      },
+    },
     stands: standsNow,
     resident: () => {
       const scope = steadHome();
@@ -1590,6 +1599,26 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     run: () => void reconnect(),
   });
   registry.addSource(() => botJumps(surfaceSeams));
+  registry.addSource(() => {
+    const town = seatedOnTheGround("ground");
+    if (town === undefined) return [];
+    const actions: Array<[string, { command: ActionCommand }]> = Object.entries(townViewActions);
+    const project = steadPane.localActions?.["stead.project"]?.command;
+    if (project && steadHome()?.openProject) actions.push(["stead.project", { command: project }]);
+    return actions.map(([action, { command }]) => ({
+      name: command.name,
+      description: command.description,
+      aliases: command.aliases,
+      ...(command.label !== undefined && { label: command.label }),
+      get shortcut() {
+        const key = keys.describe(action);
+        return key ? `town · ${key}` : undefined;
+      },
+      run: () => {
+        if (seatedOnTheGround("ground") === town) deliverToPane(town, action);
+      },
+    }));
+  });
   registry.addSource(() =>
     wardrobe.choices().map((choice) => ({
       name: `theme-${choice.name}`,
@@ -1604,6 +1633,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     [...tiler.slots(screen()), ...away()].map((slot) => ({
       name: `go-${slot.id}`,
       label: titleOf(slot),
+      aliases: slot.spec.kind === steadPane.kind ? ["town", steadPane.kind] : [slot.spec.kind],
       description: "jump to this pane",
       jump: true as const,
       run: () => act(tiler.focus(slot.id)),
@@ -1635,7 +1665,17 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     )
       return;
     if (isElement(eventTarget) && !workspaceOwnsKey(workspaceRoot, eventTarget)) return;
-    if (isElement(eventTarget) && eventTarget.closest("[data-keys-owned]") !== null) return;
+    if (isElement(eventTarget) && eventTarget.closest("[data-keys-owned]") !== null) {
+      if (!feedKeys.active() || !eventTarget.closest(".kw-feed-items") || isTextField(eventTarget))
+        return;
+      const mode = paletteShortcut(event, keys);
+      if (mode !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        invokePressed(`palette.${mode}`, eventTarget);
+      }
+      return;
+    }
     const chords = chordsOfKey(event);
     if (chords.length === 0) return;
     const panel = yard.panels.kindAt(eventTarget);
@@ -2317,6 +2357,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           }
           onNextNeed={() => target.nextNeedsYou()}
           onGoTo={() => target.openPalette()}
+          onCommands={() => target.openPalette("/")}
           onBringInside={() => target.bringPanesInside()}
           onKeys={() => target.toggleHelp()}
         />
@@ -2461,6 +2502,8 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
               registry={registry}
               scope={open().scope}
               initialQuery={open().query}
+              keys={keys}
+              recall={(mode) => rememberedPalettes.get(mode)}
               remembered={open().remembered}
               onRemember={(state) => rememberedPalettes.set(paletteModeOf(state.query), state)}
               onDismiss={() => setOverlay(undefined)}

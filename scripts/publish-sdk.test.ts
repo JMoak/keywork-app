@@ -47,6 +47,22 @@ describe("verified npm SDK identity", () => {
     },
   );
 
+  it("requires host metadata exactly when the SDK was built with it", () => {
+    const paired = { mover: "0.6.0", helper: "0.6.0", host: "0.6.0" };
+    const expected = { ...publication, ...paired };
+    const complete = { ...build, ...paired };
+    expect(() => verifySdkContents(manifest, complete, expected)).not.toThrow();
+    expect(() => verifySdkContents(manifest, { ...complete, host: undefined }, expected)).toThrow(
+      "different host",
+    );
+    expect(() => verifySdkContents(manifest, { ...complete, host: "0.5.1" }, expected)).toThrow(
+      "different host",
+    );
+    expect(() => verifySdkContents(manifest, { ...build, host: "0.6.0" }, publication)).toThrow(
+      "different host",
+    );
+  });
+
   it("rejects package metadata that disagrees with the registry source", () => {
     expect(() =>
       verifySdkContents({ ...manifest, gitHead: "b".repeat(40) }, build, publication),

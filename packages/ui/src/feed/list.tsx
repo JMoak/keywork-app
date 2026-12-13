@@ -44,7 +44,18 @@ export interface FeedFold {
   onToggle(): void;
 }
 
+export interface FeedViewport {
+  readonly live?: readonly FeedItem[];
+  readonly history: readonly FeedItem[];
+  readonly fold: FeedFold | undefined;
+  readonly start: number;
+  readonly size: number;
+  readonly pageSize?: number;
+  cursor(id: string | undefined): void;
+}
+
 export interface FeedListProps {
+  viewport?: FeedViewport | undefined;
   feed: FeedItems;
   view: FeedView;
   items: readonly FeedItem[];
@@ -83,20 +94,16 @@ export function FeedList(props: FeedListProps) {
   const ticking = setInterval(() => setClock(Date.now()), feedLook.clockEveryMs);
   onCleanup(() => clearInterval(ticking));
 
-  const shown = createMemo(() => [
-    ...props.items,
-    ...(props.fold?.open === true ? (props.history ?? []) : []),
-  ]);
+  const fold = () => props.viewport?.fold ?? props.fold;
+  const history = () => (fold()?.open ? (props.viewport?.history ?? props.history ?? []) : []);
+  const live = () => props.viewport?.live ?? props.items;
+  const shown = createMemo(() => [...live(), ...history()]);
   const byId = createMemo(() => new Map(shown().map((item) => [item.id, item] as const)));
-  const liveIds = createMemo(() => props.items.map((item) => item.id), [], { equals: sameIds });
-  const historyIds = createMemo(
-    () => (props.fold?.open === true ? (props.history ?? []).map((item) => item.id) : []),
-    [],
-    { equals: sameIds },
-  );
+  const allIds = createMemo(() => live().map((item) => item.id), [], { equals: sameIds });
+  const historyIds = createMemo(() => history().map((item) => item.id), [], { equals: sameIds });
   const walked = createMemo(() => [
-    ...liveIds(),
-    ...(props.fold === undefined ? [] : [feedFoldId]),
+    ...(props.viewport?.fold?.open ? [] : allIds()),
+    ...(fold() === undefined ? [] : [feedFoldId]),
     ...historyIds(),
   ]);
   const active = (): boolean => props.keys?.active() === true;
@@ -111,6 +118,18 @@ export function FeedList(props: FeedListProps) {
     return order[Math.min(placeOfCursor()?.place ?? 0, order.length - 1)];
   };
   const currentItem = (): FeedItem | undefined => byId().get(current() ?? "");
+  createEffect(() => props.viewport?.cursor(active() ? current() : undefined));
+
+  const onFold = () => active() && current() === feedFoldId;
+  const visibleFold = () => (!props.viewport || onFold() ? fold() : undefined);
+  const visible = (ids: string[], past: boolean): string[] => {
+    const page = props.viewport;
+    if (!page) return ids;
+    if (past !== (page.fold?.open === true)) return [];
+    return ids.slice(page.start, page.start + page.size - (onFold() ? 1 : 0));
+  };
+  const liveIds = createMemo(() => visible(allIds(), false), [], { equals: sameIds });
+  const pastIds = createMemo(() => visible(historyIds(), true), [], { equals: sameIds });
 
   let flyers: HTMLDivElement | undefined;
   const flyerLayer = (): HTMLElement | undefined => {
@@ -144,7 +163,7 @@ export function FeedList(props: FeedListProps) {
     }),
   );
   onCleanup(props.view.onLeave((left) => stage.left(left)));
-  createEffect(on([liveIds, historyIds], () => stage.laidOut(), { defer: true }));
+  createEffect(on([liveIds, pastIds], () => stage.laidOut(), { defer: true }));
 
   const seeing = watchWhatHeSees({
     looked: () => props.looked,
@@ -219,15 +238,31 @@ export function FeedList(props: FeedListProps) {
     const at = order.indexOf(current() ?? "");
     standOn(order[Math.min(Math.max(0, at + by), order.length - 1)]);
   };
+  const page = (direction: -1 | 1): void => {
+    const viewport = props.viewport;
+    if (!viewport) {
+      step(direction * visibleCount(root));
+      return;
+    }
+    const rows = viewport.fold?.open ? historyIds() : allIds();
+    const at = rows.indexOf(current() ?? "");
+    if (at < 0) {
+      step(direction);
+      return;
+    }
+    const by = viewport.pageSize ?? viewport.size;
+    standOn(rows[Math.min(Math.max(0, at + by * direction), rows.length - 1)]);
+  };
   const enter = (): void => {
     const at = current();
     if (at === feedFoldId) {
-      props.fold?.onToggle();
+      fold()?.onToggle();
       return;
     }
     const item = currentItem();
     const row = item === undefined ? undefined : rowOf(item.id);
     if (item === undefined || row === undefined) return;
+    if (isHistory(item.id) && item.state === "needs-you") return;
     stage.gives(item.id);
     press(item, row);
   };
@@ -244,6 +279,8 @@ export function FeedList(props: FeedListProps) {
     ArrowDown: () => step(1),
     k: () => step(-1),
     ArrowUp: () => step(-1),
+    PageUp: () => page(-1),
+    PageDown: () => page(1),
     Home: () => standOn(walked()[0]),
     End: () => standOn(walked().at(-1)),
     Enter: enter,
@@ -251,7 +288,10 @@ export function FeedList(props: FeedListProps) {
     x: onCurrent(putAway),
     Delete: onCurrent(putAway),
     u: undo,
-    Escape: () => props.keys?.leave(),
+    Escape: () => {
+      if (props.viewport?.fold?.open) props.viewport.fold.onToggle();
+      else props.keys?.leave();
+    },
   };
   const chordIs = (event: KeyboardEvent, action: string): boolean => {
     const bound = props.chordsOf?.(action) ?? [];
@@ -299,7 +339,9 @@ export function FeedList(props: FeedListProps) {
     on(
       acts.wentTo,
       (id) => {
-        if (id !== undefined && byId().has(id)) props.keys?.enter(id);
+        if (id === undefined || !byId().has(id)) return;
+        if (props.viewport?.fold?.open) props.viewport.fold.onToggle();
+        props.keys?.enter(id);
       },
       { defer: true },
     ),
@@ -384,7 +426,7 @@ export function FeedList(props: FeedListProps) {
         }}
       >
         <For each={liveIds()}>{(id) => row(id, false)}</For>
-        <Show when={props.fold}>
+        <Show when={visibleFold()}>
           {(fold) => (
             <button
               type="button"
@@ -401,7 +443,7 @@ export function FeedList(props: FeedListProps) {
             </button>
           )}
         </Show>
-        <For each={historyIds()}>{(id) => row(id, true)}</For>
+        <For each={pastIds()}>{(id) => row(id, true)}</For>
       </div>
       <div ref={ghosts} class="kw-feed-ghosts" aria-hidden="true" />
       <p class="kw-feed-spoken" aria-live="polite">
@@ -439,6 +481,20 @@ function onItsOwnWindow(onPage: Rect, row: HTMLElement): ScreenRect {
     height: realm.outerHeight,
   };
   return pageOnDesk(frame, { width: realm.innerWidth, height: realm.innerHeight }, onPage);
+}
+
+function visibleCount(list: HTMLElement | undefined): number {
+  if (!list) return 1;
+  const scroll = list.closest(".kw-feed-scroll");
+  if (!scroll) return Math.max(1, list.childElementCount);
+  const bounds = scroll.getBoundingClientRect();
+  let count = 0;
+  for (const row of list.children) {
+    const box = row.getBoundingClientRect();
+    if (box.top >= bounds.bottom) break;
+    if (box.top >= bounds.top && box.bottom <= bounds.bottom) count++;
+  }
+  return Math.max(1, count);
 }
 
 function cssEscaped(id: string): string {

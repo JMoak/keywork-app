@@ -15,7 +15,7 @@ afterEach(() => {
 const steadPane = definitionOf("stead");
 
 describe("stepping back to the map", () => {
-  it("returns to the same town view, by key and by press, through whole camera steps", async () => {
+  function home(): ShellSeams {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("reduce"),
       media: query,
@@ -41,7 +41,62 @@ describe("stepping back to the map", () => {
         meshPeers: async () => census,
       } as unknown as ShellSeams["client"],
     };
-    const { container, act } = mountPane(steadPane.component, { kind: "stead" }, shell);
+    return shell;
+  }
+
+  it("keeps the chosen side and restores the custom camera when leaving isometric", async () => {
+    const rebind = vi.fn();
+    const { container, act } = mountPane(
+      steadPane.component,
+      { kind: "stead", eye: "level" },
+      {
+        ...home(),
+        rebind,
+        ground: () => ({
+          room: { x: 0, y: 0, width: 560, height: 310 },
+          leader: false,
+          more: () => {},
+        }),
+      },
+    );
+    const button = container.querySelector<HTMLButtonElement>('[data-icon="isometric"]');
+    const town = container.querySelector<HTMLElement>(".kw-stead-block");
+    if (!button || !town) throw new Error("missing town camera");
+    act("stead.turn-right");
+    button.focus();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(rebind).toHaveBeenLastCalledWith(
+      "p1",
+      expect.objectContaining({ eye: "raised", corners: true }),
+    );
+    expect(town.dataset.side).toBe("corner");
+    expect(document.activeElement).toBe(button);
+    act("stead.isometric");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(rebind).toHaveBeenLastCalledWith(
+      "p1",
+      expect.objectContaining({ eye: "level", corners: undefined }),
+    );
+    expect(town.dataset.side).toBe("right");
+    act("stead.map");
+    await waitFor(() =>
+      expect(container.querySelector<HTMLElement>(".kw-stead-map")?.dataset.lands).toBe("2"),
+    );
+    act("stead.isometric");
+    expect(town.hidden).toBe(false);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    act("stead.corners");
+    act("stead.isometric");
+    fireEvent.click(button);
+    expect(rebind).toHaveBeenLastCalledWith(
+      "p1",
+      expect.objectContaining({ eye: "raised", corners: false }),
+    );
+  });
+
+  it("returns to the same town view, by key and by press, through whole camera steps", async () => {
+    const { container, act } = mountPane(steadPane.component, { kind: "stead" }, home());
     const town = container.querySelector<HTMLElement>(".kw-stead-block");
     const map = (): HTMLElement | null => container.querySelector(".kw-stead-map");
     if (town === null) throw new Error("no town");
@@ -84,6 +139,12 @@ describe("stepping back to the map", () => {
     await waitFor(() => expect(map()).toBeNull());
     expect(container.querySelector(".kw-stead-block")).toBe(town);
     expect(town.hidden).toBe(false);
+    expect(town.dataset.side).toBe("right");
+
+    act("stead.map");
+    await waitFor(() => expect(map()?.dataset.lands).toBe("2"));
+    act("stead.back");
+    expect(map()).toBeNull();
     expect(town.dataset.side).toBe("right");
 
     const back = { way: "back", townScale: 4, mapScale: 2, townEye: levelEye } as const;

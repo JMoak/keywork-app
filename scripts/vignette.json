@@ -1,0 +1,11 @@
+{
+  "version": "0.6.0",
+  "sha256": {
+    "kw-panes-mover-windows-x64.exe": "7ef5e9df698d304e6c2b84826b9ba02009b503373d9a54734552b3c93fd925e4",
+    "kw-input-helper-windows-x64.exe": "48c2f89a0f6d707b451b507be4a0fb878cd9819dbd2f87f5f45260bc303aff2f",
+    "kw-input-helper-linux-x64": "591dc5b0c357aa2524f7d95a1e7173c88b9300f0e6c1466363552f81820563a9",
+    "kw-input-helper-linux-arm64": "6ca0fe04e5a223e10a109eaf8f5e27e69ce2b62da0097d85255884e18cff92c1",
+    "kw-input-helper-darwin-arm64": "9fadaba9729230e76993e016dbe22249962bdafa6012afaa9923bf6d48044434",
+    "kw-pane-host-windows-x64.exe": "03987f3a6801bb418c4d99bbecd440485d9557829657330bab294ad4c4fa3ff7"
+  }
+}

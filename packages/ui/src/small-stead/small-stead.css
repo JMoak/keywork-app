@@ -84,6 +84,36 @@
   color: var(--kw-text);
 }
 
+.kw-feed-find {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 36px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--kw-border-focus);
+  color: var(--kw-accent);
+  background: var(--kw-panel);
+}
+.kw-feed-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: var(--kw-text);
+  caret-color: var(--kw-accent);
+  font: 13px / 20px var(--kw-font-mono);
+  background: none;
+  user-select: text;
+}
+.kw-feed-find kbd {
+  font: 11px var(--kw-font-mono);
+  color: var(--kw-text-mid);
+}
 .kw-small-stead-forward {
   position: absolute;
   top: 6px;

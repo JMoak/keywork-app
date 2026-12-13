@@ -51,6 +51,45 @@ describe("intentOf", () => {
 });
 
 describe("Composer", () => {
+  it("uses one draft for the pointer, command picker, slash completion and queue", () => {
+    const commands = new CommandRegistry();
+    const actions: string[] = [];
+    commands.register({ name: "style", description: "style", run: () => actions.push("style") });
+    const [held, setHeld] = createSignal<string>();
+    const { container } = render(() => (
+      <Composer
+        busy
+        queue={[]}
+        hold={held()}
+        commands={commands}
+        onCommands={() => actions.push("palette")}
+        onSteer={() => {
+          throw Error("wrong intent");
+        }}
+        onInterrupt={() => {
+          throw Error("wrong intent");
+        }}
+        onQueue={(text) => actions.push(text)}
+      />
+    ));
+    const field = container.querySelector("textarea") as HTMLTextAreaElement;
+    const click = (name: string) =>
+      fireEvent.click(container.querySelector(`[aria-label="${name}"]`) as HTMLButtonElement);
+    const type = (value: string) => fireEvent.input(field, { target: { value } });
+    type("for later");
+    click("commands");
+    expect(field.value).toBe("for later");
+    setHeld("reconnecting");
+    click("queue message");
+    expect(field.value).toBe("for later");
+    setHeld(undefined);
+    click("queue message");
+    expect(field.value).toBe("");
+    type("/sty");
+    click("run command");
+    expect(field.value).toBe("");
+    expect(actions).toEqual(["palette", "for later", "style"]);
+  });
   it("queues on enter and clears, ignoring an empty draft", () => {
     const composer = mount();
     fireEvent.keyDown(composer.input, { key: "Enter" });

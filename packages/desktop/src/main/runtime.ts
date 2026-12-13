@@ -105,7 +105,9 @@ export function startDesktop(profile: ProductProfile): void {
           }
         : undefined,
     });
+    let leaving = false;
     guardEveryNavigation({
+      leaving: () => leaving,
       surfaces: surfaces.door,
       get smallStead() {
         return smallStead?.door;
@@ -174,16 +176,18 @@ export function startDesktop(profile: ProductProfile): void {
         census: () => askAnyServer(workspaces, (client) => client.meshPeers()),
         pairs: () => askAnyServer(workspaces, (client) => client.meshPairs()),
       };
+      const sharingChanged = (): void => {
+        if (leaving) return;
+        refreshTray();
+        surroundings.changed();
+      };
       const screen = await wireScreen({
         killChord: profile.screenKillChord,
         preload: join(import.meta.dirname, "../preload/index.js"),
         logPath: join(userData, "screen-sessions.jsonl"),
         endpointFor: signalingRoutes(signaling),
         inbound: inboundSignaling(signaling),
-        onSharingChanged: () => {
-          refreshTray();
-          surroundings.changed();
-        },
+        onSharingChanged: sharingChanged,
         inputHelper: inputHelperPathFor({
           platform: process.platform,
           resourcesPath: process.resourcesPath,
@@ -229,6 +233,7 @@ export function startDesktop(profile: ProductProfile): void {
       stance = standing;
       standing.onChange(() => surfaces.standingChanged());
       const pauses = watchPauses({ foreground, consoles: desktop.consoles });
+      app.once("will-quit", () => pauses.dispose());
 
       const act = (action: MenuAction, payload?: string): void => {
         void perform(action, payload, desktop, screen);
@@ -254,22 +259,21 @@ export function startDesktop(profile: ProductProfile): void {
 
       const host = registerHostHandlers(workspaces, desktop, () => void refreshMenu(), profile);
       answerForFaults(faults);
-      desktop.onOpenWorkspacesChanged(refreshTray);
-      screen.host.sharer.onEnded(() => {
-        refreshTray();
-        surroundings.changed();
-      });
+      const stopFollowingWorkspaces = desktop.onOpenWorkspacesChanged(refreshTray);
+      const stopFollowingShares = screen.host.sharer.onEnded(sharingChanged);
       await refreshMenu();
       refreshTray();
 
       const gate = quitGate({
         mayQuit: () => askBeforeStoppingWork(workspaces, desktop),
         stopEverything: async () => {
+          leaving = true;
+          stopFollowingWorkspaces();
+          stopFollowingShares();
           await desktop.leave();
           await interruptWorkStoppingWithTheApp(workspaces);
           host.abortRelays();
           standing.dispose();
-          pauses.dispose();
           smallStead?.dispose();
           key?.dispose();
           surfaces.dispose();

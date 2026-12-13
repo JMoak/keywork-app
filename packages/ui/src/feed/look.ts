@@ -167,7 +167,7 @@ export function setChipOf(
   return { words: `${ready} ${readyWord}`, out: false };
 }
 
-function waitsReady(thing: FeedThing): boolean {
+export function waitsReady(thing: FeedThing): boolean {
   if (thing.standing === "ready") return true;
   return thing.standing === "planned" && thing.kind === "diff";
 }

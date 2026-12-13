@@ -16,6 +16,12 @@ export function bundledMover(resourcesPath: string): string {
   return join(resourcesPath, sidecarDirectory, moverBinaryName);
 }
 
+export const paneHostBinaryName = "kw-pane-host.exe";
+
+export function bundledPaneHost(resourcesPath: string): string {
+  return join(resourcesPath, sidecarDirectory, paneHostBinaryName);
+}
+
 export function inputHelperBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "kw-input-helper.exe" : "kw-input-helper";
 }

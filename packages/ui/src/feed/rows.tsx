@@ -7,12 +7,13 @@ import type { ScreenRect } from "../surfaces/port.ts";
 import { createFeedKeys, type FeedKeys } from "./actions.ts";
 import { createFeedCast } from "./cast.ts";
 import type { FeedItems, FeedView } from "./index.ts";
-import { FeedList } from "./list.tsx";
+import { FeedList, type FeedViewport } from "./list.tsx";
 import { feedCopy } from "./look.ts";
 import type { PagePoint } from "./stage.ts";
 import "./feed.css";
 
 export interface FeedRowsProps {
+  viewport?: FeedViewport | undefined;
   shell: ShellSeams;
   // The surface's own view of the feed, when something beside the rows follows the same one.
   view?: FeedView | undefined;
@@ -62,7 +63,8 @@ function Rows(props: FeedRowsProps & { feed: FeedItems }) {
       <FeedList
         feed={props.feed}
         view={view}
-        items={shown()}
+        items={props.viewport ? view.items() : shown()}
+        viewport={props.viewport}
         form="row"
         cast={cast}
         keys={props.keys ?? ownKeys}

@@ -13,8 +13,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "dist": "electron-vite build && electron-builder",
-    "pack": "electron-builder --publish never"
+    "dist": "bun ../../scripts/fetch-host.ts --check && electron-vite build && electron-builder",
+    "pack": "bun ../../scripts/fetch-host.ts --check && electron-builder --publish never"
   },
   "dependencies": {
     "@keywork-app/client": "workspace:*",

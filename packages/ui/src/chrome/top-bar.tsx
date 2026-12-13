@@ -16,6 +16,7 @@ export interface TopBarProps {
   onHome(): void;
   onNextNeed(): void;
   onGoTo(): void;
+  onCommands(): void;
   onBringInside(): void;
   onKeys(): void;
 }
@@ -61,6 +62,14 @@ export function TopBar(props: TopBarProps) {
               </button>
             </span>
           </Show>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => props.onCommands()}
+            title={quickestChord(props.keys.describeAll("palette.commands"))}
+          >
+            commands
+          </button>
           <button type="button" class="kw-top-bar-keys" onClick={() => props.onKeys()}>
             keys <ChordHint chord={quickestChord(props.keys.describeAll("help.toggle"))} />
           </button>

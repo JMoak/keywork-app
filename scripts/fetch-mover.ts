@@ -1,14 +1,22 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { gte } from "semver";
 import { moverBinaryName, sidecarDirectory } from "../packages/desktop/src/shared/sidecar.ts";
 import { downloadBytes, expectedDigest, verifyDigest } from "./fetch-sidecar.ts";
 import { repoRoot } from "./lib/repo-files.ts";
+import pin from "./vignette.json" with { type: "json" };
 
-// One Vignette release carries both native helpers the app bundles: `kw-panes-mover`, the small
-// Windows program that moves its panes outside the window together, and `kw-input-helper`
-// (scripts/fetch-helper.ts). Moving this pin is a dependency update like any other.
-export const vignetteRelease = { owner: "JMoak", repo: "vignette-mcp", version: "0.5.1" } as const;
+export const vignetteRelease = {
+  owner: "JMoak",
+  repo: "vignette-mcp",
+  version: pin.version,
+} as const;
+const pinnedDigests: Readonly<Record<string, string>> = pin.sha256;
+
+export function vignettePrograms(version = vignetteRelease.version) {
+  return { mover: version, helper: version, ...(gte(version, "0.6.0") && { host: version }) };
+}
 
 export const moverAssetName = "kw-panes-mover-windows-x64.exe";
 
@@ -16,6 +24,7 @@ export interface VignetteAsset {
   name: string;
   url: string;
   checksumUrl: string;
+  pinnedDigest?: string;
 }
 
 export interface FetchedAsset {
@@ -37,7 +46,16 @@ export function vignetteAsset(
 ): VignetteAsset {
   const { owner, repo } = vignetteRelease;
   const base = `https://github.com/${owner}/${repo}/releases/download/v${version}`;
-  return { name, url: `${base}/${name}`, checksumUrl: `${base}/${name}.sha256` };
+  const pinnedDigest = version === pin.version ? pinnedDigests[name] : undefined;
+  if (version === pin.version && vignettePrograms(version).host && !pinnedDigest) {
+    throw new Error(`missing pinned digest for ${name}`);
+  }
+  return {
+    name,
+    url: `${base}/${name}`,
+    checksumUrl: `${base}/${name}.sha256`,
+    ...(pinnedDigest && { pinnedDigest }),
+  };
 }
 
 export function moverAsset(version: string = vignetteRelease.version): VignetteAsset {
@@ -65,6 +83,17 @@ export async function fetchVignetteAsset(
   destination: string,
   download: (url: string) => Promise<Uint8Array> = downloadBytes,
 ): Promise<FetchedAsset> {
+  const { bytes, digest } = await verifiedVignetteAsset(asset, download);
+  await mkdir(dirname(destination), { recursive: true });
+  await writeFile(destination, bytes);
+  if (!destination.endsWith(".exe")) await chmod(destination, 0o755);
+  return { digest, destination };
+}
+
+export async function verifiedVignetteAsset(
+  asset: VignetteAsset,
+  download: (url: string) => Promise<Uint8Array> = downloadBytes,
+): Promise<{ bytes: Uint8Array; digest: string }> {
   const [bytes, checksum] = await Promise.all([
     download(asset.url),
     download(asset.checksumUrl).then((text) => new TextDecoder().decode(text)),
@@ -75,10 +104,10 @@ export async function fetchVignetteAsset(
       `digest mismatch for ${asset.name}: expected ${verified.expected}, got ${verified.actual}`,
     );
   }
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, bytes);
-  if (!destination.endsWith(".exe")) await chmod(destination, 0o755);
-  return { digest: verified.digest, destination };
+  if (asset.pinnedDigest && verified.digest !== asset.pinnedDigest) {
+    throw new Error(`published digest differs from the pin for ${asset.name}`);
+  }
+  return { bytes, digest: verified.digest };
 }
 
 if (import.meta.main) {

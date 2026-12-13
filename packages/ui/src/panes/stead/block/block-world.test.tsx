@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { rampStops } from "../../../chrome/pane-frame.tsx";
 import { coatOf } from "../herd.ts";
 import { artPointOf, BlockWorld, type BlockWorldControls, deviceSizeOf } from "./block-world.tsx";
+import { cameraAt, cornered, cornerMs, stillMotion, turned, turnMs } from "./motion.ts";
 import { paintPicture, textureCache } from "./paint.ts";
 
 afterEach(() => {
@@ -119,6 +120,18 @@ describe("painting a picture", () => {
 });
 
 describe("the block world on the stead", () => {
+  it("turns mid-preset and lands exactly on the requested face even when interrupted", () => {
+    const diagonal = cornered(stillMotion(0, raisedEye), true, 0, false);
+    const turn = turned(diagonal, 1, cornerMs / 2, false);
+    expect(cameraAt(turn, cornerMs / 2)).toEqual(cameraAt(diagonal, cornerMs / 2));
+    expect(turn.quarter).toBe(1);
+    const at = (cornerMs + turnMs) / 2;
+    const straight = cornered(turn, false, at, false);
+    expect(cameraAt(straight, at)).toEqual(cameraAt(turn, at));
+    expect(straight.turn?.to).toBe(restCamera(1, raisedEye).angle);
+    expect(cameraAt(straight, at + cornerMs)).toEqual(restCamera(1, raisedEye));
+  });
+
   it("turns a quarter at a time on the pane's keys, rests on corners, and changes kit", () => {
     stubCanvas();
     let controls: BlockWorldControls | undefined;
@@ -148,23 +161,42 @@ describe("the block world on the stead", () => {
     expect(stage.dataset.kit).toBe("lantern");
   });
 
-  it("paints once and then sleeps under reduced motion, however lively the town", async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("reduce"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
-    const context = stubCanvas();
-    render(() => <BlockWorld world={sketchTown(9)} focused={false} hidden={false} kit={neonKit} />);
-    await vi.advanceTimersByTimeAsync(50);
-    const painted = context.clears();
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(painted).toBeGreaterThan(0);
-    expect(context.clears()).toBe(painted);
-    vi.unstubAllGlobals();
-  });
+  it.each([false, true])(
+    "paints once and then sleeps under reduced motion, however lively the town (isometric %s)",
+    async (isometric) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query.includes("reduce"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const context = stubCanvas();
+      const [eye, setEye] = createSignal<number | undefined>(isometric ? raisedEye : undefined);
+      const { container } = render(() => (
+        <BlockWorld
+          world={sketchTown(9)}
+          focused={false}
+          hidden={false}
+          kit={neonKit}
+          corners={isometric}
+          eye={eye()}
+        />
+      ));
+      expect(container.querySelector<HTMLElement>(".kw-stead-block")?.dataset.side).toBe(
+        isometric ? "corner" : "front",
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      const painted = context.clears();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(painted).toBeGreaterThan(0);
+      expect(context.clears()).toBe(painted);
+      setEye(0);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(context.clears()).toBeGreaterThan(painted);
+      vi.unstubAllGlobals();
+    },
+  );
 });
 
 const systemNames = new Set(Object.values(systemColourNames));

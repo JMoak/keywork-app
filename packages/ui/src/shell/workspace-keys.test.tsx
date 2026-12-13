@@ -83,12 +83,36 @@ describe("tab through the panes", () => {
     await openWorkspace();
     await startASession("the first prompt");
     const composer = focusedComposer();
+    const commands = screen.getByLabelText("commands", { selector: "button" });
     composer.focus();
     tab(composer);
+    expect(document.activeElement).toBe(commands);
+    tab(commands);
     expect(document.activeElement?.getAttribute("aria-label")).toBe("sessions");
     expect(focusedName()).toBe("sessions");
     tab(document.activeElement as HTMLElement, { shiftKey: true });
     expect(document.activeElement).toBe(composer);
+  });
+
+  it("includes send in both directions when there is a draft and leaves it unsent", async () => {
+    await openWorkspace();
+    await startASession("the first prompt");
+    const composer = focusedComposer();
+    composer.focus();
+    fireEvent.input(composer, { target: { value: "still writing" } });
+    const commands = screen.getByLabelText("commands", { selector: "button" });
+    const send = screen.getByRole("button", { name: /^(send|queue) message$/ });
+
+    tab(composer);
+    expect(document.activeElement).toBe(commands);
+    tab(commands);
+    expect(document.activeElement).toBe(send);
+    tab(send, { shiftKey: true });
+    expect(document.activeElement).toBe(commands);
+    tab(commands, { shiftKey: true });
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("still writing");
+    expect(served.prompts).toEqual(["the first prompt"]);
   });
 });
 

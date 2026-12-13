@@ -1,8 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contractVersion } from "@keywork-app/protocol";
+import { contractVersion, protocolVersion } from "@keywork-app/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { docFixture, pinnedEventShapes } from "./check-contract.ts";
+import { adoptEngineTag } from "./deps-engine.ts";
 import {
   type EngineRelease,
   ownerIdentity,
@@ -12,6 +14,7 @@ import {
   updateEnginePin,
   verifyEngineAssets,
   verifyEngineContract,
+  verifyEngineTag,
 } from "./engine-update.ts";
 import { digestOf, releaseAssetName, sidecarTargets } from "./fetch-sidecar.ts";
 import { repoRoot } from "./lib/repo-files.ts";
@@ -82,6 +85,71 @@ describe("compatible engine adoption", () => {
     await expect(ownerIdentity("octo owner; rm", vi.fn())).rejects.toThrow("Invalid repository");
     const other = vi.fn().mockResolvedValue(Response.json({ id: 7, login: "someone-else" }));
     await expect(ownerIdentity("octo", other)).rejects.toThrow("another account");
+  });
+
+  it("writes the verified engine pin alone and rechecks an unchanged named release", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "keywork-engine-adoption-"));
+    const file = join(folder, "routes.ts");
+    try {
+      const before = `export const protocolVersion = "${protocolVersion}";\nexport const contractVersion = "${contractVersion}";\n`;
+      await writeFile(file, before);
+      const tag = "v99.0.0";
+      const request = await requestForTag(tag);
+      const verify = (name: string) =>
+        verifyEngineTag(name, request, {
+          ...testHost,
+          versionLineOf: () => `keywork 99.0.0 · contract ${contractVersion}`,
+        });
+      expect(await adoptEngineTag(tag, file, verify)).toBe(true);
+      expect(await readFile(file, "utf8")).toBe(before.replace(protocolVersion, "99.0.0"));
+      expect(await adoptEngineTag(tag, file, verify)).toBe(false);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("checks a named release against the exact app contract and host identity on a repeat adoption", async () => {
+    const tag = `v${protocolVersion}`;
+    const request = await requestForTag(tag);
+    const verified = await verifyEngineTag(tag, request, testHost);
+    expect(verified).toMatchObject({ tag, version: protocolVersion, sourceSha });
+    expect(request.mock.calls[0]?.[0]).toEqual(
+      `https://api.github.com/repos/JMoak/keywork/releases/tags/${tag}`,
+    );
+    expect(request.mock.calls.at(-1)?.[0]).toEqual(
+      `https://api.github.com/repos/JMoak/keywork/git/ref/tags/${tag}`,
+    );
+  });
+
+  it("refuses an incorrect release tag, rollback or a tag retargeted during validation", async () => {
+    const tag = "v99.0.0";
+    await expect(verifyEngineTag(tag, await requestForTag("v99.0.1"), testHost)).rejects.toThrow(
+      "Expected published engine tag",
+    );
+    await expect(
+      verifyEngineTag("v0.0.1", await requestForTag("v0.0.1"), testHost),
+    ).rejects.toThrow("downgrade");
+    await expect(
+      verifyEngineTag(tag, await requestForTag(tag, "b".repeat(40)), {
+        ...testHost,
+        versionLineOf: () => `keywork 99.0.0 · contract ${contractVersion}`,
+      }),
+    ).rejects.toThrow("tag moved");
+  });
+
+  it("checks the host binary against the previously verified release digest before asking its identity", async () => {
+    const tag = `v${protocolVersion}`;
+    const request = await requestForTag(tag);
+    const versionLineOf = vi.fn(testHost.versionLineOf);
+    await expect(
+      verifyEngineTag(
+        tag,
+        async (url) =>
+          url.endsWith("/keywork-linux-x64") ? new Response("replacement") : request(url),
+        { ...testHost, versionLineOf },
+      ),
+    ).rejects.toThrow("bytes changed");
+    expect(versionLineOf).not.toHaveBeenCalled();
   });
 
   it("resolves canonical release and immutable tag metadata without dispatch input", async () => {
@@ -204,4 +272,29 @@ async function contractRequest(contract: string) {
             : shapes,
       ),
   );
+}
+
+const testHost = {
+  platform: "linux",
+  arch: "x64",
+  versionLineOf: () => `keywork ${protocolVersion} · contract ${contractVersion}`,
+} as const;
+
+async function requestForTag(tag: string, after: string = sourceSha) {
+  const fixtures = await contractRequest(contractVersion);
+  const assets = assetRequest();
+  let reads = 0;
+  return vi.fn(async (url: string) => {
+    if (url.includes("/releases/tags/"))
+      return Response.json({
+        tag_name: tag,
+        draft: false,
+        prerelease: false,
+        assets: release.assets.map((asset) => ({ ...asset, state: "uploaded" })),
+      });
+    if (url.includes("/git/ref/tags/"))
+      return Response.json({ object: { type: "commit", sha: reads++ === 0 ? sourceSha : after } });
+    if (url.startsWith("https://raw.githubusercontent.com/")) return fixtures(url);
+    return assets(url);
+  });
 }

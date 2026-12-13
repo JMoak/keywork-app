@@ -52,7 +52,7 @@ export async function fetchHelper(
   return asset === undefined ? undefined : fetchVignetteAsset(asset, destination, download);
 }
 
-const publishedHelpers: Readonly<Record<string, string>> = {
+export const publishedHelpers: Readonly<Record<string, string>> = {
   "win32-x64": "kw-input-helper-windows-x64.exe",
   "linux-x64": "kw-input-helper-linux-x64",
   "linux-arm64": "kw-input-helper-linux-arm64",

@@ -31,24 +31,64 @@ up. Nothing is written on a mismatch. `--all` fans every platform out into
 `protocolVersion`. At launch the app compares only `contractVersion` against `/doc`, so an engine of
 another release that speaks the same contract is accepted.
 
-## The pane mover and input helper pin
+For a coordinated release, run `bun run deps:engine --tag v0.19.1` with the exact
+published engine tag. This local command verifies the immutable source, protocol fixtures,
+per-platform checksums and host binary identity. It only changes `protocolVersion` and
+refuses contract drift, a moved tag or a downgrade. Repeating it on the current version
+rechecks the same release. It leaves commits and publication to the caller.
+The scheduled engine-update workflow still follows the newest compatible release.
 
-The app bundles two small native programs from one [Vignette](https://github.com/JMoak/vignette-mcp)
-release, whose version is `vignetteRelease.version` in `scripts/fetch-mover.ts`. Each is downloaded
-with its published `.sha256`, verified, and written beside the engine in
-`packages/desktop/sidecar/`. Nothing is written on a mismatch.
+## Vignette releases
 
-- `bun run fetch:mover` fetches `kw-panes-mover-windows-x64.exe`, the program that moves the app's
-  panes outside the window together. Windows only; elsewhere there is nothing to fetch.
-- `bun run fetch:helper` fetches `kw-input-helper` for this system (Windows x64, Linux x64, Linux
-  arm64, macOS arm64), the program the app starts while a remote keeper controls this machine.
-  Where Vignette publishes none there is nothing to fetch.
+The desktop SDK and installers share one exact [Vignette](https://github.com/JMoak/vignette-mcp)
+pin in `scripts/vignette.json`. After a release is public, run
+`bun run deps:vignette 0.6.0` with the desired stable version. The command verifies the
+published binaries against their individual checksum files and the release's `SHA256SUMS`
+before replacing the pin. Review the version and digests together. A missing asset or checksum
+mismatch leaves the old pin intact. Repeating the update checks that the release still has
+the same bytes. No Vignette checkout or Rust toolchain is required.
 
-The app uses each bundled program whenever it is there. `KEYWORK_PANES_MOVER` and
-`KEYWORK_INPUT_HELPER` name another one by its path, and `off` turns it off; without a mover, panes
-are moved from JavaScript, and without an input helper this machine shares its screen for viewing
-only. The SDK's `build.json` records the Vignette version twice, as `mover` and as `helper`, so a
-product that packages the SDK can pin and ship the same two programs.
+* `bun run fetch:mover` fetches the window mover on Windows x64.
+* `bun run fetch:host` fetches the native pane host from Vignette 0.6.0 onward on Windows x64.
+  Run it after the mover. Both must come from the same release. Older pins, including 0.5.1,
+  omit the host entirely.
+* `bun run fetch:helper` fetches the input helper where available, on Windows x64, Linux x64,
+  Linux arm64 and macOS arm64.
+
+The programs sit in `packages/desktop/sidecar/` before packaging. The installer copies that
+folder into `resources/sidecar/`. Both local packaging and CI check the pinned pair,
+`kw-pane-host.exe` and `kw-panes-mover.exe`, and reject a leftover host on other targets or
+older pins. The SDK records the common release in `mover`, `helper` and, when supported by
+that release, `host`. Consumers use this metadata to fetch the programs for their platform.
+
+`KEYWORK_PANES_MOVER` and `KEYWORK_INPUT_HELPER` can name another program by absolute path.
+Use `off` to disable it. JavaScript handles movement without a mover. Screen sharing becomes
+view-only without an input helper.
+
+### Native feed, results and town
+
+When the small stead appears on Windows x64 with a compatible host and mover,
+the native feed opens beside it automatically. The paired host speaks protocol 3.
+It paints the feed and town and opens a separate result window on demand.
+The console, keyboard input and permission decisions stay with the desktop app.
+Missing space, an unavailable pair or a failed launch leaves the regular panel usable.
+
+A packaged app uses the bundled pair and ignores `KEYWORK_PREVIEW_FEED`. A
+development launcher supplies the verified absolute `KEYWORK_PANE_HOST` path
+with its matching mover beside it. Leave `KEYWORK_PREVIEW_FEED` unset for the
+shipping behavior. The older development modes remain available for comparisons.
+Use `KEYWORK_PANE_HOST=off` to run without the native panes.
+
+Use **F6** in the small panel, **J** and **K** to move, **Ctrl+F** to filter,
+**Enter** to inspect and **Esc** to return. **Town** or **Alt+T** switches to
+the isometric view. Closing the feed with **×** dismisses it for that run.
+**Show native feed** in the small panel menu reopens it. Hiding the panel also
+closes its result window. Always verify that a result can close independently,
+that a delayed press cannot act on another row and that inspecting a request
+never answers it.
+
+See the [native replay](../experiments/vignette-renderer/README.md) for a local
+protocol check. It does not establish focus or first-frame behavior on the installed app.
 
 ## Automatic releases
 
@@ -104,7 +144,7 @@ workflow runs on main use the same conventional-commit planner. Release runs are
 
 `@jmoak/keywork-desktop` contains the compiled runtime and renderer, declarations, external runtime
 dependencies (including `node-pty`), and `build.json` with
-`{version, engine, contract, electron, mover, helper}`.
+`{version, engine, contract, electron, mover, helper, host?}`.
 Its package manifest records `gitHead` as the immutable source SHA. Consumers pin the exact npm
 version and lockfile integrity; the GitHub release tag identifies the same source independently
 of installer availability.
@@ -163,6 +203,9 @@ unsigned dmgs install by hand only.
 
 ```sh
 bun run fetch:sidecar                       # the host platform's keywork, verified
+bun run fetch:mover                         # Windows x64
+bun run fetch:host                          # Windows x64, Vignette 0.6.0 or later
+bun run fetch:helper                        # the host platform's input helper
 bun run --cwd packages/desktop build        # electron-vite build
 bun run --cwd packages/desktop pack         # electron-builder --publish never → packages/desktop/release/
 bun run dist                                # both, the publish behavior left to electron-builder

@@ -162,7 +162,7 @@ function feedActsIn(seams: FeedActSeams, dispose: () => void): FeedActs & { disp
   const { store } = seams;
   const clock = seams.clock ?? browserClock;
   const [undoable, setUndoable] = createSignal<UndoOffer>();
-  const [wentTo, setWentTo] = createSignal<string>();
+  const [wentTo, setWentTo] = createSignal<string | undefined>(undefined, { equals: false });
   const seenAsked = new Set<string>();
   const sinceOut = new Map<string, SinceItCameOut>();
   let keptForUndo: KeptForUndo | undefined;

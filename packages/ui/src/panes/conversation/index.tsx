@@ -614,6 +614,11 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
           queueKeys={queueKeys}
           commands={props.shell.commands}
           commandScope="conversation"
+          onCommands={
+            props.shell.commands === undefined
+              ? undefined
+              : () => props.shell.commands?.find("palette")?.run()
+          }
           inputRef={(input) => {
             composerInput = input;
             onCleanup(() => {

@@ -143,6 +143,7 @@ describe("what left the screen keeps its key", () => {
     const moved = [
       "stead.turn-left",
       "stead.turn-right",
+      "stead.isometric",
       "stead.eye",
       "stead.corners",
       "stead.map",

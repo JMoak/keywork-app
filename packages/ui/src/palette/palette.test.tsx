@@ -84,6 +84,112 @@ describe("palette entries", () => {
 });
 
 describe("Palette", () => {
+  it("keeps independent searches and selections when switching by click and remapped shortcut", () => {
+    const ran: string[] = [];
+    const remembered = new Map<string, PaletteState>();
+    const keys = {
+      describeAll: (action: string) =>
+        action === "palette.go" ? ["ctrl+o"] : ["ctrl+k i", "ctrl+shift+o"],
+    };
+    render(() => (
+      <Palette
+        keys={keys}
+        registry={registry(ran)}
+        initialQuery="/sp"
+        recall={(mode) => remembered.get(mode)}
+        onRemember={(state) => remembered.set(paletteModeOf(state.query), state)}
+        onDismiss={() => {}}
+      />
+    ));
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: /go to ctrl\+o/ }));
+    fireEvent.input(input, { target: { value: "alpha" } });
+    fireEvent.keyDown(input, { key: "O", ctrlKey: true, shiftKey: true });
+    expect(input.value).toBe("/sp");
+    expect(input.selectionStart).toBe(1);
+    fireEvent.keyDown(input, { key: "p", ctrlKey: true });
+    expect(input.value).toBe("/sp");
+    fireEvent.keyDown(input, { key: "o", ctrlKey: true });
+    expect(input.value).toBe("alpha");
+    expect(ran).toEqual([]);
+  });
+
+  it("prefers literal terms, retains fuzzy fallback and clears only the search", () => {
+    const commands = registry([]);
+    commands.register({ name: "camera-angle", description: "view", run: () => {} });
+    commands.register({
+      name: "creatures-among-every-ranch-animal",
+      description: "unrelated",
+      run: () => {},
+    });
+    expect(namesOf(paletteRows(commands, "/camera"))).toEqual(["camera-angle"]);
+    expect(namesOf(paletteRows(commands, "/zom"))).toEqual(["zoom"]);
+    render(() => <Palette registry={commands} initialQuery="/camera" onDismiss={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "clear search" }));
+    const field = screen.getByRole("combobox") as HTMLInputElement;
+    expect(field.value).toBe("/");
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("browses past the first ten commands and jumps without losing the keyboard cursor", () => {
+    const commands = new CommandRegistry();
+    const ran: number[] = [];
+    for (let i = 0; i < 35; i++) {
+      commands.register({ name: `choice-${i}`, description: "test", run: () => ran.push(i) });
+      commands.register({
+        name: `go-${i}`,
+        description: "destination",
+        jump: true,
+        run: () => ran.push(i),
+      });
+    }
+    expect(paletteRows(commands, "")).toHaveLength(35);
+    render(() => <Palette registry={commands} initialQuery="/" onDismiss={() => {}} />);
+    const input = screen.getByRole("combobox");
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(input, { key: "PageDown" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("choice-30");
+    fireEvent.keyDown(input, { key: "PageUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ran).toEqual([20]);
+  });
+
+  it("treats a spaced view name as a search while preserving real arguments", () => {
+    const ran: string[] = [];
+    const commands = registry(ran);
+    commands.register({ name: "turn", description: "split", run: () => ran.push("split") });
+    commands.register({
+      name: "town-right",
+      aliases: ["turn-right"],
+      description: "town",
+      run: () => ran.push("town"),
+    });
+    commands.register({
+      name: "rename",
+      argument: { hint: "title" },
+      description: "title",
+      run: (text) => ran.push(text ?? ""),
+    });
+    render(() => <Palette registry={commands} initialQuery="/turn right" onDismiss={() => {}} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.input(input, { target: { value: "/rename two words" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ran).toEqual(["town", "two words"]);
+  });
+  it.each(["/", ">zoom", "go-alpha"])("keeps the mode when replacing %s on open", (query) => {
+    render(() => (
+      <Palette
+        registry={registry([])}
+        remembered={{ query, selected: undefined }}
+        onDismiss={() => {}}
+      />
+    ));
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    input.setRangeText("split");
+    fireEvent.input(input);
+    expect(input.value).toBe(query === "go-alpha" ? "split" : `${query.charAt(0)}split`);
+  });
+
   it("remembers the selected destination by identity even when the rows reorder", () => {
     const commands = registry([]);
     let reversed = false;

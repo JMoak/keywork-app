@@ -373,7 +373,11 @@ export const coreActions: Record<string, AppAction> = {
     help: "this overlay",
     hotPath: true,
     invoke: (target) => target.toggleHelp(),
-    command: { name: "keys", description: "show the hotkeys overlay", aliases: ["help"] },
+    command: {
+      name: "keys",
+      description: "show the hotkeys overlay",
+      aliases: ["help", "shortcuts", "keyboard-shortcuts", "hotkeys"],
+    },
   },
   "palette.go": {
     chords: "ctrl+p",

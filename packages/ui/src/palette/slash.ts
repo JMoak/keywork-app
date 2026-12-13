@@ -39,16 +39,20 @@ export function argumentOf(invocation: Invocation): string | undefined {
   return argument === "" ? undefined : argument;
 }
 
-export function slashSuggestions(context: SlashContext, text: string): Suggestion[] {
+export function slashSuggestions(
+  context: SlashContext,
+  text: string,
+  limit = suggestionLimit,
+): Suggestion[] {
   const invocation = invocationOf(text);
   const named = typedCommand(context, invocation);
-  if (named !== undefined) return argumentSuggestions(named, argumentOf(invocation));
+  if (named !== undefined) return argumentSuggestions(named, argumentOf(invocation), limit);
   if (invocation.rest !== undefined) return [];
   const found = context.registry
     .search(invocation.verb, context.scope)
     .filter((command) => command.jump !== true);
   const ranked = invocation.verb === "" ? ownScopeFirst(found, context.scope) : found;
-  return ranked.slice(0, suggestionLimit).map((command) => ({ kind: "command", command }));
+  return ranked.slice(0, limit).map((command) => ({ kind: "command", command }));
 }
 
 export function resolveSlash(
@@ -94,14 +98,18 @@ function typedCommand(context: SlashContext, invocation: Invocation): CommandSpe
   return command?.jump === true ? undefined : command;
 }
 
-function argumentSuggestions(command: CommandSpec, typed: string | undefined): Suggestion[] {
+function argumentSuggestions(
+  command: CommandSpec,
+  typed: string | undefined,
+  limit: number,
+): Suggestion[] {
   const wanted = (typed ?? "").toLowerCase();
   const exactFirst = (choice: ArgumentChoice): number =>
     choice.value.toLowerCase() === wanted ? 0 : 1;
   const choices = (command.argument?.choices?.() ?? [])
     .filter((choice) => choice.value.toLowerCase().startsWith(wanted))
     .sort((left, right) => exactFirst(left) - exactFirst(right))
-    .slice(0, suggestionLimit);
+    .slice(0, limit);
   return choices.length === 0
     ? [{ kind: "command", command }]
     : choices.map((choice) => ({

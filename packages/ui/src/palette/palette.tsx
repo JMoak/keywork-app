@@ -11,6 +11,7 @@ import {
   Switch,
 } from "solid-js";
 import { chainEnd, chainMark } from "../keys/chain.ts";
+import { chordsOfKey, formatChord } from "../keys/chord.ts";
 import type { LiveKeys } from "../keys/live.ts";
 import { definitionOf, type PaneKind, paneRegistry } from "../panes/index.ts";
 import { type CommandRegistry, fuzzyMatches } from "./commands.ts";
@@ -29,6 +30,18 @@ import "./palette.css";
 export type PaletteMode = "go" | "commands";
 
 export const paletteRowLimit = 10;
+const modes = ["go", "commands"] as const;
+
+export function paletteShortcut(
+  event: KeyboardEvent,
+  keys?: Pick<LiveKeys, "describeAll">,
+): PaletteMode | undefined {
+  if (!keys || !(event.ctrlKey || event.metaKey || event.altKey)) return undefined;
+  const pressed = chordsOfKey(event).map(formatChord);
+  return modes.find((name) =>
+    keys.describeAll(`palette.${name}`).some((chord) => pressed.includes(chord)),
+  );
+}
 
 export function paletteModeOf(query: string): PaletteMode {
   return query.startsWith("/") || query.startsWith(">") ? "commands" : "go";
@@ -55,17 +68,33 @@ export function matchRuns(text: string, query: string): MatchRun[] {
   return runs;
 }
 
+function commandText(registry: CommandRegistry, text: string, scope?: string): string {
+  const { verb, rest } = invocationOf(text);
+  if (rest === undefined || registry.find(verb, scope)?.argument !== undefined) return text;
+  return text.trim().replace(/\s+/g, "-");
+}
+
 export function paletteRows(
   registry: CommandRegistry,
   query: string,
   scope?: string | undefined,
 ): Suggestion[] {
   const text = searchTextOf(query);
-  if (paletteModeOf(query) === "commands") return slashSuggestions({ registry, scope }, text);
+  if (paletteModeOf(query) === "commands") {
+    const typed = commandText(registry, text, scope);
+    const results = slashSuggestions({ registry, scope }, typed, Infinity);
+    if (typed.length < 3 || invocationOf(typed).rest !== undefined) return results;
+    const term = typed.toLowerCase();
+    const direct = results.filter(({ command }) =>
+      [command.name, command.label, ...(command.aliases ?? [])].some((name) =>
+        name?.toLowerCase().replace(/\s+/g, "-").includes(term),
+      ),
+    );
+    return direct.length > 0 ? direct : results;
+  }
   return registry
     .search(text, scope)
     .filter((command) => command.jump === true)
-    .slice(0, paletteRowLimit)
     .map((command) => ({ kind: "command", command }));
 }
 
@@ -79,6 +108,8 @@ export interface PaletteProps {
   scope?: string | undefined;
   initialQuery?: string | undefined;
   remembered?: PaletteState | undefined;
+  keys?: Pick<LiveKeys, "describeAll"> | undefined;
+  recall?: ((mode: PaletteMode) => PaletteState | undefined) | undefined;
   onRemember?: ((state: PaletteState) => void) | undefined;
   onDismiss: () => void;
 }
@@ -86,31 +117,66 @@ export interface PaletteProps {
 export function Palette(props: PaletteProps) {
   const [query, setQuery] = createSignal(props.initialQuery ?? props.remembered?.query ?? "");
   const rows = createMemo(() => paletteRows(props.registry, query(), props.scope));
-  const [index, setIndex] = createSignal(
-    Math.max(
-      0,
-      rows().findIndex((row) => identityOf(row) === props.remembered?.selected),
-    ),
-  );
+  const positionOf = (selected?: string): number =>
+    selected === undefined
+      ? 0
+      : Math.max(
+          0,
+          rows().findIndex((row) => identityOf(row) === selected),
+        );
+  const [position, setIndex] = createSignal(positionOf(props.remembered?.selected));
+  const index = () => Math.min(position(), Math.max(0, rows().length - 1));
+  const [shown, setShown] = createSignal(paletteRowLimit * 2);
+  const visible = createMemo(() => rows().slice(0, Math.max(shown(), index() + paletteRowLimit)));
   const listId = createUniqueId();
   const rowId = (at: number) => `${listId}-${at}`;
   let input: HTMLInputElement | undefined;
-  let close: HTMLButtonElement | undefined;
-  onCleanup(() => {
+  let list: HTMLDivElement | undefined;
+  const remember = (): void => {
     const selected = rows()[index()];
     props.onRemember?.({
       query: query(),
       selected: selected === undefined ? undefined : identityOf(selected),
     });
-  });
+  };
+  onCleanup(remember);
   const mode = () => paletteModeOf(query());
   const title = () => (mode() === "commands" ? "commands" : "go to");
   const listed = () => rows().length > 0;
-  const typed = () => searchTextOf(query());
+  const typed = createMemo(() =>
+    mode() === "commands"
+      ? commandText(props.registry, searchTextOf(query()), props.scope)
+      : searchTextOf(query()),
+  );
   const needle = () => (mode() === "commands" ? invocationOf(typed()).verb : typed());
   const retype = (next: string): void => {
     setQuery(next);
     setIndex(0);
+    setShown(paletteRowLimit * 2);
+    if (list) list.scrollTop = 0;
+  };
+  const reveal = () => {
+    list?.children[index()]?.scrollIntoView?.({ block: "nearest" });
+  };
+  const focusSearch = () => {
+    input?.focus();
+    input?.setSelectionRange(mode() === "commands" ? 1 : 0, input.value.length);
+    reveal();
+  };
+  const switchMode = (next: PaletteMode) => {
+    if (next !== mode()) {
+      remember();
+      const saved = props.recall?.(next);
+      retype(saved?.query ?? (next === "commands" ? "/" : ""));
+      setIndex(positionOf(saved?.selected));
+    }
+    focusSearch();
+  };
+  const shortcut = (name: PaletteMode) =>
+    props.keys?.describeAll(`palette.${name}`).find((chord) => !chord.includes(" "));
+  const move = (step: number) => {
+    setIndex(Math.max(0, Math.min(index() + step, rows().length - 1)));
+    reveal();
   };
   const fill = (text: string): void => {
     retype(`${query().slice(0, 1)}${text}`);
@@ -141,33 +207,58 @@ export function Palette(props: PaletteProps) {
     fill(completion);
     return true;
   };
-  const onKeyDown = (event: KeyboardEvent): void => {
+  const onKeyDown = (event: KeyboardEvent & { currentTarget: HTMLDivElement }): void => {
     if (event.defaultPrevented || event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       props.onDismiss();
-    } else if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "a" &&
+        event.target === input &&
+        mode() === "commands"
+      ) {
+        event.preventDefault();
+        input?.setSelectionRange(1, input.value.length);
+        return;
+      }
+      const next = paletteShortcut(event, props.keys);
+      if (next !== undefined) {
+        event.preventDefault();
+        switchMode(next);
+      }
+      return;
+    }
+    if (event.key === "Tab") {
       event.preventDefault();
       if (event.target === input && !event.shiftKey && complete()) return;
-      if (event.target === input) close?.focus();
-      else input?.focus();
-    } else if (event.target === close) {
+      const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input")];
+      const at = event.target instanceof HTMLElement ? stops.indexOf(event.target) : -1;
+      stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
       return;
-    } else if (event.key === "ArrowDown") {
+    }
+    if (event.target !== input) return;
+    const steps: Record<string, number> = {
+      ArrowDown: 1,
+      ArrowUp: -1,
+      PageDown: paletteRowLimit,
+      PageUp: -paletteRowLimit,
+    };
+    const step = steps[event.key];
+    if (typeof step === "number") {
       event.preventDefault();
-      setIndex((at) => Math.min(at + 1, Math.max(0, rows().length - 1)));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setIndex((at) => Math.max(at - 1, 0));
+      move(step);
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(index());
     }
   };
-  onMount(() => {
-    input?.focus();
-    input?.select();
-  });
+  onMount(focusSearch);
   return (
     <div class="kw-overlay">
       <button
@@ -183,10 +274,33 @@ export function Palette(props: PaletteProps) {
         aria-modal="true"
         onKeyDown={onKeyDown}
       >
-        <div class="kw-palette-ask">
-          <span class="kw-palette-mode" aria-hidden="true">
-            {mode() === "commands" ? "run" : "go"}
+        <fieldset class="kw-palette-modes" aria-label="search in">
+          <For each={modes}>
+            {(name) => (
+              <button type="button" aria-pressed={mode() === name} onClick={() => switchMode(name)}>
+                {name === "go" ? "go to" : "commands"}
+                <Show when={shortcut(name)}>{(chord) => <kbd>{chord()}</kbd>}</Show>
+              </button>
+            )}
+          </For>
+          <Show when={searchTextOf(query()).length > 0}>
+            <button
+              class="kw-palette-clear"
+              type="button"
+              aria-label="clear search"
+              onClick={() => {
+                retype(mode() === "commands" ? "/" : "");
+                focusSearch();
+              }}
+            >
+              clear
+            </button>
+          </Show>
+          <span class="kw-palette-count" role="status">
+            {rows().length} {rows().length === 1 ? "result" : "results"}
           </span>
+        </fieldset>
+        <div class="kw-palette-ask">
           <input
             ref={input}
             class="kw-palette-input"
@@ -197,10 +311,10 @@ export function Palette(props: PaletteProps) {
             aria-controls={listed() ? listId : undefined}
             aria-activedescendant={rows()[index()] === undefined ? undefined : rowId(index())}
             value={query()}
-            placeholder="type to jump · / for commands"
+            placeholder={mode() === "go" ? "find a pane or creature" : "find a command"}
             onInput={(event) => retype(event.currentTarget.value)}
           />
-          <EscapeKey ref={close} label={`close ${title()}`} onPress={props.onDismiss} />
+          <EscapeKey label={`close ${title()}`} onPress={props.onDismiss} />
         </div>
         <Show
           when={listed()}
@@ -208,12 +322,18 @@ export function Palette(props: PaletteProps) {
         >
           <div
             class="kw-palette-rows"
+            ref={list}
+            onScroll={({ currentTarget }) => {
+              const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+              if (scrollHeight - scrollTop < clientHeight * 2 && visible().length < rows().length)
+                setShown(visible().length + paletteRowLimit * 2);
+            }}
             role="listbox"
             id={listId}
             aria-label={mode() === "commands" ? "commands" : "destinations"}
             data-searching={typed().trim() === "" ? undefined : ""}
           >
-            <For each={rows()}>
+            <For each={visible()}>
               {(row, at) => (
                 <div
                   class="kw-palette-row"
@@ -222,9 +342,18 @@ export function Palette(props: PaletteProps) {
                   tabIndex={-1}
                   aria-selected={at() === index()}
                   data-selected={at() === index() ? "" : undefined}
-                  onMouseEnter={() => setIndex(at())}
+                  aria-setsize={rows().length}
+                  aria-posinset={at() + 1}
+                  title={descriptionOf(row)}
+                  onMouseMove={() => setIndex(at())}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(at())}
-                  onKeyDown={onKeyDown}
+                  onKeyDown={(event) => {
+                    if (!event.isComposing && (event.key === "Enter" || event.key === " ")) {
+                      event.preventDefault();
+                      choose(at());
+                    }
+                  }}
                 >
                   <span class="kw-palette-name">
                     <RowName

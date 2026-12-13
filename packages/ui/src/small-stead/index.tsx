@@ -19,15 +19,18 @@ import { openable } from "../feed/order.ts";
 import type { PagePoint } from "../feed/stage.ts";
 import type { SteadStands } from "../host/port.ts";
 import type { Rect } from "../layout/index.ts";
+import type { PaletteMode } from "../palette/palette.tsx";
 import type { ShellSeams } from "../panes/registry.ts";
 import type { BlockWorldControls } from "../panes/stead/block/block-world.tsx";
 import type { SteadSpec } from "../panes/stead/index.tsx";
+import { paletteSourceOf } from "../panes/stead/painter.ts";
 import { dimmedAt, smallSteadStands } from "./attention.ts";
 import { passingLineMs } from "./companion-item.ts";
 import { enteredWork } from "./entered.ts";
+import { createFeedPreview } from "./feed-preview.ts";
 import { type FigureMoves, figureMovesOf, heardAt, listeningAt } from "./figure-moves.ts";
 import { followWhatMatters } from "./follow.ts";
-import { panelKeys } from "./keys.ts";
+import { panelFeedChords, panelKeys } from "./keys.ts";
 import { markedWorkOf, TownMarks } from "./marks.tsx";
 import { type PanelStop, SmallSteadPanel } from "./panel.tsx";
 import { smallSteadPicks, smallSteadRows, smallSteadSizes, smallSteadTimes } from "./picks.ts";
@@ -54,6 +57,10 @@ import { openPanelWindow, type PanelWindow } from "./window.ts";
 export interface SmallSteadSeams {
   readonly port: SmallSteadPort | undefined;
   readonly worksBehind: boolean;
+  readonly palette?: {
+    shortcut(event: KeyboardEvent): PaletteMode | undefined;
+    open(mode: PaletteMode): void;
+  };
   readonly stands: Accessor<SteadStands>;
   readonly resident: Accessor<ShellSeams | undefined>;
   readonly feed: Accessor<FeedItems | undefined>;
@@ -455,8 +462,37 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
     if (stop === "forward") void port.forward();
     else if (stop !== undefined) press(stop, controls()?.onStage(stop));
   };
+  let opening = false;
+  const openPalette = async (mode: PaletteMode): Promise<void> => {
+    if (!seams.palette || opening || !props.shown() || talk.at() !== undefined) return;
+    opening = true;
+    try {
+      await port.forward();
+      seams.palette.open(mode);
+    } catch {
+      seams.say("Could not open the console. Try again from the tray.");
+    } finally {
+      opening = false;
+    }
+  };
   const keys = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || rowKeys.active() || talk.at() !== undefined) return;
+    if (event.defaultPrevented || event.isComposing || talk.at() !== undefined) return;
+    const mode = seams.palette?.shortcut(event);
+    if (mode !== undefined) {
+      event.preventDefault();
+      if (!event.repeat) void openPalette(mode);
+      return;
+    }
+    if (rowKeys.active()) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "F6" && feed()) {
+      event.preventDefault();
+      if (event.shiftKey) {
+        const waiting = feed()?.acts.goToNeedingHim();
+        if (waiting) rowKeys.enter(waiting.id);
+      } else preview.enter();
+      return;
+    }
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     const who = event.key === panelKeys.talk ? whoIsSelected() : undefined;
     if (who !== undefined) {
@@ -464,7 +500,7 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
       talkTo(who);
     } else if (event.key === panelKeys.rows && feed() !== undefined) {
       event.preventDefault();
-      rowKeys.enter();
+      preview.enter();
     } else if (step !== undefined || event.key === "Tab") {
       event.preventDefault();
       walk(event.key === "Tab" ? (event.shiftKey ? -1 : 1) : (step ?? 1));
@@ -489,14 +525,64 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
       companion: props.turn.companionCanFloat(),
       large: props.large(),
     });
+  const preview = createFeedPreview({
+    port,
+    reader: props.resident,
+    town: town.props,
+    feed,
+    view: shownHere,
+    shown: props.shown,
+    typing: () => talk.at() !== undefined,
+    openCommands: seams.palette ? () => void openPalette("commands") : undefined,
+    keys: rowKeys,
+    size: props.rowsShown,
+    from: () => {
+      const rect = wholePanel();
+      return rect ? { rect, on: realm } : undefined;
+    },
+    colors: () => {
+      seams.backdrop();
+      return paletteSourceOf(realm.document.documentElement);
+    },
+    portrait: (slug) => {
+      const resident = town.world().creatures[slug];
+      return {
+        name: town.nameOf(slug),
+        skin: resident?.skin,
+        seed: resident?.seed,
+        hue: cast.who(slug)?.hue ?? 1,
+      };
+    },
+    say: seams.say,
+  });
   onCleanup(
     port.onMenu((action) => {
       if (action === "forward") void port.forward();
       else if (action === "companion") void props.turn.intoTheCompanion();
       else if (action === "size") props.onTwoSizes();
-      else props.onOff();
+      else if (
+        action === "preview" ||
+        action === "previewExplorer" ||
+        action === "previewWorkspace"
+      )
+        preview.show(true, action !== "preview", action === "previewWorkspace");
+      else if (action === "resultClosed" || action === "resultFailed")
+        preview.resultEnded(action === "resultFailed");
+      else if (action === "previewClosed" || action === "previewFailed") {
+        preview.show(false);
+        if (action === "previewFailed")
+          seams.say("Native feed unavailable. You can still use the small panel.");
+      } else if (action === "off") props.onOff();
     }),
   );
+  const navigate = (event: KeyboardEvent): void => {
+    if (preview.handle(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  realm.document.addEventListener("keydown", navigate, true);
+  onCleanup(() => realm.document.removeEventListener("keydown", navigate, true));
   realm.document.addEventListener("keydown", keys);
   onCleanup(() => realm.document.removeEventListener("keydown", keys));
   const menuUnderThePointer = (event: MouseEvent): void => {
@@ -545,6 +631,8 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
           shown={props.rowsShown()}
           open={props.longer()}
           keys={rowKeys}
+          viewport={preview.viewport()}
+          chordsOf={panelFeedChords}
           onCount={props.onLonger}
           onMore={(count) => props.onBeyond(count)}
           standsOut={seams.standsOut}
@@ -566,6 +654,44 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
       }
       line={
         <>
+          <Show when={preview.editing() && talk.at() === undefined}>
+            <label class="kw-feed-find">
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                width="16"
+                height="16"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="m12 12 5 5" />
+              </svg>
+              <input
+                ref={(node) =>
+                  queueMicrotask(() => {
+                    if (node.isConnected && preview.editing()) {
+                      node.focus({ preventScroll: true });
+                      node.select();
+                    }
+                  })
+                }
+                type="text"
+                aria-label="search feed"
+                placeholder="search feed"
+                autocomplete="off"
+                spellcheck={false}
+                maxLength={120}
+                value={preview.query()}
+                on:input={(event) => preview.type(event.currentTarget.value)}
+                on:keydown={(event) => event.stopPropagation()}
+                on:keyup={(event) => event.stopPropagation()}
+                on:blur={preview.blur}
+              />
+              <kbd>esc</kbd>
+            </label>
+          </Show>
           <Show when={talk.at()} keyed>
             {(creature) => (
               <LineAtACreature

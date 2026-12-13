@@ -146,6 +146,9 @@ jobs:
       - name: fetch the pinned pane mover and verify its SHA-256
         if: ${{ matrix.target == 'windows' }}
         run: bun run fetch:mover
+      - name: fetch the pane host when pinned and verify it against its mover
+        if: ${{ matrix.target == 'windows' }}
+        run: bun run fetch:host
       - name: fetch the pinned input helper and verify its SHA-256
         run: bun run fetch:helper
       - run: bun run --cwd packages/desktop build

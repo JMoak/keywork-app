@@ -75,3 +75,93 @@ export function sameRect(one: Rect | undefined, other: Rect | undefined): boolea
     one.height === other.height
   );
 }
+
+export function nativeFeedBounds(panel: Rect, area: Rect, scaleFactor: number): Rect | undefined {
+  if (!Number.isFinite(scaleFactor) || scaleFactor <= 0 || !overlap(panel, area)) return;
+  const left = panel.x - area.x;
+  const right = area.x + area.width - panel.x - panel.width;
+  const above = panel.y - area.y;
+  const below = area.y + area.height - panel.y - panel.height;
+
+  const across = Math.floor(Math.min(Math.max(left, right) / 14, area.height / 9));
+  const down = Math.floor(Math.min(area.width / 14, Math.max(above, below) / 9));
+  const ideal = Math.max(40, Math.min(80, Math.round(40 * scaleFactor)));
+  const unit = Math.min(ideal, Math.max(across, down));
+  if (unit < 40) return;
+
+  const width = 14 * unit;
+  const height = 9 * unit;
+  const gap = Math.round((12 * unit) / 40);
+  let x = left > right ? panel.x + panel.width - width : panel.x;
+  let y = above > below ? panel.y + panel.height - height : panel.y;
+  if (across >= unit) {
+    x = left > right ? panel.x - gap - width : panel.x + panel.width + gap;
+  } else {
+    y = above > below ? panel.y - gap - height : panel.y + panel.height + gap;
+  }
+  const bounds = clampToWorkArea({ x, y, width, height }, area);
+  return validFeedBounds(bounds) && !overlap(bounds, panel) ? bounds : undefined;
+}
+
+export function nativeResultBounds(panel: Rect, feed: Rect, area: Rect): Rect | undefined {
+  if (
+    !validFeedBounds(feed) ||
+    !sameRect(feed, clampToWorkArea(feed, area)) ||
+    overlap(feed, panel)
+  )
+    return;
+  for (let unit = feed.width / 14; unit >= 40; unit--) {
+    const width = unit * 14;
+    const height = unit * 9;
+    for (const gap of [Math.round((12 * unit) / 40), 0]) {
+      const xs = [
+        feed.x,
+        feed.x - width - gap,
+        feed.x + feed.width + gap,
+        panel.x - width - gap,
+        panel.x + panel.width + gap,
+      ];
+      const ys = [
+        feed.y,
+        feed.y - height - gap,
+        feed.y + feed.height + gap,
+        panel.y - height - gap,
+        panel.y + panel.height + gap,
+      ];
+      for (const y of ys) {
+        for (const x of xs) {
+          const bounds = clampToWorkArea({ x, y, width, height }, area);
+          if (validFeedBounds(bounds) && !overlap(bounds, panel) && !overlap(bounds, feed))
+            return bounds;
+        }
+      }
+    }
+  }
+  return feed;
+}
+
+export function validFeedBounds({ x, y, width, height }: Rect): boolean {
+  const unit = width / 14;
+  return (
+    Number.isInteger(x) &&
+    Math.abs(x) <= 1_000_000 &&
+    Number.isInteger(y) &&
+    Math.abs(y) <= 1_000_000 &&
+    Number.isInteger(unit) &&
+    unit >= 40 &&
+    unit <= 80 &&
+    height === unit * 9
+  );
+}
+
+export function roomForBoth(panel: Rect, feed: Rect, displays: readonly DisplayLike[]): boolean {
+  return (
+    displays.length > 0 &&
+    !overlap(panel, feed) &&
+    displayOf(panel, displays).id === displayOf(feed, displays).id
+  );
+}
+
+function overlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}

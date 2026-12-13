@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contractVersion, protocolVersion } from "@keywork-app/protocol";
@@ -17,7 +17,9 @@ import {
   fetchSidecar,
   hostTarget,
   releaseAssetName,
+  type SidecarHost,
   sidecarTargets,
+  thisHost,
 } from "./fetch-sidecar.ts";
 import { repoRoot } from "./lib/repo-files.ts";
 
@@ -48,13 +50,21 @@ export interface Identity {
   email: string;
 }
 
-export async function publishedEngine(request: Request = fetch): Promise<EngineRelease> {
+export async function publishedEngine(
+  request: Request = fetch,
+  tag?: string,
+): Promise<EngineRelease> {
+  if (tag !== undefined && (!tag.startsWith("v") || tag !== `v${stableVersion(tag.slice(1))}`))
+    throw new Error("Expected an engine tag vX.Y.Z");
+  const selector = tag === undefined ? "latest" : `tags/${tag}`;
   const release = await github<{
     tag_name: string;
     draft: boolean;
     prerelease: boolean;
     assets: { name: string; state: string; digest?: string | null }[];
-  }>(`repos/${upstream}/releases/latest`, request);
+  }>(`repos/${upstream}/releases/${selector}`, request);
+  if (tag !== undefined && release.tag_name !== tag)
+    throw new Error(`Expected published engine tag ${tag}`);
   const version = release.tag_name?.slice(1);
   if (
     release.draft !== false ||
@@ -63,7 +73,7 @@ export async function publishedEngine(request: Request = fetch): Promise<EngineR
     !Array.isArray(release.assets) ||
     !release.assets.every((asset) => typeof asset.name === "string" && asset.state === "uploaded")
   )
-    throw new Error("The latest engine release must be public, stable, and fully uploaded");
+    throw new Error("The engine release must be public, stable, and fully uploaded");
   return {
     version,
     tag: release.tag_name,
@@ -179,9 +189,7 @@ async function run(): Promise<void> {
     );
     return;
   }
-  await verifyEngineContract(release, await pinnedEventShapes());
-  await verifyEngineAssets(release);
-  await verifyHostBinary(release.version);
+  await verifyCandidate(release, fetch, thisHost);
   const author = await ownerIdentity(process.env.GITHUB_REPOSITORY_OWNER ?? "");
   const head = await commitPin(release.version, author);
   command("bun", ["run", "test", ...focusedTests]);
@@ -203,10 +211,47 @@ async function run(): Promise<void> {
   );
 }
 
-async function verifyHostBinary(version: string): Promise<void> {
+export async function verifyEngineTag(
+  tag: string,
+  request: Request = fetch,
+  host: SidecarHost = thisHost,
+): Promise<EngineRelease> {
+  const release = await publishedEngine(request, tag);
+  if (shouldAdopt(protocolVersion, release.version))
+    throw new Error("Refusing to downgrade the engine pin");
+  await verifyCandidate(release, request, host);
+  if ((await publishedTagSha(tag, request)) !== release.sourceSha)
+    throw new Error("Published engine tag moved during verification");
+  return release;
+}
+
+async function verifyCandidate(
+  release: EngineRelease,
+  request: Request,
+  host: SidecarHost,
+): Promise<void> {
+  await verifyEngineContract(release, await pinnedEventShapes(), request);
+  const digests = await verifyEngineAssets(release, request);
+  const target = hostTarget(host.platform, host.arch);
+  const name = releaseAssetName(target);
   const temporary = await mkdtemp(join(tmpdir(), "keywork-engine-update-"));
-  const binary = join(temporary, process.platform === "win32" ? "keywork.exe" : "keywork");
-  await fetchSidecar(version, hostTarget(), binary);
+  const binary = join(temporary, host.platform === "win32" ? "keywork.exe" : "keywork");
+  try {
+    await fetchSidecar(
+      release.version,
+      target,
+      binary,
+      async (url) => {
+        const bytes = await download(url, request);
+        if (url.endsWith(`/${name}`) && digestOf(bytes) !== digests[name])
+          throw new Error(`Published engine bytes changed for ${name}`);
+        return bytes;
+      },
+      host,
+    );
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
 }
 
 async function commitPin(version: string, author: Identity): Promise<string> {
@@ -257,7 +302,7 @@ async function github<T>(path: string, request: Request): Promise<T> {
   const response = await request(`https://api.github.com/${path}`, {
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${process.env.GH_TOKEN ?? ""}`,
+      ...(process.env.GH_TOKEN && { Authorization: `Bearer ${process.env.GH_TOKEN}` }),
       "X-GitHub-Api-Version": "2022-11-28",
     },
     signal: AbortSignal.timeout(30_000),

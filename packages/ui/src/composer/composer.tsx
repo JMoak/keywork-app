@@ -22,6 +22,7 @@ export interface ComposerProps {
   hold?: string | undefined;
   commands?: CommandRegistry | undefined;
   commandScope?: string | undefined;
+  onCommands?: (() => void) | undefined;
   onSteer: (text: string) => void;
   onQueue: (text: string) => void;
   onNow?: ((text: string) => void) | undefined;
@@ -88,6 +89,13 @@ export function Composer(props: ComposerProps) {
     commands: () => props.commands,
     scope: () => props.commandScope,
   });
+  const runningCommand = () => slash.active() && slash.suggestions().length > 0;
+  const sendLabel = () =>
+    runningCommand() ? "run command" : props.busy ? "queue message" : "send message";
+  const send = (): void => {
+    field?.focus();
+    if (!slash.confirm()) submit(props.onQueue);
+  };
   const onPaste = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void => {
     const pasted = event.clipboardData?.getData("text/plain");
     if (pasted === undefined || pasted === "") return;
@@ -185,6 +193,58 @@ export function Composer(props: ComposerProps) {
           onPaste={onPaste}
           onKeyDown={onKeyDown}
         />
+        <div class="kw-composer-tools" data-native-activation>
+          <Show when={props.onCommands}>
+            {(open) => (
+              <button
+                type="button"
+                class="kw-composer-commands"
+                aria-label="commands"
+                aria-haspopup="dialog"
+                title="open commands"
+                onClick={() => {
+                  field?.focus();
+                  open()();
+                }}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="m2 4 4 4-4 4M8 12h6" />
+                </svg>
+                <span>commands</span>
+              </button>
+            )}
+          </Show>
+          <button
+            type="button"
+            class="kw-composer-send"
+            aria-label={sendLabel()}
+            title={`${sendLabel()} (enter)`}
+            disabled={draft().trim() === "" || (props.hold !== undefined && !runningCommand())}
+            onClick={send}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M8 13V3m-5 5 5-5 5 5" />
+            </svg>
+          </button>
+        </div>
       </div>
       <Show when={props.hold}>{(reason) => <p class="kw-composer-hold">{reason()}</p>}</Show>
     </div>

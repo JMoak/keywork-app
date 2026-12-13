@@ -22,6 +22,7 @@ export interface SlashInput {
   selected(): number;
   select(row: number): void;
   choose(row: number): void;
+  confirm(): boolean;
   handle(event: KeyboardEvent): boolean;
 }
 
@@ -74,7 +75,9 @@ export function createSlashInput(seams: SlashInputSeams): SlashInput {
     return true;
   };
 
+  const confirm = (): boolean => active() && resolveAt(selected());
   return {
+    confirm,
     active,
     suggestions,
     selected,
@@ -98,7 +101,7 @@ export function createSlashInput(seams: SlashInputSeams): SlashInput {
           return true;
         case "Enter":
           if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
-          return resolveAt(selected());
+          return confirm();
         default:
           return false;
       }

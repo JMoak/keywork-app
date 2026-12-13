@@ -211,6 +211,73 @@ const steadSpec = z.object({
 
 export type SteadSpec = z.output<typeof steadSpec>;
 
+export const townViewActions = {
+  "stead.turn-left": townViewAction(
+    "left",
+    "turn the stead a quarter to the left",
+    "stead-turn-left",
+    "turn a quarter turn to the left",
+    "rotate town left",
+    ["turn-left", "rotate-left", "rotate-town-left", "camera-left"],
+  ),
+  "stead.turn-right": townViewAction(
+    "right",
+    "turn the stead a quarter to the right",
+    "stead-turn-right",
+    "turn a quarter turn to the right",
+    "rotate town right",
+    ["turn-right", "rotate-right", "rotate-town-right", "camera-right"],
+  ),
+  "stead.map": townViewAction(
+    "m",
+    "step back to the map of your machines, or into the town again",
+    "stead-map",
+    "switch between town and your machines",
+    "town map",
+    ["map", "town-map", "machines-map"],
+  ),
+  "stead.style": townViewAction(
+    "t",
+    "the town's next building style",
+    "stead-style",
+    "try the next building style",
+    "town style",
+    ["town-style", "buildings", "building-style"],
+  ),
+  "stead.light": townViewAction(
+    "l",
+    "the town by night, by day, by the clock or as the app is themed",
+    "stead-light",
+    "night, day, clock or theme",
+    "town lighting",
+    ["town-lighting", "town-light", "time-of-day"],
+  ),
+  "stead.isometric": townViewAction(
+    "i",
+    "switch between isometric and the previous town view",
+    "isometric",
+    "raised diagonal or previous view",
+    "isometric",
+    ["isometric-view", "town-view", "camera-isometric", "town-isometric"],
+  ),
+  "stead.eye": townViewAction(
+    "e",
+    "camera height: auto, level or raised",
+    "stead-eye",
+    "auto, level or raised",
+    "camera height",
+    ["camera-height", "height", "town-height"],
+  ),
+  "stead.corners": townViewAction(
+    "c",
+    "camera angle: diagonal or straight",
+    "stead-corners",
+    "diagonal or straight",
+    "camera angle",
+    ["camera-angle", "angle", "town-angle"],
+  ),
+};
+
 export const steadPane = definePane<SteadSpec>({
   kind: "stead",
   heading: "on the stead",
@@ -228,7 +295,7 @@ export const steadPane = definePane<SteadSpec>({
     command: {
       name: "stead",
       description: "open the stead, the ranch where the creatures work",
-      aliases: ["ranch", "habitat"],
+      aliases: ["ranch", "habitat", "town"],
     },
     spec: () => ({ kind: "stead" }),
   },
@@ -246,48 +313,7 @@ export const steadPane = definePane<SteadSpec>({
       "stead-open",
       "open what the place under the cursor holds: a creature's thread, the porch's asks, the parcels or the mills",
     ),
-    "stead.turn-left": steadAction(
-      "left",
-      "turn the stead a quarter to the left",
-      "stead-turn-left",
-      "turn the stead a quarter turn to the left to see its next side",
-    ),
-    "stead.turn-right": steadAction(
-      "right",
-      "turn the stead a quarter to the right",
-      "stead-turn-right",
-      "turn the stead a quarter turn to the right to see its next side",
-    ),
-    "stead.map": steadAction(
-      "m",
-      "step back to the map of your machines, or into the town again",
-      "stead-map",
-      "step back to the map, where each of your machines is a piece of land, or step into the town again",
-    ),
-    "stead.style": steadAction(
-      "t",
-      "the town's next building style",
-      "stead-style",
-      "build the town in its next style: Deco Silver, Deco Rose, Neon, Lantern or Terrace",
-    ),
-    "stead.light": steadAction(
-      "l",
-      "the town by night, by day, by the clock or as the app is themed",
-      "stead-light",
-      "draw the town by night, by day, by the house clock, or as the app theme has it",
-    ),
-    "stead.eye": steadAction(
-      "e",
-      "where the eye rests: level, raised, or as the town asks",
-      "stead-eye",
-      "rest the eye level with the town, raised above it, or wherever the town's size asks",
-    ),
-    "stead.corners": steadAction(
-      "c",
-      "rest the turned town on its corners, or square on",
-      "stead-corners",
-      "rest the turned town on its corners, two sides at once, or square on again",
-    ),
+    ...townViewActions,
     "stead.project": steadAction(
       "p",
       "open a project to send work to",
@@ -296,7 +322,7 @@ export const steadPane = definePane<SteadSpec>({
     ),
     "stead.back": steadAction(
       "escape",
-      "put away the card that is open on the stead",
+      "close the open card or return from the map",
       "stead-back",
       "put away the card open on the stead: quiet, the note on the porch or what was delivered",
     ),
@@ -901,8 +927,27 @@ function Stead(props: PaneProps<SteadSpec>) {
   );
   const nextStyle = (): void => remember({ kit: after(kits, kit()).id });
   const nextLight = (): void => remember({ light: after(lights, preference().light) });
-  const nextEye = (): void => remember({ eye: after(eyes, preference().eye) });
-  const turnCorners = (): void => remember({ corners: preference().corners !== true });
+  type TownView = Pick<SteadSpec, "eye" | "corners">;
+  let previousView: TownView | undefined;
+  const isometric = () => preference().eye === "raised" && preference().corners === true;
+  const changeView = (view: TownView): void => {
+    previousView = undefined;
+    remember(view);
+    if (mapShown()) toggleMap();
+  };
+  const toggleIsometric = (): void => {
+    if (isometric()) {
+      if (mapShown()) toggleMap();
+      else changeView(previousView ?? { eye: undefined, corners: false });
+      return;
+    }
+    const { eye, corners } = preference();
+    previousView = { eye, corners };
+    remember({ eye: "raised", corners: true });
+    if (mapShown()) toggleMap();
+  };
+  const nextEye = (): void => changeView({ eye: after(eyes, preference().eye) });
+  const turnCorners = (): void => changeView({ corners: preference().corners !== true });
   const openProject = (): void => {
     const open = props.shell.steadHome?.openProject;
     if (open === undefined) setNotice(noProjectsHere);
@@ -921,18 +966,32 @@ function Stead(props: PaneProps<SteadSpec>) {
     return [
       {
         group: "look",
+        label: "Isometric",
+        spoken: "Isometric town view",
+        key: chord("stead.isometric"),
+        icon: "isometric",
+        pressed: !mapShown() && isometric(),
+        onPress: toggleIsometric,
+      },
+      {
+        group: "look",
         label: "◀",
+        key: chord("stead.turn-left"),
+        icon: "turn",
         spoken: "turn the stead a quarter to the left",
         onPress: () => controls()?.turn(-1),
       },
       {
         group: "look",
         label: "▶",
+        key: chord("stead.turn-right"),
+        icon: "turn",
         spoken: "turn the stead a quarter to the right",
         onPress: () => controls()?.turn(1),
       },
       {
         group: "look",
+        setting: "height",
         label: eyeWords[preference().eye ?? "town"],
         spoken: eyeSpoken(preference().eye),
         key: chord("stead.eye"),
@@ -941,15 +1000,18 @@ function Stead(props: PaneProps<SteadSpec>) {
       },
       {
         group: "look",
-        label: "on corners",
-        spoken: "rest the turned town on its corners",
+        setting: "angle",
+        label: preference().corners ? "Diagonal" : "Straight",
+        spoken: preference().corners
+          ? "Diagonal angle, switch to straight"
+          : "Straight angle, switch to diagonal",
         key: chord("stead.corners"),
         pressed: preference().corners === true,
         onPress: turnCorners,
       },
       {
-        group: "town",
-        label: mapShown() ? "the town" : "the map",
+        group: "look",
+        label: mapShown() ? "Town" : "Map",
         spoken: mapSpoken(mapShown()),
         key: chord("stead.map"),
         onPress: toggleMap,
@@ -1005,8 +1067,8 @@ function Stead(props: PaneProps<SteadSpec>) {
           ]),
       {
         group: "more",
-        label: "everything",
-        spoken: "everything else: find a pane or a command",
+        label: "go to",
+        spoken: "go to a pane or find a command",
         key: chord("palette.go"),
         onPress: () => ground()?.more(),
       },
@@ -1027,7 +1089,11 @@ function Stead(props: PaneProps<SteadSpec>) {
     facing.touched();
     if (onboarding.take(action)) return;
     if (action === steadAt) return at(argument);
-    if (action === "stead.back") return porchCard() === undefined ? noUseForIt : closePorchCard();
+    if (action === "stead.back") {
+      if (porchCard() !== undefined) return closePorchCard();
+      return mapShown() ? toggleMap() : noUseForIt;
+    }
+    if (action === "stead.isometric") return toggleIsometric();
     if (action === "stead.map") return toggleMap();
     if (mapShown() && onTheMap(action, mapControls())) return;
     const asked = answerPicks[action];
@@ -1431,13 +1497,23 @@ function Stead(props: PaneProps<SteadSpec>) {
             eye={preference().eye}
             corners={preference().corners === true}
             side={controls()?.side() ?? "front"}
-            onEye={(chosen) => remember({ eye: chosen })}
-            onCorners={(on) => remember({ corners: on })}
+            isometric={!mapShown() && isometric()}
+            shortcut={props.shell.keys.chord("stead.isometric")}
+            onIsometric={toggleIsometric}
+            onEye={(chosen) => changeView({ eye: chosen })}
+            onCorners={(on) => changeView({ corners: on })}
             onTurn={(steps) => controls()?.turn(steps)}
           />
         }
       >
-        {(held) => <TownHand room={held()} acts={handActs()} keysShown={keysHeld()} />}
+        {(held) => (
+          <TownHand
+            room={held()}
+            acts={handActs()}
+            keysShown={keysHeld()}
+            band={frontLook.handBandPx}
+          />
+        )}
       </Show>
       <OnboardingOnTheStead
         shell={props.shell}
@@ -1568,6 +1644,9 @@ interface TownControlsProps {
   readonly eye: SteadSpec["eye"];
   readonly corners: boolean;
   readonly side: string;
+  readonly isometric: boolean;
+  readonly shortcut: string;
+  onIsometric(): void;
   onEye(eye: SteadSpec["eye"]): void;
   onCorners(on: boolean): void;
   onTurn(steps: number): void;
@@ -1576,6 +1655,13 @@ interface TownControlsProps {
 function TownControls(props: TownControlsProps) {
   return (
     <div class="kw-stead-controls" data-native-activation>
+      <KeyAct
+        label="Isometric"
+        spoken="Isometric town view"
+        chord={props.shortcut}
+        pressed={props.isometric}
+        onPress={props.onIsometric}
+      />
       <fieldset aria-label="turn the stead">
         <button type="button" onClick={() => props.onTurn(-1)}>
           ◀ Turn
@@ -1632,13 +1718,13 @@ export const lightWords: Readonly<Record<NonNullable<SteadSpec["light"]> | "them
 export const eyes = [undefined, "level", "raised"] as const;
 
 export const eyeWords: Readonly<Record<NonNullable<SteadSpec["eye"]> | "town", string>> = {
-  town: "eye by the town",
-  level: "level eye",
-  raised: "raised eye",
+  town: "Auto height",
+  level: "Level",
+  raised: "Raised",
 };
 
 export function eyeSpoken(eye: SteadSpec["eye"]): string {
-  return `${eyeWords[eye ?? "town"]}: press for the next`;
+  return `${eyeWords[eye ?? "town"]}, switch camera height to ${eyeWords[after(eyes, eye) ?? "town"]}`;
 }
 
 function roomFoot(room: { y: number; height: number } | undefined): string | undefined {
@@ -1849,6 +1935,17 @@ function lastPart(directory: string): string {
       .split(/[\\/]/)
       .at(-1) ?? directory
   );
+}
+
+function townViewAction(
+  chords: BindingSpec,
+  help: string,
+  name: string,
+  description: string,
+  label: string,
+  aliases: readonly string[],
+) {
+  return { chords, help, command: { name, description, label, aliases } };
 }
 
 function steadAction(

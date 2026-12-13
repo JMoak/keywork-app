@@ -11,6 +11,7 @@ export const feedFocusAction: AppAction = {
   help: "the feed: j k walk, enter opens or takes in, the item's own keys answer it, q quiets, x puts away, u undoes, esc returns",
   command: {
     name: "feed",
+    aliases: ["activity", "activity-feed"],
     label: "the feed",
     description: "put the keyboard in the feed of what your creatures are doing; again returns",
   },
@@ -22,6 +23,7 @@ export const feedNeedsAction: AppAction = {
   help: "the newest thing on the feed that needs you; again steps back to older ones",
   command: {
     name: "feed-needs-you",
+    aliases: ["review-requests", "feed-requests"],
     label: "what needs you on the feed",
     description:
       "go to the newest item on the feed that needs you and answer it there; again steps back through older ones",

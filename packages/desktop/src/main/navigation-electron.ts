@@ -15,6 +15,7 @@ import type { SurfaceDoor } from "./surfaces/electron.ts";
 
 // The console's page opens two kinds of window of its own: panes outside, and the small stead.
 export interface PageWindows {
+  leaving(): boolean;
   readonly surfaces: SurfaceDoor;
   readonly smallStead?: SmallSteadDoor | undefined;
 }
@@ -42,9 +43,15 @@ function guardNavigation(contents: WebContents, surfaces: SurfaceDoor, windows: 
     if (!obeyed(redirectVerdict(event.url, isAppPage))) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url, frameName }) =>
-    answered(windowOpenedFrom(contents, url, frameName, surfaces), contents, windows),
+    windows.leaving()
+      ? { action: "deny" }
+      : answered(windowOpenedFrom(contents, url, frameName, surfaces), contents, windows),
   );
   contents.on("did-create-window", (child, { frameName }) => {
+    if (windows.leaving()) {
+      if (!child.isDestroyed()) child.destroy();
+      return;
+    }
     if (isSmallSteadFrame(frameName)) windows.smallStead?.adopt(contents, child);
     else windows.surfaces.adopt(contents, child, frameName);
   });

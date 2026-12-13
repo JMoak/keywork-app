@@ -44,14 +44,13 @@ export function turned(
   now: number,
   reduced: boolean,
 ): CameraMotion {
-  if (gliding(motion.turn, now)) return motion;
   const from = angleAt(motion, now);
   const next = { ...motion, quarter: motion.quarter + steps };
+  const to = restAngle(next);
+  if (!reduced && gliding(motion.turn, now) && Math.abs(to - from) > Math.PI) return motion;
   return {
     ...next,
-    turn: reduced
-      ? undefined
-      : { from, to: from + steps * quarterTurn, startedAt: now, ms: turnMs },
+    turn: reduced ? undefined : { from, to, startedAt: now, ms: turnMs },
   };
 }
 
@@ -66,9 +65,7 @@ export function cornered(
   const next = { ...motion, corner };
   return {
     ...next,
-    turn: reduced
-      ? undefined
-      : { from, to: from + (corner ? 1 : -1) * cornerTurn, startedAt: now, ms: cornerMs },
+    turn: reduced ? undefined : { from, to: restAngle(next), startedAt: now, ms: cornerMs },
   };
 }
 
