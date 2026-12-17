@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Stead · Town study</title>
+<style>
+:root{color-scheme:dark;--paper:#f8efd9;--quiet:#bac0d3;--line:#363747;--mint:#a4ebdb;--night:#11121b}
+*{box-sizing:border-box}
+body{background:var(--night);color:var(--paper);margin:0;font:15px/1.45 'Segoe UI',system-ui,sans-serif}
+main{max-width:1376px;padding:24px clamp(12px,3vw,40px);margin:auto}
+header,.row,nav,.tabs,figcaption,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:18px}
+h1{font:normal clamp(24px,3vw,36px)/1.15 Georgia,serif;margin:0;letter-spacing:-1px}
+strong,button,select{font-weight:600}
+svg{width:33px;fill:#ffd47b;shape-rendering:crispEdges}
+nav{justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+.tabs{border:none;min-width:0;margin:0;gap:3px;background:#1d1f2b;padding:3px;border-radius:9px}
+button,select{border:1px solid transparent;border-radius:6px;padding:8px 13px;font:600 14px 'Segoe UI',sans-serif;cursor:pointer;background:none;color:var(--quiet)}
+select,.outline{background:#1d1f2b;border-color:#464857;color:var(--paper)}
+button:hover,select:hover{background:#343544;color:white}
+button[aria-pressed=true],#run{color:#121522;background:var(--mint)}
+#run:hover{background:#cbf8e9}
+:focus-visible{outline:2px solid #ffce6a;outline-offset:3px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+figure{margin:0;min-width:0}
+figcaption{color:var(--quiet);justify-content:space-between;gap:3px;padding:0 1px 9px;font-size:13px}
+figcaption b{color:var(--paper);font-weight:600;font-size:16px}
+.screen{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#1a1c27;position:relative;aspect-ratio:644/482;cursor:zoom-in}
+.screen img{position:absolute;width:100%;image-rendering:pixelated;display:block;pointer-events:none}
+.screen.zoom{cursor:zoom-out}
+#track{margin:18px 0;flex-wrap:nowrap}
+#scrub{min-width:70px;flex:1;accent-color:var(--mint);cursor:pointer}
+output,.small{font:13px ui-monospace,Consolas,monospace;color:var(--quiet);font-variant-numeric:tabular-nums}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line);gap:18px;padding:15px 0}
+#stats span{display:block;color:var(--quiet);font-size:13px}
+#stats b{font:normal clamp(19px,2.2vw,28px)/1.35 Georgia,serif;font-variant-numeric:lining-nums tabular-nums}
+#stats div:first-child b{color:var(--mint)}
+footer{justify-content:space-between;align-items:flex-start;color:var(--quiet);font-size:14px;line-height:1.55}
+footer p{max-width:74ch;margin:14px 0 0}
+#hint{flex:1;min-width:min(30ch,100%);color:var(--paper)}
+[hidden]{display:none}
+@media(max-width:740px){main{padding-top:16px}nav,header{gap:8px}button,select{font-size:13px;padding:7px 9px}#stats{grid-template-columns:repeat(2,1fr);gap:8px}.pair{gap:4px}.small,figcaption span{display:none}#track{gap:6px}figcaption b{font-size:14px}output{font-size:11px}#hint{min-width:100%}}
+</style>
+<main>
+<header>
+<div class="row"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M10 1h2v2h3v2h2v2h2v2h2v2h-4v9H5v-9H1V9h2V7h2V5h2V3h3z"/><path fill="#11121b" d="M7 10h8v8H7z"/><path d="M10 12h2v6h-2z"/></svg>
+<h1>Stead <span style="color:#777c98">/</span> Town study</h1></div>
+<div class="row"><label for="view" class="small">SCENE</label><select id="view" aria-label="Scene"></select>
+<button type="button" id="run" hidden>Play turn</button></div>
+</header>
+<nav aria-label="Compare town paintings">
+<fieldset class="tabs" id="subjects" aria-label="Follow a resident"><button type="button" data-id="">Town</button><button type="button" data-id="r0">Pip</button><button type="button" data-id="r1">Moss</button><button type="button" data-id="r2">Osk</button></fieldset>
+<fieldset class="tabs" id="modes" aria-label="Right panel"><button type="button" data-id="old" hidden>Earlier Rust</button><button type="button" data-id="rust">Current Rust</button><button type="button" data-id="diff">Difference</button></fieldset>
+</nav>
+<div class="pair">
+<figure><figcaption><b>Electron</b><span id="size"></span></figcaption>
+<div class="screen"><img id="a" alt="Electron town reference"></div></figure>
+<figure><figcaption><b id="right"></b><span id="detail"></span></figcaption>
+<div class="screen"><img id="b" alt="Comparison view"></div></figure>
+</div>
+<div class="row" id="track" hidden>
+<button type="button" class="outline" id="prev" aria-label="Previous frame">←</button>
+<input type="range" id="scrub" min="0" value="0" aria-label="Scrub the camera turn">
+<button type="button" class="outline" id="next" aria-label="Next frame">→</button><output id="position"></output>
+</div>
+<section id="stats" aria-label="Whole frame comparison">
+<div><span>Outside tolerance</span><b id="percent"></b></div>
+<div><span>Changed pixels</span><b id="delta"></b></div>
+<div><span>Creature pixels changed</span><b id="creature"></b></div>
+<div><span>Exact RGB matches</span><b id="exact"></b></div>
+</section>
+<footer>
+<p id="hint"></p>
+<p>Both painters use the same offline town and animation tick. Counts cover the full town layer, including the sky. A pixel counts as changed if any RGB channel differs by more than 12 of 255. Creature counts use the selected Rust frame’s visible hit pixels. Window controls and the selection marker are excluded.</p>
+</footer>
+</main>
+<script>
+const frames = "STEAD_TOWN_FRAMES";
+const $ = id => document.getElementById(id);
+const names = {diagonal:"Isometric · night",retina:"Isometric · 2× display",street:"2D · street",reverse:"Back porches",quarter:"Mill side",side:"Garden side",turn:"Behind the roof",day:"Day · rose",lantern:"Lanterns",single:"Pip alone"};
+const stills=frames.filter(f=>!f.id.startsWith("orbit"));
+const motion=frames.filter(f=>f.id.startsWith("orbit"));
+let current=stills[0], mode="rust", who="", point, timer, cursor=0;
+const fmt=n=>n.toLocaleString("en-US");
+const ratio=(n,total)=>`${(100*n/total).toFixed(3)}%`;
+for(const f of stills) $("view").add(new Option(names[f.id],f.id));
+if(motion.length){
+  $("view").add(new Option("Quarter turn","motion"));
+  $("track").hidden=$("run").hidden=false;
+  $("scrub").max=motion.length-1;
+}
+function render(){
+  const f=current;
+  const other=mode==="old"?f.old:f;
+  const box=f.figures.find(r=>r.who===who);
+  if(!box)who="";
+  const focus=box?[(box.x+box.w/2)/f.width,(box.y+box.h/2)/f.height]:point;
+  const zoom=focus?3:1;
+  const clamp=(x,min,max)=>Math.min(Math.max(x,min),max);
+  const x=focus?clamp(zoom*focus[0]-.5,0,zoom-1):0;
+  const y=focus?clamp(zoom*focus[1]*586/482-.5,0,zoom*586/482-1):38/482;
+  for(const [id,src] of [["a",f.ref],["b",mode==="diff"?f.diff:other.rust]]){
+    const im=$(id);
+    if(im.dataset.id!==f.id+mode){im.src=src;im.dataset.id=f.id+mode;}
+    im.style.width=`${zoom*100}%`;
+    im.style.left=`${-x*100}%`;
+    im.style.top=`${-y*100}%`;
+    im.parentElement.classList.toggle("zoom",!!focus);
+  }
+  for(const btn of $("modes").children){
+    if(btn.dataset.id==="old")btn.hidden=!f.old;
+    btn.setAttribute("aria-pressed",mode===btn.dataset.id);
+  }
+  for(const btn of $("subjects").children){
+    btn.hidden=!!btn.dataset.id&&!f.figures.some(r=>r.who===btn.dataset.id);
+    btn.setAttribute("aria-pressed",who===btn.dataset.id&&!point);
+  }
+  $("size").textContent=`${f.width} × ${f.height}  ·  tick ${f.tick}`;
+  $("right").textContent=mode==="old"?"Earlier Rust":mode==="rust"?"Current Rust":"Current Rust · difference";
+  $("detail").textContent=mode==="diff"?"Gold marks changed pixels":(focus?"3× detail":"Same camera command");
+  $("percent").textContent=ratio(other.visible,other.pixels);
+  $("delta").textContent=`${fmt(other.visible)} / ${fmt(other.pixels)}`;
+  $("creature").textContent=`${fmt(other.bodyDiff)} / ${fmt(other.body)}`;
+  $("exact").textContent=ratio(other.exact,other.pixels);
+  $("hint").textContent=mode==="diff"?"Look for edges on the roof tiles and the mill. Dark pixels stay within tolerance.":mode==="old"?"Switch between the two Rust views. Watch the faces, the height of the street and where the moon meets the roof.":f.id==="turn"||f.id.startsWith("orbit")?"The dotted silhouette appears when a building hides a resident. Step through the turn with the arrow keys.":"Click either scene to magnify the same spot in both. Select a resident to follow their face and feet, or play the turn to see the depth change.";
+  $("position").textContent=`${Math.round(f.turn*0.09)}° · ${f.id.startsWith("orbit")?`${String(cursor+1).padStart(2,"0")}/${motion.length}`:"still"}`;
+  $("scrub").value=cursor;
+}
+function pause(){clearInterval(timer);timer=undefined;$("run").textContent="Play turn"}
+function seek(i){cursor=(i+motion.length)%motion.length;current=motion[cursor];$("view").value="motion";render()}
+function play(){
+  if(timer){pause();return}
+  if($("view").value!=="motion"||cursor===motion.length-1)seek(0);
+  $("run").textContent="Pause";
+  timer=setInterval(()=>{seek(cursor+1);if(cursor===motion.length-1)pause()},90);
+}
+$("view").onchange=()=>{
+  pause();point=undefined;
+  if($("view").value==="motion"){seek(0);return}
+  current=stills.find(f=>f.id===$("view").value);cursor=0;render();
+};
+for(const btn of $("modes").children) btn.onclick=()=>{mode=btn.dataset.id;render()};
+for(const btn of $("subjects").children) btn.onclick=()=>{point=undefined;who=btn.dataset.id;render()};
+for(const pane of document.querySelectorAll(".screen"))pane.onclick=e=>{
+  const r=pane.getBoundingClientRect();
+  point=who||point?undefined:[(e.clientX-r.left)/r.width,((e.clientY-r.top)/r.height*482+38)/586];
+  who="";render();
+};
+$("run").onclick=play;
+$("scrub").oninput=e=>{pause();seek(Number(e.target.value))};
+$("prev").onclick=()=>{pause();seek(cursor-1)};
+$("next").onclick=()=>{pause();seek(cursor+1)};
+document.addEventListener("keydown",e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches("select,input"))return;
+ if(e.key==="Escape"){pause();point=undefined;who="";render()}
+ if(!motion.length)return;
+ if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();pause();seek(cursor+(e.key==="ArrowLeft"?-1:1))}
+ if(e.code==="Space"&&!e.target.matches("button")){e.preventDefault();play()}
+});
+render();
+</script>
+</html>

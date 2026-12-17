@@ -1,0 +1,159 @@
+import { createHash } from "node:crypto";
+import type { ConsoleClient } from "@keywork-app/client";
+import { type FeedItem, isServedRefusal } from "@keywork-app/protocol";
+import { creatureIds, resolveSkinId } from "../../habitat/src/skins/index.ts";
+import { stateWords } from "../../ui/src/feed/look.ts";
+import { newestFirst } from "../../ui/src/feed/order.ts";
+
+const skins: readonly string[] = creatureIds;
+
+export type Contact = {
+  name: string;
+  slug: string;
+  conversation: string;
+  key: string;
+  skin: number;
+  seed?: number | undefined;
+  example?: { body: string; answer: string };
+};
+
+export function contactBook(client: Pick<ConsoleClient, "creatures"> | undefined) {
+  const sample = client ? undefined : sampleResidents();
+  let last: Contact[] | undefined;
+  let pending: Promise<Contact[]> | undefined;
+  return {
+    async read(refresh = false): Promise<Contact[]> {
+      if (sample) return sample;
+      if (pending) return pending;
+      if (last && !refresh) return last;
+      if (!client) return [];
+      try {
+        pending = residents(client);
+        last = await pending;
+        return last;
+      } catch (error) {
+        last = undefined;
+        throw error;
+      } finally {
+        pending = undefined;
+      }
+    },
+  };
+}
+
+export function townFrame(
+  revision: number,
+  people: readonly Contact[],
+  items: readonly FeedItem[],
+) {
+  const visible = items.slice(0, 500);
+  const latest = new Map<string, FeedItem>();
+  for (const item of newestFirst(visible)) {
+    if (item.creature && !latest.has(item.creature)) latest.set(item.creature, item);
+  }
+  const rows = people.flatMap(({ key, name, slug, skin, example }) => {
+    const item = latest.get(example ? name : slug);
+    if (!item) return [key, name, "At home", "", -1, skin];
+    const state = stateWords[item.state];
+    const title = example ? (item.title.split("   ·   ")[0] ?? item.title) : item.title;
+    return [
+      key,
+      name,
+      state ? state.charAt(0).toUpperCase() + state.slice(1) : "At home",
+      clean(title.slice(0, 230)),
+      visible.indexOf(item),
+      skin,
+    ];
+  });
+  return ["town", revision, people.length, ...rows].join("\t");
+}
+
+export function clean(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+async function residents(client: Pick<ConsoleClient, "creatures">) {
+  const listed = await client.creatures();
+  if (isServedRefusal(listed)) throw new Error("Roster unavailable");
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { slug, conversation } of listed) {
+    for (const id of [`slug:${slug}`, `session:${conversation}`]) {
+      if (seen.has(id)) duplicates.add(id);
+      seen.add(id);
+    }
+  }
+  const people: Contact[] = [];
+  for (const { name, slug, conversation, skin, seed } of listed) {
+    if (
+      !identifier(conversation) ||
+      !identifier(slug) ||
+      typeof name !== "string" ||
+      duplicates.has(`slug:${slug}`) ||
+      duplicates.has(`session:${conversation}`)
+    )
+      continue;
+    const label = clean(name.slice(0, 120)).trim();
+    if (label)
+      people.push({
+        name: label,
+        slug,
+        conversation,
+        key: identity(slug, conversation),
+        seed,
+        skin: skins.indexOf(resolveSkinId(skin, seed)),
+      });
+    if (people.length === 100) break;
+  }
+  return people;
+}
+
+function identifier(value: string | null): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    !/[\\/%?#\p{Cc}\p{Cf}]/u.test(value) &&
+    value !== "." &&
+    value !== ".."
+  );
+}
+
+function identity(slug: string, conversation: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([slug, conversation]))
+    .digest("hex");
+}
+
+function sampleResidents(): Contact[] {
+  const examples = [
+    [
+      "Pip",
+      "I drafted the garden invitation. Want to check the times before we send it?",
+      "Doors open at 6:30 pm. The talk starts at 7 pm. Please reserve a free seat.",
+    ],
+    [
+      "Moss",
+      "I have the event brief open. Want me to check who needs a reservation?",
+      "I checked the brief. Everyone needs a reservation, even though the seats are free.",
+    ],
+    [
+      "Osk",
+      "I tried the keyboard shortcuts. Want to see how to get back here without losing a draft?",
+      "Press Esc to go back, then Ctrl+3 to reopen Chat. Your draft will be here.",
+    ],
+  ] as const;
+  return examples.map(([name, greeting, answer], index) => {
+    const slug = name.toLowerCase();
+    const conversation = `offline-${slug}`;
+    const body = greeting;
+    return {
+      name,
+      seed: [7, 3, 0][index],
+      skin: creatureIds.indexOf(name === "Pip" ? "newfie" : name === "Moss" ? "beaver" : "folio"),
+      slug,
+      conversation,
+      key: identity(slug, conversation),
+      example: { body, answer },
+    };
+  });
+}
