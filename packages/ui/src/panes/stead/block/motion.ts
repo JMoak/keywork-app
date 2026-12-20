@@ -1,15 +1,8 @@
-import {
-  type Camera,
-  cornerTurn,
-  levelEye,
-  quarterTurn,
-  raisedEye,
-} from "@keywork-app/habitat/block";
+import { type Camera, cornerTurn, levelEye, quarterTurn } from "@keywork-app/habitat/block";
 
 export const turnMs = 620;
 export const cornerMs = 380;
 export const eyeMs = 420;
-export const streetFrom = 3;
 
 export interface Glide {
   readonly from: number;
@@ -30,8 +23,8 @@ export function stillMotion(quarter: number, eye: number, corner = false): Camer
   return { quarter, corner, eye, turn: undefined, lift: undefined };
 }
 
-export function eyeFor(creatures: number, buildings = 0): number {
-  return creatures >= streetFrom || buildings > 0 ? raisedEye : levelEye;
+export function eyeFor(_creatures: number, _buildings = 0): number {
+  return levelEye;
 }
 
 export function restAngle(motion: Pick<CameraMotion, "quarter" | "corner">): number {

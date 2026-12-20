@@ -32,8 +32,13 @@ import {
   type StancePort,
 } from "./host/port.ts";
 import { hostFetch } from "./host/transport.ts";
+import { homeFailedLine } from "./onboarding/copy.ts";
+import { failureOf } from "./onboarding/failure.ts";
+import { type HomeFailure, HomeNotOpened, homeFailureOf } from "./page/home.tsx";
+import { OpeningNote } from "./page/opening-note.tsx";
 import { type PaneSpec, parsePaneSpec } from "./panes/index.ts";
 import type { PaneSpecBase, ShellSeams } from "./panes/registry.ts";
+import { homeOpeningLine } from "./panes/stead/creature-home.tsx";
 import type {
   CreatureProjectsPort,
   SteadHomeScope,
@@ -115,7 +120,7 @@ function ConnectedApp(props: AppProps) {
   const [pressWhenOpen, setPressWhenOpen] = createSignal<SteadPlace>();
   const [opening, setOpening] = createSignal<string>();
   const [failure, setFailure] = createSignal<OpenFailureView>();
-  const [homeFailure, setHomeFailure] = createSignal<string>();
+  const [homeFailure, setHomeFailure] = createSignal<HomeFailure>();
   const [visited, setVisited] = createSignal<readonly Connection[]>([]);
   const visiting = new Map<string, Promise<Connection | undefined>>();
   const active = () => project() ?? (startsAtHome ? home() : undefined);
@@ -235,14 +240,16 @@ function ConnectedApp(props: AppProps) {
   };
 
   const attachHome = async (retry: boolean): Promise<void> => {
-    let failure: string | undefined;
+    let failure: HomeFailure | undefined;
     try {
       if (retry) await props.host.enableRuntime?.();
       if (disposed) return;
       const result = await props.host.openHome?.();
       if (result === undefined || disposed) return;
       if (!result.ok) {
-        failure = describeFailure(result.failure);
+        failure = startsAtHome
+          ? homeFailureOf(result.failure, props.host.enableRuntime !== undefined)
+          : { line: describeFailure(result.failure) };
         return;
       }
       const connection = await attach(
@@ -257,7 +264,7 @@ function ConnectedApp(props: AppProps) {
       if (disposed) connection.close();
       else setHome(connection);
     } catch (cause) {
-      failure = messageOf(cause);
+      failure = startsAtHome ? failureOf(cause, homeFailedLine) : { line: messageOf(cause) };
     } finally {
       openingHome = false;
       if (!disposed) setHomeFailure(failure);
@@ -417,7 +424,7 @@ function ConnectedApp(props: AppProps) {
               goHome={connection !== home() && home() !== undefined ? goHome : undefined}
               steadHome={steadHome}
               prepareSteadHome={props.host.openHome === undefined ? undefined : ensureHome}
-              steadHomeFailure={homeFailure()}
+              steadHomeFailure={homeFailure()?.line}
               openFailure={failureNotice()}
               appFault={appFault}
             />
@@ -428,20 +435,8 @@ function ConnectedApp(props: AppProps) {
         <main class="kw-open">
           <div class="kw-open-sheet">
             <h1 class="kw-open-name">{profile.name}</h1>
-            <Show
-              when={homeFailure()}
-              fallback={<p role="status">Opening your creature’s home…</p>}
-            >
-              {(reason) => (
-                <>
-                  <p class="kw-open-failure" role="status">
-                    {reason()}
-                  </p>
-                  <button type="button" class="kw-open-pick" onClick={() => ensureHome(true)}>
-                    Retry home
-                  </button>
-                </>
-              )}
+            <Show when={homeFailure()} fallback={<OpeningNote line={homeOpeningLine} />}>
+              {(reason) => <HomeNotOpened failure={reason()} retry={() => ensureHome(true)} />}
             </Show>
           </div>
         </main>
@@ -474,8 +469,12 @@ function NotDrawn(props: NotDrawnProps) {
       <div class="kw-open-sheet">
         <h1 class="kw-open-name">{props.name}</h1>
         <p class="kw-open-failure" role="status">
-          {props.reason}
+          The workspace could not be drawn.
         </p>
+        <details>
+          <summary>Details</summary>
+          {props.reason}
+        </details>
         <button type="button" class="kw-open-pick" onClick={() => props.onAgain()}>
           {props.again}
         </button>

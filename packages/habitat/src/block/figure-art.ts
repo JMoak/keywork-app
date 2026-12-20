@@ -1,3 +1,7 @@
+import { type CreatureRounding, pixelGrid } from "./pixel-grid.ts";
+
+export { type CreatureRounding, figureDensity } from "./pixel-grid.ts";
+
 export interface FigureArt {
   readonly name: string;
   readonly hover: number;
@@ -33,6 +37,22 @@ export const aspects = [
 export type Aspect = (typeof aspects)[number];
 
 export const front = 0;
+export const creatureRounding: CreatureRounding = "down";
+export const grid = pixelGrid(creatureRounding);
+export const { figurePixel } = grid;
+
+export function figureMatrix(x: number, y: number, left: number, top: number, scale: number) {
+  const pixel = figurePixel(scale);
+  const step = pixel / scale;
+  return [
+    step,
+    0,
+    0,
+    step,
+    (Math.round(x * scale) + Math.round(left * pixel)) / scale,
+    (Math.round(y * scale) + top * pixel) / scale,
+  ] as const;
+}
 
 export const hovers: Readonly<Partial<Record<FigureName, number>>> = { cairn: 2 };
 

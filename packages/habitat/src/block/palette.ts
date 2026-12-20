@@ -1,6 +1,9 @@
 import { mixHex, overHex } from "./colour.ts";
+import { coatRamps } from "./figure-colours.ts";
+import { figureFixed } from "./figure-turns.ts";
 import type { Appearance, Kit, KitColours } from "./kit.ts";
 import { type FaceKey, identityOfRamp, type RampKey } from "./model.ts";
+import { poseColours } from "./poses.ts";
 import type { Role } from "./texture.ts";
 
 export interface BlockPalette {
@@ -22,12 +25,9 @@ export interface BlockPalette {
 export const rampShares = { shadow: 0.42, mid: 0.16, light: 0.3, highlight: 0.62 } as const;
 export const rampSteps = ["d", "m", "b", "l", "h"] as const;
 export const hazeFloor = 0.01;
+const colourCacheLimit = 8192;
 
 export type RampStep = (typeof rampSteps)[number];
-
-export function rampRole(step: RampStep): Role {
-  return `hue.${step}`;
-}
 
 export function resolveBlockPalette(
   kit: Kit,
@@ -38,6 +38,7 @@ export function resolveBlockPalette(
   const ink = colours.roles.ink ?? background;
   const paper = colours.roles.paper ?? background;
   const haze = colours.sky.at(-1) ?? background;
+  const coats = coatRamps(appearance);
   const ramps = new Map<string, Readonly<Record<RampStep, string>>>();
   const rampOf = (ramp: RampKey | undefined): Readonly<Record<RampStep, string>> | undefined => {
     const base = baseOfRamp(colours, ramp);
@@ -65,6 +66,12 @@ export function resolveBlockPalette(
         ? undefined
         : mixHex(from, toward, Number(mixed[3]));
     }
+    if (role.startsWith("coat.")) {
+      const index = identityOfRamp(ramp) ?? 0;
+      return coats[index % coats.length]?.[role];
+    }
+    const fixed = figureFixed[role] ?? poseColours[role];
+    if (fixed !== undefined) return `#${fixed.toString(16).padStart(6, "0")}`;
     const step = /^(?:hue|glow)\.([dmblh])$/.exec(role)?.[1] as RampStep | undefined;
     if (step !== undefined) return rampOf(ramp)?.[step];
     const stop = /^sky\.(\d+)$/.exec(role)?.[1];
@@ -102,6 +109,7 @@ export function resolveBlockPalette(
         colour = overHex(colour, shaded(washColour, 0, fog), Number(alpha));
       }
       if (colour !== undefined && hazed > hazeFloor) colour = overHex(colour, haze, hazed);
+      if (resolved.size >= colourCacheLimit) resolved.clear();
       resolved.set(key, colour);
       return colour;
     },

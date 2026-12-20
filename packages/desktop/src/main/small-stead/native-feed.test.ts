@@ -31,13 +31,15 @@ function release() {
 }
 
 describe("native feed discovery", () => {
-  it("starts the full native workspace by default and keeps development modes out of packaged builds", () => {
+  it("offers the full native workspace on request by default and keeps development modes out of packaged builds", () => {
     const full = { workspace: true, explorer: true, previewOnShow: true };
-    expect(nativeFeedMode(true, {})).toEqual(full);
-    expect(nativeFeedMode(false, {})).toEqual(full);
+    const asked = { ...full, previewOnShow: false };
+    expect(nativeFeedMode(true, {})).toEqual(asked);
+    expect(nativeFeedMode(false, {})).toEqual(asked);
     for (const mode of ["0", "1", "2", "3", "4"]) {
-      expect(nativeFeedMode(true, { KEYWORK_PREVIEW_FEED: mode })).toEqual(full);
+      expect(nativeFeedMode(true, { KEYWORK_PREVIEW_FEED: mode })).toEqual(asked);
     }
+    expect(nativeFeedMode(false, { KEYWORK_PREVIEW_FEED: "4" })).toEqual(full);
     expect(nativeFeedMode(false, { KEYWORK_PREVIEW_FEED: "3" })).toEqual({
       ...full,
       workspace: false,

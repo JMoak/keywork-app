@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import type { ProductProfile } from "@keywork-app/product";
 import {
   app,
@@ -16,7 +15,8 @@ import {
   powerMonitor,
   screen,
 } from "electron";
-import { appPageArgument, trustedIpc } from "../app-page.ts";
+import { appPageArgument, rendererDevServer, trustedIpc } from "../app-page.ts";
+import { helperProcess } from "../helper-process.ts";
 import { witnessForeground } from "../notify.ts";
 import type { DesktopShell } from "../shell.ts";
 import { fileSeams } from "../system.ts";
@@ -70,8 +70,11 @@ export interface ElectronCompanionSeams {
   shortcuts?: ShortcutPort | undefined;
 }
 
-export function startForegroundFeed(platform: NodeJS.Platform): ForegroundFeed | undefined {
-  return platform === "win32" ? foregroundFeed(spawnLines) : undefined;
+export function startForegroundFeed(
+  platform: NodeJS.Platform,
+  log?: (reason: string) => void,
+): ForegroundFeed | undefined {
+  return platform === "win32" ? foregroundFeed(spawnLines, 5, log) : undefined;
 }
 
 export async function startElectronCompanion(
@@ -375,7 +378,7 @@ export async function loadCompanionPage(native: BrowserWindow | undefined): Prom
   if (native === undefined) return;
   const painted = whenPainted(native);
   const transparent = keepRootTransparent(native.webContents);
-  const devServer = process.env.ELECTRON_RENDERER_URL;
+  const devServer = rendererDevServer();
   if (devServer !== undefined) await native.loadURL(`${devServer}?companion`);
   else {
     await native.loadFile(join(import.meta.dirname, "../renderer/index.html"), {
@@ -487,15 +490,7 @@ function isAppWindow(sender: SenderLike): boolean {
 function spawnLines(command: string, args: readonly string[]) {
   const child = spawn(command, [...args], {
     windowsHide: true,
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  if (child.stdout === null) return { onLine: () => undefined, kill: () => void child.kill() };
-  const lines = createInterface({ input: child.stdout });
-  return {
-    onLine: (listener: (line: string) => void) => void lines.on("line", listener),
-    kill: () => {
-      lines.close();
-      child.kill();
-    },
-  };
+  return helperProcess(child);
 }

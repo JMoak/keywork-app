@@ -21,7 +21,7 @@ export function familyFlag(
   y: number,
   z: number,
 ): Crowning {
-  return { x, z, part: placed(flagArt(style, family), x, y, z) };
+  return { x, z, part: placed({ ...flagArt(style, family), detail: "flag" }, x, y, z) };
 }
 
 export function flagArt(style: SketchStyle, family: number): SpriteArt {

@@ -50,6 +50,22 @@ const keys = {
 };
 
 describe("the stead pane", () => {
+  it("names a sky phase only when the town follows the clock", async () => {
+    const { container, act } = mount(steadHarness({}));
+    await settle();
+    const head = () => container.querySelector(".kw-ov-head-lead")?.textContent;
+    const clock = /· \d\d:\d\d$/;
+    expect(head()).toMatch(clock);
+    act("stead.light");
+    expect(head()).toMatch(clock);
+    act("stead.light");
+    expect(head()).toMatch(clock);
+    act("stead.light");
+    expect(head()).toMatch(/· (night|dawn|day|dusk) \d\d:\d\d$/);
+    act("stead.light");
+    expect(head()).toMatch(clock);
+  });
+
   it("offers a held chore's accept in the bubble ahead of a finished crate, by the companion's rule, and y accepts its grants", async () => {
     const posted: string[] = [];
     vi.stubGlobal(

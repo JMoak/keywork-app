@@ -65,6 +65,7 @@ describe("roads from real hand-offs", () => {
     const busy = tallyOf([handoff(slugOf(0), slugOf(3), 12), handoff(slugOf(3), slugOf(0), 9)]);
     const paved = town(state, partnershipsOf(busy));
     expect(partnershipsOf(busy)).toMatchObject([{ grade: 3, handoffs: 21 }]);
+    expect(paved.roads.segments().some(([, grade]) => grade === 3)).toBe(true);
     expect(lamps(paved)).toBeGreaterThan(0);
 
     const gone = [handoff(slugOf(0), slugOf(3), 12), handoff(slugOf(3), slugOf(0), 9)].reduce(
@@ -74,7 +75,8 @@ describe("roads from real hand-offs", () => {
     const after = town(state, partnershipsOf(gone));
     const none = town(state, []);
     expect(after.roads.segments()).toEqual(none.roads.segments());
-    expect(lamps(after)).toBe(0);
+    expect(lamps(after)).toBe(lamps(none));
+    expect(lamps(after)).toBeGreaterThan(0);
     for (const resident of after.residents) {
       const door = doorSegment({ cell: resident.cell, door: resident.door }).segment;
       expect(after.roads.gradeOf(door), resident.slug).toBe(1);

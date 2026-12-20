@@ -182,14 +182,8 @@
 
 .kw-companion-answer,
 .kw-companion-control {
-  min-height: 24px;
-  padding: 0 calc(0.4rem * var(--kw-companion-scale));
-  font: inherit;
   color: var(--kw-text);
   background: var(--kw-panel-lift);
-  border: none;
-  box-shadow: inset 0 0 0 1px var(--kw-border);
-  cursor: pointer;
 }
 .kw-companion-answer[data-tone="grant"] {
   color: var(--kw-success);
@@ -197,19 +191,16 @@
 .kw-companion-answer[data-tone="deny"] {
   color: var(--kw-error);
 }
-.kw-companion-answer:focus-visible,
-.kw-companion-control:focus-visible,
 .kw-companion-bubble-open:focus-visible {
   box-shadow: inset 0 0 0 2px var(--kw-border-focus);
   outline: none;
 }
 .kw-companion-answer kbd,
 .kw-companion-control kbd {
-  font: inherit;
   color: var(--kw-text-dim);
 }
 .kw-companion-control[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px var(--kw-accent);
+  --kw-button-edge: var(--kw-accent);
 }
 
 .kw-companion-controls {
@@ -303,13 +294,14 @@
   font-size: calc(0.875rem * var(--kw-companion-scale));
   line-height: 1.3;
 }
-.kw-companion[data-calm] .kw-companion-answer {
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--kw-text) 7%, transparent);
-  box-shadow: none;
-}
-.kw-companion[data-calm] .kw-companion-answer:hover {
-  background: color-mix(in srgb, var(--kw-text) 13%, transparent);
+.kw-companion .kw-companion-bubble-line[data-ask] {
+  max-height: 3lh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-overflow: clip;
+  font-family: var(--kw-font-mono);
+  scrollbar-width: thin;
 }
 @media (prefers-reduced-motion: reduce) {
   .kw-companion-mark,

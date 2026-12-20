@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import { listenInEveryDocument } from "../surfaces/runtime/windows.ts";
 import { type CommandSpec, fuzzyScore } from "./commands.ts";
 import { matchRuns } from "./palette.tsx";
@@ -87,7 +88,7 @@ export function PaneTray(props: PaneTrayProps) {
                   </For>
                 </span>
                 <span class="kw-tray-description">{command.description}</span>
-                <kbd class="kw-tray-key">{command.shortcut ?? ""}</kbd>
+                <KeyHint class="kw-tray-key">{command.shortcut ?? ""}</KeyHint>
               </div>
             )}
           </For>

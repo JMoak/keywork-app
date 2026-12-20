@@ -1,6 +1,12 @@
-import { day, hour, parseTs } from "../clock/clock.ts";
+import { day, hour, minute, parseTs } from "../clock/clock.ts";
 import { heldAtThePorch } from "../creature/creature.ts";
-import { type CreatureReading, creatureReading } from "../creature/semantic.ts";
+import {
+  type CreatureReading,
+  creatureReading,
+  threadReading,
+  toolClip,
+  toolHeldUntil,
+} from "../creature/semantic.ts";
 import { inOrderOfRaising } from "../render/stead.ts";
 import {
   type Creature,
@@ -11,8 +17,18 @@ import {
   type Slug,
   threadsOf,
 } from "../world/types.ts";
+import { pathLength } from "./cast.ts";
+import { celebrationMs, settingDownMs } from "./delivery.ts";
 import { bearingOf, critterParts, type Doing, figureFor } from "./figures.ts";
-import { easeOf, type Leisure, type Shared, sharedSpaces, type Waiting } from "./green.ts";
+import {
+  easeAfterMs,
+  easeOf,
+  type Leisure,
+  type Shared,
+  sharedSpaces,
+  type Waiting,
+} from "./green.ts";
+import { illuminate } from "./illumination.ts";
 import {
   type Appearance,
   type BannerTier,
@@ -26,6 +42,7 @@ import {
   type RoadGrade,
   type WallMeaning,
 } from "./kit.ts";
+import { streetLayout } from "./kits/sketch/street.ts";
 import {
   type CellAddress,
   doorSideOf,
@@ -38,6 +55,7 @@ import {
   wellSpot,
   workshopCell,
 } from "./layout.ts";
+import { carrierLine, townWords } from "./meanings.ts";
 import {
   along,
   type BlockWorld,
@@ -59,10 +77,12 @@ import {
   sideAfter,
   type Tall,
   type Target,
+  type Transfer,
+  tickMs,
   turnedAbout,
   type Walker,
 } from "./model.ts";
-import { layRoads, type RoadMap, type RoadRequest, type Route } from "./roads.ts";
+import { layRoads, type RoadMap, type RoadRequest } from "./roads.ts";
 import { stageFor } from "./sites.ts";
 import { mannerOf, type Temperament } from "./temperament.ts";
 
@@ -87,6 +107,7 @@ export interface BoundProject {
 }
 
 export interface Partnership {
+  readonly deliveries?: readonly { readonly from: Slug; readonly sent: number }[];
   readonly between: readonly [Slug, Slug];
   readonly grade: RoadGrade;
 }
@@ -105,6 +126,8 @@ export const undecorated: Decoration = { garland: false, banner: 0, star: false 
 export type Stance = Extract<Doing, "idle" | "nap" | "sit">;
 
 export interface BlockSceneInput {
+  readonly titles?: Readonly<Record<Slug, string>>;
+  readonly clockOffsetMinutes?: number;
   readonly kit: Kit;
   readonly appearance: Appearance;
   readonly now: number;
@@ -113,6 +136,8 @@ export interface BlockSceneInput {
   readonly medals?: Readonly<Record<Slug, boolean>> | undefined;
   readonly temperaments?: Readonly<Record<Slug, Temperament>> | undefined;
   readonly monument?: MonumentTier | undefined;
+  readonly lastActivity?: Readonly<Record<Slug, number>> | undefined;
+  readonly workingSince?: Readonly<Record<Slug, number>> | undefined;
   readonly readings?: Readonly<Record<Slug, CreatureReading>> | undefined;
   readonly projects?: Readonly<Record<Slug, readonly ProjectSite[]>> | undefined;
   readonly partnerships?: readonly Partnership[] | undefined;
@@ -142,6 +167,7 @@ export interface BlockScene {
   readonly roads: RoadMap;
 }
 
+export const smokeAfterMs = 5 * minute;
 export const crateLimit = 3;
 export const lanternLimit = 3;
 export const ivyDays = [7, 30, 90] as const;
@@ -149,13 +175,96 @@ export const napAfterMs = 2 * hour;
 export const lowestReach = 30;
 export const heroSlab = 24;
 export const walkerPace = 1.4;
-export const walkerSpacing = 37;
 export const storehouseCells = 10;
-export const besideTheDoor = 19;
+export const besideTheDoor = 1;
+const atTheDoor = 19;
 export const besideThePorch = 28;
 
 export function blockScene(state: HabitatState, input: BlockSceneInput): BlockScene {
   return new SceneBuilder(state, input).build();
+}
+
+export function nextSceneChange(
+  state: HabitatState,
+  now: number,
+  workingSince?: BlockSceneInput["workingSince"],
+): number | undefined {
+  let next = Infinity;
+  const consider = (at: number | undefined) => {
+    if (at !== undefined && at > now) next = Math.min(next, at);
+  };
+  for (const gate of Object.values(state.gates)) {
+    if (gate.expiresAt && gateOpen(gate, now)) consider(parseTs(gate.expiresAt));
+  }
+  for (const { slug, workshop } of Object.values(state.creatures)) {
+    if (workshop.boardedAt !== undefined) continue;
+    const start = workingSince?.[slug];
+    if (start !== undefined) consider(start + smokeAfterMs);
+    const raised = parseTs(workshop.raisedAt);
+    for (const days of ivyDays) consider(raised + days * day);
+    let last = raised;
+    for (const thread of threadsOf(state, slug)) {
+      const reading = threadReading(thread, state, now);
+      consider(reading.staleAt);
+      consider(toolHeldUntil(reading.tool));
+      if (reading.state === "working") consider(reading.since + smokeAfterMs);
+      last = Math.max(last, parseTs(thread.lastActivityAt));
+    }
+    if (creatureReading(state, slug, now).state === "idle") {
+      consider(last + easeAfterMs);
+      consider(last + napAfterMs);
+    }
+  }
+  return Number.isFinite(next) ? next : undefined;
+}
+
+export function sceneActivity(
+  state: HabitatState,
+  now: number,
+  workingSince?: BlockSceneInput["workingSince"],
+): string {
+  const creatures = Object.values(state.creatures);
+  const readings = readingsOf(state, creatures, now);
+  const ease = easeOf(state, readings, now);
+  return JSON.stringify(
+    creatures.map((creature) => {
+      const slug = creature.slug;
+      const reading = readings[slug];
+      return [
+        doingOf(state, slug, reading, now),
+        reading?.carrier?.tool?.name,
+        reading?.carrier?.tool?.until,
+        reading?.carrier?.stumbledAt,
+        reading?.carrier?.back?.at,
+        reading?.carrier?.since,
+        reading?.carrier && state.threads[reading.carrier.thread]?.title,
+        (ease.idleFor(slug) ?? 0) >= easeAfterMs,
+        workingSince?.[slug],
+        workshopLights(state, slug, { now, readings, workingSince }),
+        reading?.notes,
+        cratesAtTheDoor(state, slug, reading),
+        openGates(state, slug, now),
+        ivyOf(creature, now),
+      ];
+    }),
+  );
+}
+
+function readingsOf(state: HabitatState, residents: readonly { slug: Slug }[], now: number) {
+  return Object.fromEntries(
+    residents.map(({ slug }) => [
+      slug,
+      heldAtThePorch(creatureReading(state, slug, now), state, slug),
+    ]),
+  );
+}
+
+function openGates(state: HabitatState, slug: Slug, now: number): number {
+  return Math.min(
+    lanternLimit,
+    Object.values(state.gates).filter((gate) => gate.creature === slug && gateOpen(gate, now))
+      .length,
+  );
 }
 
 export function identityIndex(seed: number, identities: number): number {
@@ -184,6 +293,35 @@ export function residentsOf(
   });
 }
 
+export function workshopLights(
+  state: HabitatState,
+  slug: Slug,
+  input: Pick<BlockSceneInput, "now" | "readings" | "workingSince" | "projects">,
+) {
+  const dark = { lit: false, loft: false, smoke: false, pending: false };
+  const resident = state.creatures[slug];
+  if (!resident || resident.workshop.boardedAt !== undefined) return dark;
+  const reading = input.readings?.[slug] ?? creatureReading(state, slug, input.now);
+  const running = threadsOf(state, slug).flatMap((thread) => {
+    const own = threadReading(thread, state, input.now);
+    return own.state === "working" ? [own.since] : [];
+  });
+  const since =
+    input.workingSince?.[slug] ??
+    (reading.carrier?.state === "working" ? reading.carrier.since : Infinity);
+  const lit =
+    input.projects?.[slug]?.some((site) => site.lit) === true ||
+    reading.state === "working" ||
+    running.length > 0 ||
+    Number.isFinite(input.workingSince?.[slug]);
+  return {
+    lit,
+    loft: lit && reading.lanterns > 0,
+    smoke: lit && input.now - Math.min(since, ...running) >= smokeAfterMs,
+    pending: (state.storehouse.kept?.unopened[slug] ?? reading.crates) > 0,
+  };
+}
+
 function addressesOf(
   state: HabitatState,
   stored: readonly Slug[],
@@ -207,6 +345,7 @@ export function doingOf(
   slug: Slug,
   reading: CreatureReading | undefined,
   now: number,
+  lastActivity?: number,
 ): Doing {
   switch (reading?.state ?? "idle") {
     case "porch":
@@ -220,8 +359,22 @@ export function doingOf(
     case "paused":
       return "sit";
     case "idle":
-      return napping(state, slug, now) ? "nap" : "idle";
+      return napping(state, slug, now, lastActivity) ? "nap" : "idle";
   }
+}
+
+function poseCue(doing: Doing, carrier: CreatureReading["carrier"]): CastMember["cue"] {
+  if (!carrier) return undefined;
+  if (doing === "porch") return { pose: "ring", from: carrier.since, until: carrier.since + 1500 };
+  if (doing === "work" && carrier.stumbledAt) {
+    const from = parseTs(carrier.stumbledAt);
+    return { pose: "stumble", from, until: from + 500 };
+  }
+  if (doing === "wait" && carrier.back) {
+    const from = parseTs(carrier.back.at);
+    return { pose: "celebrate", from, until: from + celebrationMs };
+  }
+  return undefined;
 }
 
 export function standsAtThePorch(doing: Doing): boolean {
@@ -284,9 +437,11 @@ class SceneBuilder {
   private readonly alphabetical: readonly string[];
   private readonly residents: readonly Resident[];
   private readonly readings: Readonly<Record<Slug, CreatureReading>>;
+  private readonly lights: Map<Slug, ReturnType<typeof workshopLights>>;
   private readonly cells = new Map<string, CellDraft>();
   private readonly footprints = new Map<Slug, Footprint>();
   private readonly walkers: Walker[] = [];
+  private readonly transfers: Transfer[] = [];
   private readonly cast: CastMember[] = [];
   private readonly raised: Raised[] = [];
   private porch: Plot | undefined;
@@ -302,14 +457,13 @@ class SceneBuilder {
     this.pooled = colours.pool !== undefined;
     this.alphabetical = Object.keys(state.creatures).sort();
     this.residents = residentsOf(state, input.kit, input.order);
-    this.readings =
-      input.readings ??
-      Object.fromEntries(
-        this.residents.map((resident) => [
-          resident.slug,
-          heldAtThePorch(creatureReading(state, resident.slug, input.now), state, resident.slug),
-        ]),
-      );
+    this.readings = input.readings ?? readingsOf(state, this.residents, input.now);
+    this.lights = new Map(
+      this.residents.map(({ slug }) => [
+        slug,
+        workshopLights(state, slug, { ...input, readings: this.readings }),
+      ]),
+    );
   }
 
   build(): BlockScene {
@@ -343,7 +497,13 @@ class SceneBuilder {
       kept: (slug) => this.keptFromGathering(this.state.creatures[slug]),
       land: (cell) => this.cells.has(addressKey(cell)),
       mill: houseMill(this.state) !== undefined,
-      ease: easeOf(this.state, this.readings, this.input.now, this.input.leisure),
+      ease: easeOf(
+        this.state,
+        this.readings,
+        this.input.now,
+        this.input.leisure,
+        this.input.lastActivity,
+      ),
     });
     const council = this.shared.council;
     if (council !== undefined) {
@@ -359,12 +519,12 @@ class SceneBuilder {
 
   private house(): void {
     const built = this.kit.house({
-      lit: this.night,
+      lit: [...this.lights.values()].some((light) => light.lit),
       bell: this.bell(),
       note: this.input.porch?.note === true,
       vane: this.landmark("weathervane") !== undefined,
       tree: this.landmark("tree") !== undefined,
-      smoke: this.night,
+      smoke: false,
       night: this.night,
     });
     this.place(reserved.house, "house", built, { target: { kind: "house" } });
@@ -406,7 +566,8 @@ class SceneBuilder {
 
   private workshop(resident: Resident): void {
     const creature = this.state.creatures[resident.slug];
-    if (creature === undefined) return;
+    const light = this.lights.get(resident.slug);
+    if (creature === undefined || !light) return;
     const reading = this.readings[resident.slug];
     const delivered = deliveredBy(this.state, creature.slug);
     const built = this.kit.workshop({
@@ -415,17 +576,11 @@ class SceneBuilder {
       walls: wallsAround(resident.door),
       door: resident.door,
       storeys: storeysFor(delivered),
-      lit: (reading?.lamps ?? 0) > 0 && creature.workshop.boardedAt === undefined,
-      loft: (reading?.lanterns ?? 0) > 0,
+      ...light,
       delivered,
       chores: creature.chores.length,
       notes: reading?.notes ?? 0,
-      gates: Math.min(
-        lanternLimit,
-        Object.values(this.state.gates).filter(
-          (gate) => gate.creature === creature.slug && gateOpen(gate, this.input.now),
-        ).length,
-      ),
+      gates: openGates(this.state, creature.slug, this.input.now),
       ivy: ivyOf(creature, this.input.now),
       boarded: creature.workshop.boardedAt !== undefined,
       night: this.night,
@@ -474,9 +629,10 @@ class SceneBuilder {
       }
       const built = this.kit.project({
         stage: stageFor(site.conversations ?? 1, site.trackedFiles),
+        daylight: !this.night,
         seed: seedOf(creature, this.alphabetical),
         order: resident.order,
-        lit: site.lit,
+        lit: site.lit && creature.workshop.boardedAt === undefined,
         name: lastPartOf(site.id),
         family: site.family,
       });
@@ -511,24 +667,36 @@ class SceneBuilder {
     return requests;
   }
 
-  private partnerships(): { a: Resident; b: Resident; grade: RoadGrade }[] {
+  private partnerships() {
     return (this.input.partnerships ?? []).flatMap((partnership) => {
       const [a, b] = partnership.between.map((slug) =>
         this.residents.find((resident) => resident.slug === slug),
       );
       if (a === undefined || b === undefined || a === b || partnership.grade === 0) return [];
-      return [{ a, b, grade: partnership.grade }];
+      return [{ a, b, grade: partnership.grade, deliveries: partnership.deliveries }];
     });
   }
 
   private figures(roads: RoadMap): void {
     const routes = roads.routes();
-    const firstRoad = new Map<Slug, Route>();
     this.partnerships().forEach((pair, index) => {
       const route = routes[this.residents.length + 1 + index];
       if (route === undefined) return;
-      if (!firstRoad.has(pair.a.slug)) firstRoad.set(pair.a.slug, route);
-      if (!firstRoad.has(pair.b.slug)) firstRoad.set(pair.b.slug, route);
+      for (const delivery of pair.deliveries ?? []) {
+        const [from, to] =
+          delivery.from === pair.a.slug ? ([pair.a, pair.b] as const) : ([pair.b, pair.a] as const);
+        this.transfers.push({
+          line: carrierLine(
+            this.state.creatures[from.slug]?.name ?? from.slug,
+            this.state.creatures[to.slug]?.name ?? to.slug,
+          ),
+          sent: delivery.sent,
+          ramp: identityRamp(from.identity),
+          from: cellCenter(from.cell.cx, from.cell.cz),
+          to: cellCenter(to.cell.cx, to.cell.cz),
+          path: from === pair.a ? route.points : [...route.points].reverse(),
+        });
+      }
     });
     this.residents.forEach((resident, index) => {
       const creature = this.state.creatures[resident.slug];
@@ -538,34 +706,56 @@ class SceneBuilder {
       const doing = this.doingOf(creature);
       const call = this.shared?.call(resident.slug);
       const figure = figureFor(creature.skin, creature.seed);
-      const parts = critterParts(
-        figure,
-        doing,
-        resident.order,
-        bearingOf(this.input, resident.slug),
-      );
+      const carrier = this.readings[resident.slug]?.carrier;
+      const parts = critterParts(figure, doing, resident.order, {
+        ...bearingOf(this.input, resident.slug),
+        pose: doing === "work" ? toolClip(carrier?.tool?.name) : undefined,
+      });
       const ramp = identityRamp(resident.identity);
       const toThePorch = routes[1 + index];
-      const route = firstRoad.get(resident.slug) ?? toThePorch;
-      if (call === undefined && doing === "walk" && route !== undefined) {
-        this.walkers.push({
-          what: "creature",
-          path: route.points,
-          phase: resident.order * walkerSpacing,
-          pace: walkerPace * mannerOf(this.input.temperaments?.[resident.slug]).road,
-          parts,
-          ramp,
-          target: { kind: "creature", creature: resident.slug },
-        });
-        return;
-      }
+      const pending = this.lights.get(resident.slug)?.pending;
       const home: Plot = {
         cell: resident.cell,
         ground,
         door: resident.door,
-        beside: besideTheDoor,
+        beside: doing === "idle" || pending ? besideTheDoor : atTheDoor,
+        ...(pending && { lamp: true }),
       };
+      if (call === undefined && doing === "walk" && toThePorch && carrier?.back) {
+        const sent = parseTs(carrier.back.at);
+        const pace = walkerPace * mannerOf(this.input.temperaments?.[resident.slug]).road;
+        const arrives = sent + Math.ceil(pathLength(toThePorch.points) / pace) * tickMs;
+        const from = arrives + settingDownMs;
+        this.walkers.push({
+          what: "creature",
+          sent,
+          arrives,
+          pace,
+          parts,
+          ramp,
+          path: toThePorch.points,
+          target: { kind: "creature", creature: resident.slug },
+          atDoor: {
+            slug: resident.slug,
+            order: resident.order,
+            home,
+            stands: this.porch ?? home,
+            road: toThePorch.points,
+            still: false,
+            ramp,
+            parts: critterParts(
+              figure,
+              "wait",
+              resident.order,
+              bearingOf(this.input, resident.slug),
+            ),
+            cue: { pose: "celebrate", from, until: from + celebrationMs, putDown: arrives },
+          },
+        });
+        return;
+      }
       this.cast.push({
+        cue: poseCue(doing, carrier),
         slug: resident.slug,
         order: resident.order,
         home,
@@ -582,13 +772,27 @@ class SceneBuilder {
   }
 
   private doingOf(creature: Creature): Doing {
-    const read = doingOf(this.state, creature.slug, this.readings[creature.slug], this.input.now);
+    const read = doingOf(
+      this.state,
+      creature.slug,
+      this.readings[creature.slug],
+      this.input.now,
+      this.input.lastActivity?.[creature.slug],
+    );
     if (read !== "idle" && read !== "nap") return read;
+    if (this.lights.get(creature.slug)?.lit) return "work";
+    if (this.input.porch?.quiet && read === "idle") return "nap";
     const chosen = this.input.stances?.[creature.slug];
     return chosen === undefined || chosen === "idle" ? read : chosen;
   }
 
   private finish(roads: RoadMap): BlockWorld {
+    const first = Math.min(
+      ...Object.values(this.state.creatures)
+        .map((c) => Date.parse(c.workshop.raisedAt))
+        .filter(Number.isFinite),
+    );
+    const roots = ivyDays.filter((days) => this.input.now - first >= days * day).length;
     const drafts = [...this.cells.values()];
     const seen = new Set<string>();
     for (const draft of drafts) {
@@ -600,12 +804,20 @@ class SceneBuilder {
       ] as const) {
         if (seen.has(`${i},${j}`)) continue;
         seen.add(`${i},${j}`);
-        if (roads.cornerGrade({ i, j }) !== 3) continue;
+        if (!roads.cornerGrade({ i, j })) continue;
         const center = cellCenter(draft.cx, draft.cz);
         this.place(draft, "road-lamp", this.kit.prop({ kind: "road-lamp", lit: this.night }), {
           at: { x: i * cellPitch - halfCell - center.x, z: j * cellPitch - halfCell - center.z },
         });
       }
+    }
+    for (const draft of drafts) {
+      const edges = roads.edgesOf(draft);
+      if (!draft.foot || (!edges.south && !edges.north)) continue;
+      const front = edges.south ? 1 : -1;
+      this.place(draft, "flowers", this.kit.prop({ kind: "flowers" }), {
+        at: { x: front * 19, z: front * 17 },
+      });
     }
     const cells: Cell[] = drafts.map((draft) => {
       const center = cellCenter(draft.cx, draft.cz);
@@ -614,6 +826,7 @@ class SceneBuilder {
           cx: draft.cx,
           cz: draft.cz,
           worn: draft.foot,
+          roots,
           roads: roads.edgesOf(draft),
           glow: this.pooled ? draft.glow : [],
           night: this.night,
@@ -634,9 +847,26 @@ class SceneBuilder {
       z0: Math.min(...zs) - halfCell,
       z1: Math.max(...zs) + halfCell,
     };
+    const skyline = skylineOf(land, this.raised);
+    const street = streetLayout(cells, land, skyline, this.kit.id);
     return {
       cells,
+      words: townWords(
+        this.state,
+        this.input,
+        this.residents,
+        this.readings,
+        (creature) => this.doingOf(creature),
+        this.bell(),
+        shelvesFilled(this.state),
+        houseMill(this.state),
+        this.night,
+      ),
+      street,
+      illumination: illuminate(cells, this.night),
+      roots,
       walkers: this.walkers,
+      transfers: this.transfers,
       cast: this.cast,
       bounds: {
         minX: land.x0,
@@ -831,9 +1061,10 @@ function ivyOf(creature: Creature, now: number): number {
   return ivyDays.filter((days) => age >= days).length;
 }
 
-function napping(state: HabitatState, slug: Slug, now: number): boolean {
+function napping(state: HabitatState, slug: Slug, now: number, lastActivity = -Infinity): boolean {
   const raised = state.creatures[slug]?.workshop.raisedAt;
   const latest = Math.max(
+    lastActivity,
     raised === undefined ? Number.NEGATIVE_INFINITY : parseTs(raised),
     ...threadsOf(state, slug).map((thread) => parseTs(thread.lastActivityAt)),
   );

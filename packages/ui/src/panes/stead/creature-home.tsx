@@ -1,4 +1,5 @@
 import { type JSX, onMount, Show } from "solid-js";
+import { OpeningNote } from "../../page/opening-note.tsx";
 import type { ShellSeams } from "../registry.ts";
 import { shellForStead } from "./home-scope.ts";
 
@@ -32,7 +33,7 @@ export function InCreatureHome(props: {
 export function HomeOpening(props: { readonly shell: ShellSeams; readonly class: string }) {
   return (
     <section class={props.class} data-native-activation>
-      <Show when={props.shell.steadHomeFailure} fallback={<p role="status">{homeOpeningLine}</p>}>
+      <Show when={props.shell.steadHomeFailure} fallback={<OpeningNote line={homeOpeningLine} />}>
         {(failure) => (
           <>
             <p role="status">{failure()}</p>

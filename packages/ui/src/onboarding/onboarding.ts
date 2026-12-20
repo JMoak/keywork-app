@@ -18,15 +18,21 @@ import {
   chooseModelLine,
   nameRefused,
   nameTaken,
+  noAnswerLine,
+  readFailedLine,
   readyLine,
   sealedEmptyLine,
   sealedOwnLine,
   sealedSharedLine,
+  setupFailedLine,
+  threadFailedLine,
   threadRefusedLine,
   threadWaitsLine,
+  workshopFailedLine,
   workshopRaisedLine,
   workshopRefusedLine,
 } from "./copy.ts";
+import { type Failure, failureOf } from "./failure.ts";
 import { introductionFrame } from "./introduction.ts";
 import {
   type CloudStanding,
@@ -41,6 +47,7 @@ import {
 } from "./models.ts";
 import { nameOf, plainNames, proposeNames, slugOf } from "./names.ts";
 import {
+  type CreatureMade,
   type CreatureOnTheStead,
   type CreatureRequest,
   conversationOf,
@@ -88,7 +95,7 @@ export type Phase =
 
 export type Next =
   | { readonly kind: "conversation"; readonly sessionId: string }
-  | { readonly kind: "connect" }
+  | { readonly kind: "connect"; readonly sessionId: string }
   | { readonly kind: "choose"; readonly sessionId: string; readonly models: readonly string[] }
   | { readonly kind: "nothing" };
 
@@ -109,6 +116,7 @@ export interface Made {
   readonly slug: string;
   readonly name: string;
   readonly lines: readonly string[];
+  readonly detail?: string | undefined;
   readonly next: Next;
 }
 
@@ -160,7 +168,7 @@ export interface OnboardingSeams {
   inject(sessionId: string, text: string, creature: string): Promise<unknown>;
   chooseModel?(sessionId: string, creature: string, reference: string): Promise<ModelChosen>;
   openThread(sessionId: string): void;
-  openConnect(): void;
+  openConnect(use: (reference: string) => Promise<void>): void;
   raising?(creature: string, onStage: (stage: RaiseStage) => void): () => void;
   readonly storage: OnboardingStorage | undefined;
   readonly skins?: readonly string[] | undefined;
@@ -174,7 +182,7 @@ export interface Onboarding {
   phase(): Phase;
   coat(): number | undefined;
   hatchling(): Hatchling | undefined;
-  trouble(): string | undefined;
+  trouble(): Failure | undefined;
   shakes(): number;
   choosing(): ModelsToChoose | undefined;
   begin(): Promise<void>;
@@ -245,7 +253,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
   const [skin, setSkin] = createSignal<string>();
   const [nameAt, setNameAt] = createSignal(0);
   const [typed, setTyped] = createSignal<string>();
-  const [trouble, setTrouble] = createSignal<string>();
+  const [trouble, setTrouble] = createSignal<Failure>();
   const [shakes, setShakes] = createSignal(0);
   const [narrowed, setNarrowed] = createSignal({ typed: "", at: 0 });
   let reach: Reach | undefined;
@@ -325,7 +333,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       });
       release();
     } catch (error) {
-      if (mine === reading) failReading(messageOf(error));
+      if (mine === reading) failReading(failureOf(error, readFailedLine));
     }
   };
 
@@ -343,7 +351,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     });
   };
 
-  const failReading = (reason: string): void => {
+  const failReading = (reason: Failure): void => {
     readingFailed = true;
     if (phase().kind !== "hatching") return;
     stopClock();
@@ -405,7 +413,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     });
   };
 
-  const refuse = (reason: string, shake: boolean): void => {
+  const refuse = (reason: Failure, shake: boolean): void => {
     batch(() => {
       setPhase({ kind: "meet" });
       setTrouble(reason);
@@ -418,7 +426,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     const chosen = hatchling();
     if (known === undefined || chosen === undefined) return;
     const name = nameOf(chosen.name);
-    if (name === undefined) refuse(nameRefused, true);
+    if (name === undefined) refuse({ line: nameRefused }, true);
     else void make({ ...chosen, name }, known);
   };
 
@@ -432,7 +440,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       if ("refused" in outcome) refuse(outcome.refused, outcome.taken);
       else settle(outcome);
     } catch (error) {
-      refuse(messageOf(error), false);
+      refuse(failureOf(error, noAnswerLine), false);
     }
   };
 
@@ -441,6 +449,25 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     const creature = creatureMadeOf(creation);
     if (creature === undefined) return refusalIn(creation, chosen.name);
     remember({ made: { slug: creature.slug, at: new Date(now()).toISOString() } });
+    try {
+      return await finishSetup(creature, chosen, known, notSealedBecause);
+    } catch (error) {
+      const failure = failureOf(error, setupFailedLine);
+      return {
+        ...creature,
+        lines: [failure.line],
+        detail: failure.detail,
+        next: { kind: "nothing" },
+      };
+    }
+  };
+
+  const finishSetup = async (
+    creature: CreatureMade,
+    chosen: Hatchling,
+    known: Proposals,
+    notSealedBecause: string | undefined,
+  ): Promise<Made> => {
     await wearCoat(creature.slug, chosen.coat);
     await seams.seat();
     const opened = await seams.client.readCreature(creature.slug);
@@ -449,6 +476,14 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       ? await sealedLineOf(opened)
       : workshopLine({ ...known, notSealedBecause });
     if (conversation === undefined) {
+      if (unexpectedAnswer(opened)) {
+        return {
+          ...creature,
+          lines: [threadFailedLine, workshop],
+          detail: refusalOf(opened),
+          next: { kind: "nothing" },
+        };
+      }
       const lines = [threadRefusedLine(refusalOf(opened)), workshop];
       return { ...creature, lines, next: { kind: "nothing" } };
     }
@@ -461,7 +496,8 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     if (introduction.kind !== "promised") {
       awaitIntroduction({ ...creature, session: conversation });
       const detail = introduction.kind === "waits" ? introduction.detail : undefined;
-      return { ...creature, lines: [threadWaitsLine(detail), workshop], next: { kind: "connect" } };
+      const next: Next = { kind: "connect", sessionId: conversation };
+      return { ...creature, lines: [threadWaitsLine(detail), workshop], next };
     }
     await introduce(creature, conversation);
     const next: Next = { kind: "conversation", sessionId: conversation };
@@ -549,7 +585,7 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       setPhase({ kind: "closed" });
       seams.openThread(asked.sessionId);
     } catch (error) {
-      if (phase() === current) setTrouble(messageOf(error));
+      if (phase() === current) setTrouble(failureOf(error, noAnswerLine));
     }
   };
 
@@ -562,11 +598,14 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     const models = refused.usable.length > 0 ? refused.usable : await offeredNow(asked.models);
     if (phase() !== standing) return;
     batch(() => {
-      setTrouble(refused.reason);
+      setTrouble({ line: refused.reason });
       setNarrowed({ typed: "", at: 0 });
       setPhase({
         kind: "made",
-        made: models.length > 0 ? { ...made, next: { ...asked, models } } : waitingForAModel(made),
+        made:
+          models.length > 0
+            ? { ...made, next: { ...asked, models } }
+            : waitingForAModel(made, asked.sessionId),
       });
     });
   };
@@ -577,10 +616,10 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
       () => listedBefore,
     );
 
-  const waitingForAModel = (made: Made): Made => ({
+  const waitingForAModel = (made: Made, sessionId: string): Made => ({
     ...made,
     lines: [threadWaitsLine(), ...made.lines.slice(1)],
-    next: { kind: "connect" },
+    next: { kind: "connect", sessionId },
   });
 
   const forgetIntroduction = (slug: string): void => {
@@ -595,17 +634,23 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
 
   const refusalIn = (creation: ServerReading, name: string): Refusal => {
     const sealing = sealingRefusalOf(creation);
+    if (sealing?.code === "sbx-failed" || (sealing === undefined && unexpectedAnswer(creation))) {
+      return {
+        refused: { line: workshopFailedLine(name), detail: refusalOf(creation) },
+        taken: false,
+      };
+    }
     if (
       creation.status !== nameTakenStatus ||
       (sealing?.code ?? "workshop-held") !== "workshop-held"
     ) {
       return {
-        refused: sealing === undefined ? refusalOf(creation) : refusalWords(sealing),
+        refused: { line: sealing === undefined ? refusalOf(creation) : refusalWords(sealing) },
         taken: false,
       };
     }
     setAside(name);
-    return { refused: nameTaken, taken: true };
+    return { refused: { line: nameTaken }, taken: true };
   };
 
   const setAside = (name: string): void => {
@@ -638,7 +683,25 @@ export function startOnboarding(seams: OnboardingSeams): Onboarding {
     setPhase({ kind: "closed" });
     if (!accepted) return;
     if (current.made.next.kind === "conversation") seams.openThread(current.made.next.sessionId);
-    else if (current.made.next.kind === "connect") seams.openConnect();
+    else if (current.made.next.kind === "connect") {
+      const { slug, name } = current.made;
+      const session = current.made.next.sessionId;
+      seams.openConnect(async (reference) => {
+        const chosen = await seams.chooseModel?.(session, slug, reference);
+        if (!chosen?.ok) throw new Error("model unavailable");
+        const held = rememberedOnboarding(seams.storage, storageKey).awaiting;
+        if (held === undefined || held.some((row) => row.session === session)) {
+          forgetIntroduction(slug);
+          try {
+            await introduce({ slug, name }, session);
+          } catch (cause) {
+            awaitIntroduction({ slug, name, session });
+            throw cause;
+          }
+        }
+        seams.openThread(session);
+      });
+    }
   };
 
   const dismiss = (): void => {
@@ -766,8 +829,14 @@ export function rememberOnboarding(
 }
 
 interface Refusal {
-  readonly refused: string;
+  readonly refused: Failure;
   readonly taken: boolean;
+}
+
+function unexpectedAnswer(reading: ServerReading): boolean {
+  if (reading.status >= 400 && reading.status < 500) return false;
+  const refusal = z.object({ refused: z.string() }).safeParse(reading.body);
+  return !refusal.success || refusal.data.refused === "failed";
 }
 
 const nothing: Cancel = () => undefined;
@@ -849,7 +918,3 @@ const recordSchema = z.object({
     .array(z.object({ slug: z.string(), name: z.string(), session: z.string() }))
     .optional(),
 });
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

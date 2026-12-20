@@ -44,6 +44,15 @@ export function arrivalOf<Change>(
   };
 }
 
+export function releaseArrival(arrival: Arrival<unknown> | undefined): void {
+  if (!arrival) return;
+  const { before, layers } = arrival;
+  for (const canvas of [before, layers.held, layers.mask, layers.glow]) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 export function arrived(arrival: Arrival<unknown>, now: number): boolean {
   return ringOver(arrival.ring, now - arrival.startedAt);
 }

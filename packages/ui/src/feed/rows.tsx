@@ -1,5 +1,6 @@
 import type { FeedItem } from "@keywork-app/protocol";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { DrawBoundary } from "../chrome/draw-boundary.tsx";
 import type { Rect } from "../layout/index.ts";
 import type { ShellSeams } from "../panes/registry.ts";
 import { reducedMotionActive, reducedMotionQuery, watchMedia } from "../panes/stead/painter.ts";
@@ -32,9 +33,11 @@ export interface FeedRowsProps {
 // order, with `onMore` told how many more there are whenever that changes.
 export function FeedRows(props: FeedRowsProps) {
   return (
-    <Show when={props.shell.feedItems} keyed>
-      {(feed) => <Rows {...props} feed={feed} />}
-    </Show>
+    <DrawBoundary part="The feed">
+      <Show when={props.shell.feedItems} keyed>
+        {(feed) => <Rows {...props} feed={feed} />}
+      </Show>
+    </DrawBoundary>
   );
 }
 

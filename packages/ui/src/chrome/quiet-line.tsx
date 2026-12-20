@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { KeyHint } from "./key-act.tsx";
 import { acceptLabel, type UpdateOffer, updateLine } from "./update-offer.ts";
 import "./quiet-line.css";
 
@@ -33,16 +34,16 @@ export function QuietLine(props: QuietLineProps) {
         )}
       </Show>
       <span class="kw-quiet-moment" role="status">
-        <Show when={props.chain}>{(hint) => <span class="kw-quiet-key">{hint()}</span>}</Show>
+        <Show when={props.chain}>{(hint) => <KeyHint class="kw-quiet-key">{hint()}</KeyHint>}</Show>
         <Show when={props.chain === undefined ? props.leader : undefined}>
           {(leader) => (
             <>
-              <kbd class="kw-quiet-key">{leader()} …</kbd>
+              <KeyHint class="kw-quiet-key">{leader()} …</KeyHint>
               <span class="kw-quiet-legend">
                 <For each={props.legend ?? []}>
                   {(entry) => (
                     <span>
-                      <kbd>{entry.key}</kbd> {entry.word}
+                      <KeyHint>{entry.key}</KeyHint> {entry.word}
                     </span>
                   )}
                 </For>
@@ -63,7 +64,7 @@ export function QuietLine(props: QuietLineProps) {
           <span class="kw-quiet-update">
             {updateLine(update(), props.update?.accepted() === true)}
             <Show when={update().reviewRequired !== true && props.update?.accepted() !== true}>
-              <button type="button" onClick={() => props.update?.accept()}>
+              <button type="button" class="kw-quiet-button" onClick={() => props.update?.accept()}>
                 {acceptLabel}
               </button>
             </Show>

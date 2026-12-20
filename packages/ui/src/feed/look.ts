@@ -7,6 +7,7 @@ import {
 } from "@keywork-app/protocol";
 import { reasonOffers, takeBackOffer } from "../page/ask-card-why.ts";
 import type { FeedAnswer } from "./acts.ts";
+import { asksToRun } from "./commands.ts";
 import { needsHim } from "./order.ts";
 
 // An item is drawn in two forms: a two-line card where the feed has a column of its own, and a
@@ -62,7 +63,7 @@ export const feedLook = {
   titleInk: "quiet-beside-a-line" as TitleInk,
   plates: "when-pointed" as Plates,
   rowReady: "dim-words" as RowReady,
-  rowKeys: "bare" as RowKeys,
+  rowKeys: "outlined" as RowKeys,
   rowNeedsLine: "full" as RowNeedsLine,
   // How far apart rows stand: 4 while they stand bare; 2 suited rows that each stood on a plate.
   // The small stead sizes its rows by it.
@@ -72,7 +73,7 @@ export const feedLook = {
   seenAfterMs: 1_000,
   seenWhenShown: 0.6,
   clockEveryMs: 20_000,
-  historyShownAtMost: 60,
+  historyPageSize: 60,
 } as const;
 
 export const stateWords: Readonly<Record<FeedState, string>> = {
@@ -86,6 +87,10 @@ export const stateWords: Readonly<Record<FeedState, string>> = {
 
 export const feedCopy = {
   feed: "Feed",
+  aMoment: "a moment",
+  openForCommand: "Open to see the full command.",
+  commandMissing: "Full command unavailable. Open the request.",
+  requestChanged: "The request changed. No answer was sent.",
   empty: "Nothing here yet. What your creatures do shows here.",
   stale: "stale",
   staleMeans: "no sign of life for ten minutes",
@@ -95,7 +100,14 @@ export const feedCopy = {
   unquiet: "unquiet",
   putAway: "put away",
   history: "History",
-  walkHint: "j k walk · enter opens · q quiets · x puts away · u undoes a take-in · esc returns",
+  walkHint: [
+    ["walk", "j", "k"],
+    ["opens", "enter"],
+    ["quiets", "q"],
+    ["puts away", "x"],
+    ["undoes", "u"],
+    ["returns", "esc"],
+  ],
   whyPrompt: "why?",
 } as const;
 
@@ -107,16 +119,25 @@ export function moreLine(count: number): string {
   return `+${count} more`;
 }
 
+export function olderLine(remaining: number): string {
+  const next = Math.min(feedLook.historyPageSize, remaining);
+  return next === remaining ? `show ${next} older` : `show ${next} of ${remaining} older`;
+}
+
 export function foldedLine(count: number): string {
   return `and ${count} older, kept as a count`;
 }
 
-export function historyLine(count: number): string {
-  return `${feedCopy.history} · ${count}`;
+function historyCount(total: number, remaining: number): string {
+  return remaining > 0 ? `${total - remaining} of ${total}` : String(total);
 }
 
-export function foldLabel(count: number, open: boolean): string {
-  return `${feedCopy.history}, ${count} put away, ${open ? "shown" : "hidden"}`;
+export function historyLine(count: number, remaining = 0): string {
+  return `${feedCopy.history} · ${historyCount(count, remaining)}`;
+}
+
+export function foldLabel(count: number, open: boolean, remaining = 0): string {
+  return `${feedCopy.history}, ${historyCount(count, remaining)} put away, ${open ? "shown" : "hidden"}`;
 }
 
 // How long ago it last changed, as short as a glance needs.
@@ -216,20 +237,29 @@ export interface AnswerKey {
   readonly gives: FeedAnswer | "back";
 }
 
-export function answerKeysOf(item: FeedItem, askingWhy: boolean): readonly AnswerKey[] {
+export function answerKeysOf(
+  item: FeedItem,
+  askingWhy: boolean,
+  command?: string | null,
+): readonly AnswerKey[] {
   const needs = needsHim(item) ? item.needs : null;
   if (needs === null) return [];
   switch (needs.kind) {
     case "ask":
-      return askingWhy ? whyKeys : askKeysFor(needs.tool);
+      if (asksToRun(item) && !command) return [];
+      return askKeysFor(needs.callId, needs.tool, askingWhy);
     case "question":
       return needs.choices.map((choice, at) => ({
         key: String(at + 1),
         label: choice.label,
-        gives: { kind: "choice", choice: choice.id as PromiseChoiceId },
+        gives: {
+          kind: "choice",
+          questionId: needs.questionId,
+          choice: choice.id as PromiseChoiceId,
+        },
       }));
     case "grants":
-      return [{ key: "a", label: "accept", gives: { kind: "accept" } }];
+      return [{ key: "a", label: "accept", gives: { kind: "accept", routineId: needs.routineId } }];
     default:
       return [];
   }
@@ -254,25 +284,28 @@ export function placeOf(item: FeedItem): string | undefined {
   return item.directory.replaceAll("\\", "/").replace(/\/+$/, "").split("/").at(-1) || undefined;
 }
 
-const askOnce: AnswerKey = { key: "y", label: "once", gives: { kind: "ask", pick: "approve" } };
-const askSession: AnswerKey = {
-  key: "s",
-  label: "session",
-  gives: { kind: "ask", pick: "session" },
-};
-const askDeny: AnswerKey = { key: "n", label: "deny", gives: { kind: "ask", pick: "deny" } };
-
-function askKeysFor(tool: string): readonly AnswerKey[] {
-  return onceOnlyTools.has(tool) ? [askOnce, askDeny] : [askOnce, askSession, askDeny];
+function askKeysFor(callId: string, tool: string, askingWhy: boolean): readonly AnswerKey[] {
+  if (askingWhy)
+    return [
+      ...reasonOffers.map(
+        (offer): AnswerKey => ({
+          key: offer.key,
+          label: offer.label,
+          gives: { kind: "ask", callId, pick: "deny", reason: offer.reason },
+        }),
+      ),
+      { key: takeBackOffer.key, label: takeBackOffer.label, gives: "back" },
+    ];
+  const once: AnswerKey = {
+    key: "y",
+    label: "once",
+    gives: { kind: "ask", callId, pick: "approve" },
+  };
+  const session: AnswerKey = {
+    key: "s",
+    label: "session",
+    gives: { kind: "ask", callId, pick: "session" },
+  };
+  const deny: AnswerKey = { key: "n", label: "deny", gives: { kind: "ask", callId, pick: "deny" } };
+  return onceOnlyTools.has(tool) ? [once, deny] : [once, session, deny];
 }
-
-const whyKeys: readonly AnswerKey[] = [
-  ...reasonOffers.map(
-    (offer): AnswerKey => ({
-      key: offer.key,
-      label: offer.label,
-      gives: { kind: "ask", pick: "deny", reason: offer.reason },
-    }),
-  ),
-  { key: takeBackOffer.key, label: takeBackOffer.label, gives: "back" },
-];

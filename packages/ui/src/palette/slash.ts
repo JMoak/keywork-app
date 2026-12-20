@@ -16,6 +16,7 @@ export type Suggestion =
       readonly kind: "value";
       readonly command: CommandSpec;
       readonly value: string;
+      readonly label?: string | undefined;
       readonly description: string | undefined;
     };
 
@@ -107,7 +108,11 @@ function argumentSuggestions(
   const exactFirst = (choice: ArgumentChoice): number =>
     choice.value.toLowerCase() === wanted ? 0 : 1;
   const choices = (command.argument?.choices?.() ?? [])
-    .filter((choice) => choice.value.toLowerCase().startsWith(wanted))
+    .filter(
+      (choice) =>
+        choice.value.toLowerCase().startsWith(wanted) ||
+        choice.label?.toLowerCase().startsWith(wanted),
+    )
     .sort((left, right) => exactFirst(left) - exactFirst(right))
     .slice(0, limit);
   return choices.length === 0
@@ -116,6 +121,7 @@ function argumentSuggestions(
         kind: "value",
         command,
         value: choice.value,
+        label: choice.label,
         description: choice.description,
       }));
 }

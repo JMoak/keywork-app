@@ -1,13 +1,25 @@
-import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ServerRefusal } from "@keywork-app/client";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostPort } from "../host/port.ts";
 import type { ShellSeams } from "../panes/registry.ts";
 import { reducedMotionQuery } from "../panes/stead/painter.ts";
 import { inertFeed, inertTrust } from "../shell/trust-testing.ts";
+import { applyTheme, themeNamed } from "../theme/index.ts";
 import { createOnboardingController } from "./controller.ts";
 import { nextCoat, nextLook } from "./copy.ts";
-import { at, creatureMade, creatureOpened, localModels, noWorkshops } from "./fixtures.ts";
+import {
+  at,
+  creatureMade,
+  creatureOpened,
+  localModels,
+  noModels,
+  noWorkshops,
+} from "./fixtures.ts";
 import { OnboardingOnTheStead } from "./index.tsx";
+import { introduceThoseAwaiting } from "./introductions.ts";
 import { proposeNames } from "./names.ts";
 import { freeCoat, type OnboardingSeams, proposedTemperament, seedForCoat } from "./onboarding.ts";
 import type { CreatureRequest, OnboardingClient } from "./requests.ts";
@@ -21,10 +33,71 @@ const hatchFrames = ["crack", "split", "glow", "open"];
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("the hatching stage", () => {
+  it("gives a requested hatch the whole ground and restores each seat on Escape and not now", () => {
+    const controller = createOnboardingController();
+    const { container } = render(() => (
+      <div class="kw-workspace" data-front="ground">
+        <style>{readFileSync(join(import.meta.dirname, "onboarding.css"), "utf8")}</style>
+        <div class="kw-slot" data-seat="ground">
+          <section class="kw-stead" data-ground>
+            <OnboardingOnTheStead
+              shell={emptyStead()}
+              controller={controller}
+              storage={memoryStorage()}
+            />
+          </section>
+        </div>
+        <div class="kw-slot" data-seat="conversation" />
+        <div class="kw-slot" data-seat="beside" />
+        <div class="kw-hub-tabs" />
+        <div class="kw-feed-column" />
+        <div class="kw-ground-rows" />
+      </div>
+    ));
+    const checkSeats = (hidden: boolean) => {
+      // Happy DOM caches :has() on ancestors after a descendant is removed.
+      const frame = container.cloneNode(true) as HTMLElement;
+      document.body.append(frame);
+      try {
+        const covered = frame.querySelectorAll(".kw-workspace > div:not([data-seat=ground])");
+        expect(covered).toHaveLength(5);
+        for (const seat of covered) expect(getComputedStyle(seat).display === "none").toBe(hidden);
+      } finally {
+        frame.remove();
+      }
+    };
+    for (const leave of ["key", "pointer"]) {
+      controller.request();
+      const egg = screen.getByRole("button", { name: "an egg" });
+      checkSeats(true);
+      if (leave === "key") press(egg, "Escape");
+      else fireEvent.click(screen.getByRole("button", { name: "esc not now" }));
+      expect(egg.isConnected).toBe(false);
+      checkSeats(false);
+    }
+  });
+
+  it("offers the bound hatch action after not now, including on the next visit", async () => {
+    const storage = memoryStorage();
+    const visit = () =>
+      render(() => <OnboardingOnTheStead automatic shell={emptyStead()} storage={storage} />);
+    const name = "No creature yet · make one with leader 1";
+    visit();
+    const egg = await screen.findByRole("button", { name: "an egg" });
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    press(egg, "Escape");
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    cleanup();
+    visit();
+    fireEvent.click(await screen.findByRole("button", { name }));
+    expect(screen.getByRole("button", { name: "an egg" })).toBe(document.activeElement);
+  });
+
   it("on a fresh stage, hatching and then enter makes exactly one creature with the proposed name, the hatched look, the coat, and the proposed workshop and model policy", async () => {
     const stage = await staged();
     press(stage.root, "Enter");
@@ -44,6 +117,74 @@ describe("the hatching stage", () => {
       },
     ]);
     expect(stage.patched).toEqual([[proposedName.toLowerCase(), seedForCoat(freeCoat([]))]]);
+  });
+
+  it("hands a waiting introduction to model setup and opens the same conversation once", async () => {
+    const chooseModel = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValue({ ok: true });
+    const inject = vi.fn();
+    const openThread = vi.fn();
+    const stage = await staged({
+      models: Promise.resolve(noModels),
+      chooseModel,
+      inject,
+      openThread,
+    });
+    press(stage.root, "Enter");
+    await settle();
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    pressOn(stage.root, "enter connects a model");
+    expect(stage.controller.connection()?.workspace).toBe(workspace);
+    const use = stage.controller.connection()?.use;
+    if (!use) throw new Error("missing model setup");
+    await expect(use("saved/first")).rejects.toThrow();
+    expect(inject).not.toHaveBeenCalled();
+    await use("saved/model/name");
+    expect(chooseModel).toHaveBeenLastCalledWith(
+      "s-conv",
+      proposedName.toLowerCase(),
+      "saved/model/name",
+    );
+    expect(inject).toHaveBeenCalledOnce();
+    expect(openThread).toHaveBeenCalledWith("s-conv");
+    expect(stage.created).toHaveLength(1);
+  });
+
+  it("doesn’t introduce twice if a connection refresh answered while setup was open", async () => {
+    const storage = memoryStorage();
+    const inject = vi.fn();
+    const stage = await staged({
+      storage,
+      models: Promise.resolve(noModels),
+      chooseModel: async () => ({ ok: true }),
+      inject,
+    });
+    press(stage.root, "Enter");
+    await settle();
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    press(stage.root, "Enter");
+    const use = stage.controller.connection()?.use;
+    if (!use) throw new Error("missing model setup");
+    await introduceThoseAwaiting({
+      storage,
+      workspace,
+      feed: inertFeed(),
+      models: async () => ({
+        generatedAt: at,
+        nodes: [],
+        conversation: { provider: "saved", model: "second", mode: "tools" },
+      }),
+      cloud: () => ({ kind: "unknown" }),
+      inject,
+      open: vi.fn(),
+    });
+    expect(inject).toHaveBeenCalledOnce();
+    await use("saved/second");
+    expect(inject).toHaveBeenCalledOnce();
   });
 
   it("enter pressed before the proposals are ready makes nothing until they are, and exactly one creature after", async () => {
@@ -102,6 +243,52 @@ describe("the hatching stage", () => {
     expect(byPointer.patched[0]?.[1]).not.toBe(seedForCoat(freeCoat([])));
   });
 
+  it("leaves movement, Tab and Escape to an edited name while Enter still keeps it", async () => {
+    const stage = await staged();
+    press(stage.root, "Enter");
+    await settle();
+    const field = nameFieldOf(stage.root);
+    press(field, "Tab");
+    expect(field.value).not.toBe(proposedName);
+    const before = stage.controller.active()?.hatchling();
+    fireEvent.input(field, { target: { value: "Juniper" } });
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab", "Escape"]) {
+      expect(fireEvent.keyDown(field, { key })).toBe(true);
+      expect(stage.controller.active()?.hatchling()).toEqual({ ...before, name: "Juniper" });
+    }
+    expect(fireEvent.keyDown(field, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(field.value).toBe("Juniper");
+    expect(field.closest("[data-keys-owned]")).toBe(stage.root);
+    expect(screen.getByRole("button", { name: "not now" }).tabIndex).toBe(0);
+    expect(stage.root.textContent).not.toContain("tab another name");
+    press(field, "Enter");
+    await settle();
+    expect(stage.created).toHaveLength(1);
+    expect(stage.created[0]).toMatchObject({ name: "Juniper", skin: before?.skin });
+  });
+
+  it("names the painted coats and announces an arrow change while focus stays in the name", async () => {
+    const stage = await staged();
+    press(stage.root, "Enter");
+    await settle();
+    expect(screen.getAllByRole("radio").map((swatch) => swatch.getAttribute("aria-label"))).toEqual(
+      ["violet", "blue", "cyan", "teal", "green", "orange", "pink", "yellow"],
+    );
+    const field = nameFieldOf(stage.root);
+    press(field, "ArrowUp");
+    expect(document.activeElement).toBe(field);
+    expect(screen.getByRole("status").textContent).toContain(" · blue");
+    cleanup();
+
+    const other = await staged();
+    const theme = themeNamed("gruvbox-dark");
+    if (theme === undefined) throw new Error("missing gruvbox-dark");
+    applyTheme(theme, other.root);
+    press(other.root, "Enter");
+    await settle();
+    expect(screen.getByRole("radio", { checked: true }).getAttribute("aria-label")).toBe("orange");
+  });
+
   it("hatches it bare and says why when the node offers sealing and the engine then refuses it", async () => {
     const stage = await staged({
       substrates: {
@@ -125,6 +312,78 @@ describe("the hatching stage", () => {
     expect(stage.root.textContent).toContain(
       "no sandbox was set up (Docker Sandboxes is not installed on this computer; on Windows, turn on Windows Hypervisor Platform before installing it) · its commands run directly on this computer",
     );
+  });
+
+  it("keeps the choices on a failed raise and leaves the exception under details", async () => {
+    const detail = "ENOENT: missing workshop file";
+    const stage = await staged({
+      create: async () => ({ status: 502, body: { refused: "failed", error: detail } }),
+    });
+    press(stage.root, "Enter");
+    await settle();
+    const field = nameFieldOf(stage.root);
+    fireEvent.input(field, { target: { value: "Rook" } });
+    for (const key of ["ArrowRight", "ArrowUp", "Enter"]) press(field, key);
+    await settle();
+    expect(field.value).toBe("Rook");
+    expect(stage.root.querySelector('[role="status"]')?.textContent).toBe(
+      "Rook's workshop could not be built",
+    );
+    const fold = stage.root.querySelector("details");
+    expect(fold?.open).toBe(false);
+    expect(fold?.textContent).toContain(detail);
+    fireEvent.keyDown(field, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(fold?.querySelector("summary"));
+    press(document.activeElement as Element, "Tab");
+    expect(document.activeElement).toBe(field);
+    press(field, "Enter");
+    await settle();
+    expect(stage.created).toHaveLength(2);
+    expect(stage.created[1]).toEqual(stage.created[0]);
+    pressOn(stage.root, "not now");
+    expect(stage.root.isConnected).toBe(false);
+  });
+
+  it("offers a retry when the stead cannot be read and keeps engine refusals in view", async () => {
+    const readModels = vi
+      .fn<OnboardingClient["models"]>()
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValue(localModels);
+    const stage = await staged({
+      readModels,
+      create: async () => {
+        throw new ServerRefusal(403, "this workspace needs trust");
+      },
+    });
+    press(stage.root, "Enter");
+    await settle();
+    const status = () => stage.root.querySelector('[role="status"]')?.textContent;
+    expect(status()).toBe("the stead could not be read");
+    expect(stage.root.querySelector("details")?.textContent).toContain("fetch failed");
+    pressOn(stage.root, "enter tries again");
+    await settle();
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    expect(status()).toBe("this workspace needs trust");
+    expect(stage.root.querySelector("details")).toBeNull();
+  });
+
+  it("does not offer to create the creature twice if opening its conversation fails", async () => {
+    const stage = await staged({
+      read: async () => {
+        throw new Error("fetch failed");
+      },
+    });
+    press(stage.root, "Enter");
+    await settle();
+    press(nameFieldOf(stage.root), "Enter");
+    await settle();
+    expect(stage.root.querySelector("details")?.textContent).toContain("fetch failed");
+    expect(stage.root.querySelector('[role="status"]')?.textContent).toContain("it was made");
+    pressOn(stage.root, "enter closes");
+    expect(stage.created).toHaveLength(1);
+    expect(stage.root.isConnected).toBe(false);
   });
 
   it("says each stage of a sealed workshop's raise under the name, and stops following once it is made", async () => {
@@ -182,6 +441,22 @@ describe("the hatching stage", () => {
     expect(stopped).toBe(true);
     expect(raisingLine()).toBeUndefined();
     expect(stage.created.map((request) => request.substrate)).toEqual(["sbx"]);
+  });
+
+  it("counts a slow creation even before the first workshop update, then clears the count", async () => {
+    const made = deferred<ServerReading>();
+    const stage = await staged({ create: () => made.promise });
+    press(stage.root, "Enter");
+    await settle();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    press(nameFieldOf(stage.root), "Enter");
+    const elapsed = () => stage.root.querySelector(".kw-open-waited");
+    expect(elapsed()).toBeNull();
+    vi.advanceTimersByTime(4000);
+    expect(elapsed()?.textContent).toBe("· 4s");
+    made.resolve(creatureMade());
+    await settle();
+    expect(elapsed()).toBeNull();
   });
 });
 
@@ -243,6 +518,13 @@ describe("what the hatch says a sealed workshop holds", () => {
 });
 
 interface Answers {
+  readonly storage?: OnboardingSeams["storage"];
+  readonly chooseModel?: OnboardingSeams["chooseModel"];
+  readonly inject?: OnboardingSeams["inject"];
+  readonly openThread?: OnboardingSeams["openThread"];
+  readonly readModels?: OnboardingClient["models"];
+  readonly create?: OnboardingClient["createCreature"];
+  readonly read?: OnboardingClient["readCreature"];
   readonly models?: Promise<ServerReading>;
   readonly substrates?: ServerReading;
   readonly sealingRefused?: string;
@@ -253,6 +535,7 @@ interface Answers {
 }
 
 interface Staged {
+  readonly controller: ReturnType<typeof createOnboardingController>;
   readonly root: HTMLElement;
   readonly created: CreatureRequest[];
   readonly patched: [string, number][];
@@ -265,13 +548,14 @@ async function staged(answers: Answers = {}): Promise<Staged> {
   const workshopsRead: string[] = [];
   const client: OnboardingClient = {
     workshops: async () => noWorkshops,
-    models: () => answers.models ?? Promise.resolve(localModels),
+    models: answers.readModels ?? (() => answers.models ?? Promise.resolve(localModels)),
     creatures: async () => ({ status: 200, body: { creatures: [] } }),
     ...(answers.substrates !== undefined && {
       substrates: async () => answers.substrates as ServerReading,
     }),
     createCreature: async (request) => {
       created.push(request);
+      if (answers.create) return answers.create(request);
       if (request.substrate === "sbx" && answers.sealingRefused !== undefined) {
         return {
           status: 503,
@@ -291,6 +575,7 @@ async function staged(answers: Answers = {}): Promise<Staged> {
       throw new Error("the stage raises the workshop through POST /creatures, never apart");
     },
     readCreature: async (slug) => {
+      if (answers.read) return answers.read(slug);
       const opened = creatureOpened("s-conv", slug);
       return answers.workshopRead === undefined
         ? opened
@@ -308,21 +593,28 @@ async function staged(answers: Answers = {}): Promise<Staged> {
     workspace,
     cloud: () => ({ kind: "unknown" }),
     seat: async () => undefined,
-    inject: async () => "started",
-    openThread: () => undefined,
-    openConnect: () => undefined,
+    inject: answers.inject ?? (async () => "started"),
+    openThread: answers.openThread ?? (() => undefined),
+    ...(answers.chooseModel && { chooseModel: answers.chooseModel }),
     now: () => Date.parse(at),
     random: () => 0.99,
     after: "after" in answers ? answers.after : atOnce,
     ...(answers.raising !== undefined && { raising: answers.raising }),
   };
+  const controller = createOnboardingController();
+  const shell = { ...emptyStead(), onboarding: controller };
   const { container } = render(() => (
-    <OnboardingOnTheStead automatic shell={emptyStead()} storage={memoryStorage()} seams={seams} />
+    <OnboardingOnTheStead
+      automatic
+      shell={shell}
+      storage={answers.storage ?? memoryStorage()}
+      seams={seams}
+    />
   ));
   await settle();
   const root = container.querySelector<HTMLElement>(".kw-hatch");
   if (root === null) throw new Error("the stage did not open on an empty stead");
-  return { root, created, patched, workshopsRead };
+  return { root, created, patched, workshopsRead, controller };
 }
 
 function atOnce(_ms: number, run: () => void): () => void {
@@ -332,6 +624,8 @@ function atOnce(_ms: number, run: () => void): () => void {
 
 function emptyStead(): ShellSeams {
   return {
+    steadHome: {},
+    keys: { chord: () => "leader 1" },
     onboarding: createOnboardingController(),
     trust: inertTrust(),
     feed: inertFeed(),

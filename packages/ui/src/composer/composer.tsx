@@ -194,11 +194,26 @@ export function Composer(props: ComposerProps) {
           onKeyDown={onKeyDown}
         />
         <div class="kw-composer-tools" data-native-activation>
+          <Show when={props.busy}>
+            <button
+              type="button"
+              class="kw-quiet-button kw-composer-stop"
+              title="stop work (esc)"
+              aria-keyshortcuts="Escape"
+              onClick={() => {
+                if (!props.busy) return;
+                field?.focus();
+                props.onInterrupt();
+              }}
+            >
+              stop
+            </button>
+          </Show>
           <Show when={props.onCommands}>
             {(open) => (
               <button
                 type="button"
-                class="kw-composer-commands"
+                class="kw-quiet-button kw-composer-commands"
                 aria-label="commands"
                 aria-haspopup="dialog"
                 title="open commands"
@@ -224,7 +239,7 @@ export function Composer(props: ComposerProps) {
           </Show>
           <button
             type="button"
-            class="kw-composer-send"
+            class="kw-quiet-button kw-composer-send"
             aria-label={sendLabel()}
             title={`${sendLabel()} (enter)`}
             disabled={draft().trim() === "" || (props.hold !== undefined && !runningCommand())}

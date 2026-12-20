@@ -15,6 +15,8 @@ export interface FaultSeams {
 }
 
 export interface MainFaults {
+  log(kind: string, cause: unknown): void;
+  report(kind: string, cause: unknown): void;
   standing(): MainFault | undefined;
   putAway(): void;
 }
@@ -24,10 +26,15 @@ export const faultLogName = "errors.log";
 export function catchMainFaults(seams: FaultSeams): MainFaults {
   let standing: MainFault | undefined;
 
-  const caught = (kind: string, cause: unknown): void => {
+  const log = (kind: string, cause: unknown) => {
     const at = new Date(seams.now()).toISOString();
     const logPath = attempted(seams.logPath) ?? "";
     attempted(() => seams.append(logPath, `${at} ${kind}\n${detailOf(cause)}\n\n`));
+    return { at, logPath };
+  };
+
+  const caught = (kind: string, cause: unknown): void => {
+    const { at, logPath } = log(kind, cause);
     standing = { at, message: oneLine(cause), logPath, count: (standing?.count ?? 0) + 1 };
     const told = standing;
     attempted(() => seams.tell(told));
@@ -37,6 +44,8 @@ export function catchMainFaults(seams: FaultSeams): MainFaults {
   seams.on("unhandledRejection", (cause) => caught("unhandled rejection", cause));
 
   return {
+    log,
+    report: caught,
     standing: () => standing,
     putAway: () => {
       standing = undefined;

@@ -42,12 +42,14 @@ test("town uses live slugs and newest visible state while keeping the exact feed
     "Check this ",
     "1",
     "8",
+    "0",
     key,
     "pip",
     "At home",
     "",
     "-1",
     "0",
+    "1",
   ]);
 });
 
@@ -94,15 +96,21 @@ test("each sample resident opens its own conversation and delivery with a shared
     if (!town || !roster) throw new Error("Expected town and chat");
     expect(town[2]).toBe("3");
     for (const [index, name] of ["Pip", "Moss", "Osk"].entries()) {
-      expect(town[3 + 6 * index]).toBe(roster[3 + 2 * index]);
-      expect(town[4 + 6 * index]).toBe(name);
-      expect(town[7 + 6 * index]).toBe(String(index));
-      expect(town[8 + 6 * index]).toBe(String([7, 6, 2][index]));
+      expect(town[3 + 7 * index]).toBe(roster[3 + 2 * index]);
+      expect(town[4 + 7 * index]).toBe(name);
+      expect(town[7 + 7 * index]).toBe(String(index));
+      expect(town[8 + 7 * index]).toBe(String([7, 6, 2][index]));
+      expect(town[9 + 7 * index]).toBe(String([7, 3, 0][index]));
       channel.receive(`talk-pick 1 ${index + 1} ${index}`);
       expect(lines.at(-1)).not.toContain("earlier message");
       const hex = Buffer.from(`earlier message for ${name}`).toString("hex");
       channel.receive(`talk-send 1 ${index + 1} 1 ${hex}`);
-      expect(lines.at(-1)).toContain(`earlier message for ${name}\x1f\x1f${name}\x1f`);
+      expect(lines.at(-1)).toBe(`replied\t1\t${index + 1}`);
+      const chat = lines.at(-2)?.split("\t");
+      expect(chat?.slice(0, 4)).toEqual(["chat", "1", String(index + 1), "1"]);
+      expect(chat?.slice(4, 7)).toEqual([name, "3", "assistant"]);
+      expect(chat?.slice(8, 11)).toEqual(["user", `earlier message for ${name}`, "assistant"]);
+      expect(chat?.[11]).toBeTruthy();
     }
     channel.receive("talk-pick 1 4 0");
     expect(lines.at(-1)).toContain("earlier message for Pip");

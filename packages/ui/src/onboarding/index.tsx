@@ -1,8 +1,10 @@
 import type { CreatureSummary, SessionSummary } from "@keywork-app/protocol";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { KeyAct } from "../chrome/key-act.tsx";
 import type { AppAction } from "../keys/actions.ts";
 import { setTalkingModel } from "../panes/conversation/refused.ts";
 import type { ShellSeams } from "../panes/registry.ts";
+import { emptyStateLine } from "../panes/stead/copy.ts";
 import { workshopChangeOf, workshopRaiseOf } from "../panes/workshop/port.ts";
 import { creaturesListed } from "../shell/first-frame.ts";
 import { createOnboardingController, type OnboardingController } from "./controller.ts";
@@ -50,6 +52,7 @@ export function cloudStandingOf(rows: readonly SessionSummary[]): CloudStanding 
 export function onboardingSeamsOf(
   shell: ShellSeams,
   storage: OnboardingStorage | undefined,
+  controller = shell.onboarding,
 ): OnboardingSeams {
   return {
     client: onboardingClientFor(shell.host, shell.workspace),
@@ -66,7 +69,7 @@ export function onboardingSeamsOf(
         reference,
       ),
     openThread: (sessionId) => shell.sessions.openSession(sessionId),
-    openConnect: () => shell.openPane({ kind: "terminal", mode: "bridge", verb: "connect" }),
+    openConnect: (use) => controller?.connect(shell.workspace, use),
     raising: (creature, onStage) =>
       shell.feed.subscribe((batch) => {
         for (const envelope of batch) {
@@ -93,7 +96,7 @@ export function OnboardingOnTheStead(props: OnboardingOnTheSteadProps) {
   const controller = props.controller ?? props.shell.onboarding ?? createOnboardingController();
   const storage = props.storage ?? localStorageOrNone();
   const onboarding = startOnboarding({
-    ...onboardingSeamsOf(props.shell, storage),
+    ...onboardingSeamsOf(props.shell, storage, controller),
     ...props.seams,
   });
   const listed = props.automatic ? createCreatureListing(props.shell) : () => undefined;
@@ -113,6 +116,11 @@ export function OnboardingOnTheStead(props: OnboardingOnTheSteadProps) {
     if (stagedElsewhere()) return false;
     return controller.requested() || (kind !== "closed" && (hatched(kind) || wanted()));
   });
+  const emptyHome = (): boolean =>
+    props.shell.steadHome !== undefined &&
+    props.shell.trust.state().kind === "trusted" &&
+    listed()?.length === 0 &&
+    controller.active() === undefined;
   createEffect(
     on(
       () => onboarding.phase().kind,
@@ -125,7 +133,19 @@ export function OnboardingOnTheStead(props: OnboardingOnTheSteadProps) {
     if (showing()) onCleanup(controller.bind(onboarding));
   });
   return (
-    <Show when={showing()}>
+    <Show
+      when={showing()}
+      fallback={
+        <Show when={emptyHome()}>
+          <p class="kw-ov-line" data-native-activation>
+            <KeyAct
+              label={emptyStateLine(props.shell.keys.chord(onboardingActionId))}
+              onPress={controller.request}
+            />
+          </p>
+        </Show>
+      }
+    >
       <HatchStage onboarding={onboarding} controller={controller} random={props.seams?.random} />
     </Show>
   );

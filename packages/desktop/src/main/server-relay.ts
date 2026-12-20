@@ -1,4 +1,5 @@
 import type { ServerTicket } from "@keywork-app/client";
+import { z } from "zod";
 import type { RelayEnd, RelayHead, RelayRequest } from "../shared/channels.ts";
 
 export interface RelaySeams {
@@ -13,26 +14,31 @@ export interface RelaySink {
 }
 
 export interface ServerRelay {
-  start(request: RelayRequest, sink: RelaySink): Promise<RelayHead>;
-  abort(requestId: number): void;
+  start(input: unknown, sink: RelaySink): Promise<RelayHead>;
+  abort(requestId: unknown): void;
   abortAll(): void;
 }
 
 export function serverRelay(seams: RelaySeams): ServerRelay {
   const inFlight = new Map<number, AbortController>();
   return {
-    start: async (request, sink) => {
+    start: async (input, sink) => {
+      const request = relayRequest.parse(input);
       const ticket = seams.ticketFor(request.workspace);
       if (ticket === undefined) {
         return refused(request, sink, `no server is open for ${request.workspace}`);
       }
+      const url = relayUrl(ticket, request.path);
+      if (url === undefined) return refused(request, sink, "invalid server path");
+      const headers = new Headers(request.headers);
+      headers.set("authorization", `Bearer ${ticket.token}`);
       const controller = new AbortController();
       inFlight.set(request.requestId, controller);
       let response: Response;
       try {
-        response = await seams.fetch(`${ticket.url}${request.path}`, {
+        response = await seams.fetch(url, {
           method: request.method,
-          headers: { ...request.headers, authorization: `Bearer ${ticket.token}` },
+          headers: Object.fromEntries(headers),
           ...(request.body !== undefined && { body: request.body }),
           signal: controller.signal,
         });
@@ -53,9 +59,11 @@ export function serverRelay(seams: RelaySeams): ServerRelay {
         headers: [...response.headers.entries()],
       };
     },
-    abort: (requestId) => {
-      inFlight.get(requestId)?.abort();
-      inFlight.delete(requestId);
+    abort: (input) => {
+      const id = requestId.safeParse(input);
+      if (!id.success) return;
+      inFlight.get(id.data)?.abort();
+      inFlight.delete(id.data);
     },
     abortAll: () => {
       for (const controller of inFlight.values()) controller.abort();
@@ -65,6 +73,24 @@ export function serverRelay(seams: RelaySeams): ServerRelay {
 }
 
 export const relayRefusedStatus = 503;
+
+const requestId = z.int().positive();
+const relayRequest = z.object({
+  requestId,
+  workspace: z.string().min(1),
+  path: z.string(),
+  method: z.string().min(1),
+  headers: z.record(z.string(), z.string()),
+  body: z.string().optional(),
+});
+
+function relayUrl(ticket: ServerTicket, path: string): string | undefined {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return;
+  if (/[\t\r\n]/.test(path)) return;
+  const base = new URL(ticket.url);
+  const url = new URL(path, base);
+  return url.origin === base.origin ? url.href : undefined;
+}
 
 async function pump(
   response: Response,
@@ -95,7 +121,11 @@ async function pump(
   }
 }
 
-function refused(request: RelayRequest, sink: RelaySink, detail: string): RelayHead {
+function refused(
+  request: Pick<RelayRequest, "requestId">,
+  sink: RelaySink,
+  detail: string,
+): RelayHead {
   sink.chunk(request.requestId, refusalBody(detail));
   sink.end({ requestId: request.requestId });
   return {

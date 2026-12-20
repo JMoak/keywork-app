@@ -2,10 +2,13 @@ import { join } from "node:path";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { BrowserWindow, screen } from "electron";
 import { hostChannels } from "../shared/channels.ts";
-import { appPageArgument } from "./app-page.ts";
+import { appPageArgument, rendererDevServer } from "./app-page.ts";
 import { type ConsoleCloses, whenAConsoleCloses } from "./closing.ts";
+import { openConsolePage } from "./console-page.ts";
+import type { MainFaults } from "./faults.ts";
 import { markImage } from "./native.ts";
 import { windowTitle } from "./product.ts";
+import { installTextMenu } from "./text-menu.ts";
 import { trayModel } from "./tray.ts";
 import {
   placeKeysOf,
@@ -34,6 +37,7 @@ export interface DesktopShell {
 
 export interface ShellSeams {
   profile?: ProductProfile;
+  faults: MainFaults;
   workspaces: WorkspaceHost;
   states: WindowStateBook;
   platform: NodeJS.Platform;
@@ -87,9 +91,9 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
     if (release?.lastWindow) await workspaces.close(release.workspace);
   };
 
-  const requestOpen = (window: BrowserWindow, path: string, afterLoad: boolean): void => {
+  const requestOpen = (window: BrowserWindow, path: string): void => {
     const send = (): void => window.webContents.send(hostChannels.openRequested, path);
-    if (afterLoad || window.webContents.isLoading()) {
+    if (window.webContents.isLoading()) {
       window.webContents.once("did-finish-load", send);
     } else send();
   };
@@ -112,6 +116,7 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
     const key = windowStateKey(workspace, seams.platform);
     const remembered = await states.read(key);
     const window = createWindow(remembered, profile);
+    installTextMenu(window);
     windows.add(window.id, workspace);
     consoleWindows.add(window.id);
     if (workspace === undefined && profile.startup === "creature") openedAtHome.add(window.id);
@@ -144,8 +149,12 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
       if (remembered.maximized) window.maximize();
       window.show();
     });
-    if (workspace !== undefined) requestOpen(window, workspace, true);
-    await loadRenderer(window);
+    await openConsolePage(window, {
+      faults: seams.faults,
+      leaving: () => leaving,
+      load: () => loadRenderer(window),
+      workspace: () => windows.workspaceOf(window.id),
+    });
     return window;
   };
 
@@ -180,7 +189,7 @@ export function desktopShell(seams: ShellSeams): DesktopShell {
         case "reuse": {
           const window = BrowserWindow.fromId(placement.windowId);
           if (window === null) return;
-          requestOpen(window, path, false);
+          requestOpen(window, path);
           return focusWindow(placement.windowId);
         }
         case "new":
@@ -232,7 +241,7 @@ function createWindow(remembered: WindowState, profile: ProductProfile): Browser
 }
 
 async function loadRenderer(window: BrowserWindow): Promise<void> {
-  const devServer = process.env.ELECTRON_RENDERER_URL;
+  const devServer = rendererDevServer();
   if (devServer !== undefined) await window.loadURL(devServer);
   else await window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
 }

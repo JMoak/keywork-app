@@ -1,6 +1,7 @@
 import type { Accessor } from "solid-js";
 import type { PausesPort, SteadStands } from "../host/port.ts";
 import type { FeedActs } from "./acts.ts";
+import type { ReadAsks } from "./commands.ts";
 import { createFeedView, type FeedView } from "./entering.ts";
 import type { FeedPicks } from "./picks.ts";
 import type { FeedStore } from "./store.ts";
@@ -31,6 +32,7 @@ export interface FeedItems {
   readonly store: FeedStore;
   readonly acts: FeedActs;
   readonly picks: Accessor<FeedPicks>;
+  readonly readAsks: ReadAsks;
   view(): FeedView;
 }
 
@@ -38,6 +40,7 @@ export interface FeedItemsSeams {
   readonly store: FeedStore;
   readonly acts: FeedActs;
   readonly picks: Accessor<FeedPicks>;
+  readonly readAsks?: ReadAsks;
   readonly stands: Accessor<SteadStands>;
   readonly pauses?: PausesPort | undefined;
 }
@@ -48,6 +51,7 @@ export function feedItemsOf(seams: FeedItemsSeams): FeedItems {
     store,
     acts,
     picks,
+    readAsks: seams.readAsks ?? (async () => []),
     view: () =>
       createFeedView({
         store,

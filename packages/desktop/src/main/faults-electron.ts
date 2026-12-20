@@ -27,6 +27,8 @@ export function answerForFaults(faults: MainFaults): void {
 function tellEveryWindow(fault: MainFault): void {
   console.error(`${fault.message} · the detail is in ${fault.logPath}`);
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(hostChannels.mainFault, fault);
+    if (!window.isDestroyed() && !window.webContents.isCrashed()) {
+      window.webContents.send(hostChannels.mainFault, fault);
+    }
   }
 }

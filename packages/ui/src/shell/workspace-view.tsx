@@ -29,8 +29,10 @@ import {
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { type AppFault, AppFaultCard, faultCommands } from "../chrome/app-fault.tsx";
+import { DrawBoundary } from "../chrome/draw-boundary.tsx";
 import { FirstRun } from "../chrome/first-run.tsx";
 import { gapSeamReach, rootRemPx } from "../chrome/gap.ts";
+import { creatureInTitle } from "../chrome/identity.ts";
 import {
   createStripPreference,
   NeedsYouStrip,
@@ -61,10 +63,12 @@ import { createCompanionController } from "../companion/floating.ts";
 import { createSteadBeside } from "../companion/stead-beside.ts";
 import { createFeedKeys } from "../feed/actions.ts";
 import { createFeedActs, type HeMoved, type ProjectReach, type ShownThing } from "../feed/acts.ts";
+import { createFeedCast } from "../feed/cast.ts";
 import { FeedColumn } from "../feed/column.tsx";
 import { type FeedItems, feedItemsOf, feedPicks, feedWords } from "../feed/index.ts";
 import { nothingNeedsHim } from "../feed/list.tsx";
 import { FeedRows } from "../feed/rows.tsx";
+import { lookingAtFeed } from "../feed/seen.ts";
 import type { FeedStore } from "../feed/store.ts";
 import { followActivations } from "../host/activation.ts";
 import { openInEditorWith } from "../host/editor.ts";
@@ -103,6 +107,7 @@ import {
   type Verdict,
 } from "../layout/index.ts";
 import { OrdinalBadge, ZoomBadge } from "../layout/pane-badges.tsx";
+import { ModelSetupDialog } from "../model-setup/dialog.tsx";
 import { createOnboardingController } from "../onboarding/controller.ts";
 import { cloudStandingOf } from "../onboarding/index.tsx";
 import { introducingClient } from "../onboarding/introduction.ts";
@@ -233,7 +238,7 @@ import { heldChoresAmong } from "./needs-you.ts";
 import { createJumps, type NeedsYouPlace } from "./needs-you-jumps.ts";
 import type { NeedsYouQueue } from "./needs-you-queue.ts";
 import type { KeeperNotifications } from "./notifications.ts";
-import { connectingPane, OpenFailureCard, type OpenFailureNotice } from "./open-failure.tsx";
+import { OpenFailureCard, type OpenFailureNotice } from "./open-failure.tsx";
 import { createOutsidePanes, kindsKeptInside, outsideNotices } from "./outside-panes.ts";
 import { decidedAmong, overturnStanding } from "./overturn.ts";
 import { createPlacePanes, settingPlaceOf } from "./place-panes.ts";
@@ -1261,6 +1266,13 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       acts,
       picks: () => feedPicks,
       stands: standsNow,
+      readAsks: async (project) => {
+        if (project === null) return homeOfTheFeed().client.asks();
+        const active = steadHome()?.activeProject();
+        if (active?.workspace === project && active.shell) return active.shell.client.asks();
+        const server = await props.visits?.visit(project);
+        return server?.client.asks() ?? [];
+      },
       pauses: props.host.pauses,
     });
   });
@@ -1271,6 +1283,16 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     const feed = steadIsTheFront ? feedItems() : undefined;
     return feed?.store.standing() === "unserved" ? undefined : feed;
   };
+  const lookingAtColumn = lookingAtFeed(
+    createMemo(
+      () =>
+        standsNow() === "in-front" &&
+        feedInTheConsole()
+          ?.store.items()
+          .some((item) => item.seenAt === null) === true,
+    ),
+    props.host.pauses,
+  );
   const heldOnTheFeed = createMemo((): ReadonlySet<string> | undefined => {
     const feed = feedInTheConsole();
     if (feed === undefined) return undefined;
@@ -1572,7 +1594,16 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
     );
   }
 
+  const creatures = createMemo(() => {
+    if (!steadIsTheFront) return;
+    const home = homeOfTheFeed();
+    return createFeedCast({ creatures: () => home.client.creatures() });
+  });
+  createEffect(() => creatures()?.reread(props.store.surfaces.state.bots.map((bot) => bot.name)));
+  const creatureName = (slug: string) =>
+    shell.creatureNames?.nameOf(slug) ?? creatures()?.who(slug)?.name ?? slug;
   const surfaceSeams: SurfaceCommandSeams = {
+    creatureName: steadIsTheFront ? creatureName : undefined,
     store: props.store,
     keys: shell.keys,
     workingSession: workingSession(shell, focusedSession()),
@@ -1972,7 +2003,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       tabbed: tabbedBeside(),
       windowsOver: windowsOverTheGround(),
     });
-    return { room, leader: leaderArmed(), more: () => target.openPalette() };
+    return { room };
   };
   const keptOnPage = (): GroundKept | undefined => {
     if (!onTheGround()) return undefined;
@@ -2208,7 +2239,11 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           context={adornmentsOf(slot()).context}
           modeWord={adornmentsOf(slot()).modeWord}
           arc={adornmentsOf(slot()).arc}
-          bot={adornmentsOf(slot()).bot}
+          bot={
+            steadIsTheFront
+              ? creatureInTitle(adornmentsOf(slot()).bot, titleOf(slot()), creatureName)
+              : adornmentsOf(slot()).bot
+          }
           inference={adornmentsOf(slot()).inference}
           hueRank={adornmentsOf(slot()).hueRank}
           outfit={attire.outfit(slot().id)}
@@ -2228,21 +2263,23 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
           onTurnOver={attire.dressable(slot().id) ? () => turnOver(slot().id) : undefined}
           turnOverTitle={turnOverSays(slot().id)}
         >
-          <Dynamic
-            component={definitionOf(spec().kind).component}
-            id={pane}
-            spec={spec()}
-            focused={focused()}
-            shell={shell}
-            onAction={(handler) => {
-              const id = slot().id;
-              localHandlers.set(id, handler);
-              awaitingHandlers.get(id)?.();
-              awaitingHandlers.delete(id);
-              onCleanup(() => localHandlers.delete(id));
-            }}
-            guardClose={(guard) => onCleanup(closeGate.guard(slot().id, guard))}
-          />
+          <DrawBoundary part="This pane">
+            <Dynamic
+              component={definitionOf(spec().kind).component}
+              id={pane}
+              spec={spec()}
+              focused={focused()}
+              shell={shell}
+              onAction={(handler) => {
+                const id = slot().id;
+                localHandlers.set(id, handler);
+                awaitingHandlers.get(id)?.();
+                awaitingHandlers.delete(id);
+                onCleanup(() => localHandlers.delete(id));
+              }}
+              guardClose={(guard) => onCleanup(closeGate.guard(slot().id, guard))}
+            />
+          </DrawBoundary>
           <Show when={trayIn(slot().id)}>
             {(tray) => (
               <PaneTray
@@ -2409,7 +2446,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
                         shell={homeOfTheFeed()}
                         most={frontLook.rows.shown}
                         keys={feedKeys}
-                        looked={standsNow() === "in-front"}
+                        looked={lookingAtColumn()}
                         say={say}
                       />
                     </div>
@@ -2420,7 +2457,7 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
               <FeedColumn
                 feed={feed}
                 keys={feedKeys}
-                looked={standsNow() === "in-front"}
+                looked={lookingAtColumn()}
                 reducedMotion={yard.reducedMotion()}
                 creatures={() => homeOfTheFeed().client.creatures()}
                 nameOf={(creature) => shell.creatureNames?.nameOf(creature)}
@@ -2451,7 +2488,12 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
       </Show>
       <OpenFailureCard
         notice={props.openFailure}
-        onConnect={() => shell.openPane(connectingPane)}
+        onConnect={() => onboarding.connect(props.workspace)}
+      />
+      <ModelSetupDialog
+        controller={onboarding}
+        host={props.host}
+        retry={() => props.openFailure?.retry()}
       />
       <Show when={props.appFault}>{(fault) => <AppFaultCard fault={fault()} />}</Show>
       <Show

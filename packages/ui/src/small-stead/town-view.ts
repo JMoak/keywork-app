@@ -2,6 +2,7 @@ import type { ArtOffset } from "@keywork-app/habitat/block";
 import { type Accessor, createMemo, createSignal } from "solid-js";
 import type { Rect } from "../layout/index.ts";
 import type { StageFit, StageFraming } from "../panes/stead/block/block-world.tsx";
+import { streetStrip } from "../panes/stead/framing.ts";
 import { reducedMotionActive } from "../panes/stead/painter.ts";
 import { atRest, bandInArt, offsetFor, restingOffset, townScale, type ViewShift } from "./fit.ts";
 import { smallSteadView } from "./picks.ts";
@@ -67,12 +68,13 @@ export function createTownView(seams: TownViewSeams): TownView {
     return foot - drawn.offset.y - bandInArt(drawn.fit, drawn.scale).down / 2;
   };
 
-  const frame = (fit: StageFit): StageFraming => {
+  const frame = (stage: StageFit): StageFraming => {
+    const fit = streetStrip(stage);
     const { scale } = townScale(fit);
     const rest = restingOffset(fit, scale, lowestPlace());
     const offset = offsetFor(fit, scale, rest, shiftAt(clock()));
     drawn = { fit, scale, rest, offset };
-    return { scale, offset, gliding: glide !== undefined };
+    return { scale, slab: fit.extent.slab, offset, gliding: glide !== undefined };
   };
 
   const shiftShowing = (rect: Rect): ViewShift | undefined => {

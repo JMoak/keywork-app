@@ -30,22 +30,11 @@
 
 .kw-open-failure-keys {
   display: flex;
+  flex-wrap: wrap;
   gap: 1ch;
   align-items: baseline;
 }
 
 .kw-open-failure-act {
-  font: inherit;
-  padding: 0 0.5ch;
-  border: none;
-  background: none;
   color: var(--kw-accent);
-  cursor: pointer;
-}
-
-.kw-open-failure-act:hover,
-.kw-open-failure-act:focus-visible {
-  outline: none;
-  color: var(--kw-text);
-  background: var(--kw-panel-lift);
 }

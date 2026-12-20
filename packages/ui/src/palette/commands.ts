@@ -19,6 +19,7 @@ export interface CommandArgument {
 
 export interface ArgumentChoice {
   readonly value: string;
+  readonly label?: string | undefined;
   readonly description?: string | undefined;
 }
 

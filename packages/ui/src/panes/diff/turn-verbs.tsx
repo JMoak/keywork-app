@@ -1,6 +1,7 @@
 import { type PathTurn, pathReading } from "@keywork-app/client";
 import type { Redone, RestorePreviewReading, Undone } from "@keywork-app/protocol";
 import { createEffect, createSignal, on, Show } from "solid-js";
+import { KeyHint } from "../../chrome/key-act.tsx";
 import { counted } from "../../page/ledger.tsx";
 import {
   isSettled,
@@ -105,10 +106,10 @@ export function TurnVerbRow(props: { verbs: TurnVerbs; keys: KeyHints }) {
       data-keys-owned={props.verbs.asking() === undefined ? undefined : ""}
     >
       <span class="kw-diff-verb" data-enabled={enabledWord(props.verbs.undoable())}>
-        {props.keys.chord("diff.undo")} undo
+        <KeyHint>{props.keys.chord("diff.undo")}</KeyHint> undo
       </span>
       <span class="kw-diff-verb" data-enabled={enabledWord(props.verbs.redoable())}>
-        {props.keys.chord("diff.redo")} redo
+        <KeyHint>{props.keys.chord("diff.redo")}</KeyHint> redo
       </span>
       <Show
         when={props.verbs.asking()}

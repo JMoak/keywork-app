@@ -1,3 +1,5 @@
+import type { HelperProcess } from "../helper-process.ts";
+
 export type ForegroundState = "free" | "busy";
 
 export interface ForegroundProbe {
@@ -34,10 +36,10 @@ export const perMonitorDpiAwareV2 = -4;
 
 export function probeScript(everySeconds: number): string {
   return [
+    "$ErrorActionPreference = 'Stop'",
     `Add-Type -Namespace Stead -Name Shell -MemberDefinition '${probeDeclarations.join(" ")}'`,
     `$perMonitorAware = [IntPtr]::new(${perMonitorDpiAwareV2})`,
     "$last = -1",
-    '$lastWindow = ""',
     "while ($true) {",
     "  $state = 0",
     "  [void][Stead.Shell]::SHQueryUserNotificationState([ref]$state)",
@@ -48,7 +50,7 @@ export function probeScript(everySeconds: number): string {
     "  try { $aware = [Stead.Shell]::SetThreadDpiAwarenessContext($perMonitorAware) -ne [IntPtr]::Zero } catch { }",
     "  $bounds = New-Object Stead.Shell+Bounds",
     '  if ($aware -and [Stead.Shell]::GetWindowRect($foreground, [ref]$bounds)) { $window += " $($bounds.Left) $($bounds.Top) $($bounds.Right) $($bounds.Bottom)" }',
-    "  if ($window -ne $lastWindow) { [Console]::Out.WriteLine($window); [Console]::Out.Flush(); $lastWindow = $window }",
+    "  [Console]::Out.WriteLine($window); [Console]::Out.Flush()",
     `  Start-Sleep -Seconds ${everySeconds}`,
     "}",
   ].join("\n");
@@ -91,12 +93,7 @@ export function powershellArguments(script: string): string[] {
   ];
 }
 
-export interface ProbeProcess {
-  onLine(listener: (line: string) => void): void;
-  kill(): void;
-}
-
-export type ProbeSpawn = (command: string, args: readonly string[]) => ProbeProcess;
+export type ProbeSpawn = (command: string, args: readonly string[]) => HelperProcess;
 
 export function windowsForegroundProbe(spawn: ProbeSpawn, everySeconds = 5): ForegroundProbe {
   return {
@@ -118,22 +115,73 @@ export interface ForegroundFeed {
   stop(): void;
 }
 
-export function foregroundFeed(spawn: ProbeSpawn, everySeconds = 5): ForegroundFeed {
+export function foregroundFeed(
+  spawn: ProbeSpawn,
+  everySeconds = 5,
+  log: (reason: string) => void = console.warn,
+): ForegroundFeed {
   const listeners = new Set<(state: ForegroundState) => void>();
   const watchers = new Set<() => void>();
   let state: ForegroundState | undefined;
   let window: ForegroundWindow | undefined;
+  let lastWindowLine: string | undefined;
   let notification: number | undefined;
-  const child = spawn("powershell.exe", powershellArguments(probeScript(everySeconds)));
-  child.onLine((line) => {
-    window = parseWindowLine(line) ?? window;
+  let child: HelperProcess | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retriesLeft = 5;
+  let stopped = false;
+
+  const read = (line: string): void => {
+    if (line === lastWindowLine) return;
+    const sample = parseWindowLine(line);
+    if (sample !== undefined) {
+      window = sample;
+      lastWindowLine = line;
+    }
     const code = parseProbeLine(line);
     notification = code ?? notification;
     for (const watcher of [...watchers]) watcher();
     if (code === undefined || foregroundOf(code) === state) return;
     state = foregroundOf(code);
     for (const listener of [...listeners]) listener(state);
-  });
+  };
+
+  const lost = (reason: string): void => {
+    const previous = child;
+    child = undefined;
+    previous?.kill();
+    const busy = state === "busy";
+    state = undefined;
+    notification = undefined;
+    window = undefined;
+    lastWindowLine = undefined;
+    if (busy) for (const listener of [...listeners]) listener("free");
+    for (const watcher of [...watchers]) watcher();
+    if (retriesLeft === 0 || stopped) {
+      log(`foreground probe retired: ${reason}`);
+      return;
+    }
+    retriesLeft -= 1;
+    log(`foreground probe will restart: ${reason}`);
+    retry = setTimeout(start, everySeconds * 1000);
+  };
+
+  const start = (): void => {
+    if (stopped) return;
+    try {
+      const next = spawn("powershell.exe", powershellArguments(probeScript(everySeconds)));
+      child = next;
+      next.onLine((line) => {
+        if (next === child) read(line);
+      });
+      next.onClosed((reason) => {
+        if (next === child) lost(reason);
+      });
+    } catch (cause) {
+      lost(String(cause));
+    }
+  };
+  start();
   return {
     probe: {
       start: (onChange) => {
@@ -150,12 +198,17 @@ export function foregroundFeed(spawn: ProbeSpawn, everySeconds = 5): ForegroundF
       return () => watchers.delete(watcher);
     },
     noteForeground: (handle) => {
+      lastWindowLine = undefined;
       window = { handle, bounds: undefined };
     },
     stop: () => {
+      stopped = true;
+      clearTimeout(retry);
       listeners.clear();
       watchers.clear();
-      child.kill();
+      const previous = child;
+      child = undefined;
+      previous?.kill();
     },
   };
 }

@@ -1,8 +1,14 @@
+import type { SteadPlace } from "@keywork-app/protocol";
+import type { PoseName } from "../pose/skin.ts";
 import type { Slug } from "../world/types.ts";
 import type { Seat } from "./green.ts";
+import type { Illumination } from "./illumination.ts";
+import type { FrontMap } from "./map/front.ts";
+import type { Detail, TownWords } from "./meanings.ts";
 import type { IndexedTexture, Role } from "./texture.ts";
 
 export const cellPitch = 56;
+export const plaque = 16;
 export const halfCell = cellPitch / 2;
 export const topTexel = 2;
 export const tickMs = 125;
@@ -45,6 +51,10 @@ export interface Box extends Footprint {
 }
 
 export interface Sprite {
+  readonly detail?: Detail;
+  readonly ambient?: boolean;
+  readonly wind?: true;
+  readonly halo?: number;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -91,7 +101,9 @@ export interface Item {
 export interface Walker {
   readonly what: string;
   readonly path: readonly Point[];
-  readonly phase: number;
+  readonly sent: number;
+  readonly arrives: number;
+  readonly atDoor: CastMember;
   readonly pace: number;
   readonly parts: readonly Part[];
   readonly ramp?: RampKey;
@@ -103,10 +115,12 @@ export interface Plot {
   readonly ground: Footprint;
   readonly door: Side;
   readonly beside: number;
+  readonly lamp?: boolean;
   readonly road?: readonly Point[];
 }
 
 export interface CastMember {
+  readonly cue?: { pose: PoseName; from: number; until: number; putDown?: number } | undefined;
   readonly slug: Slug;
   readonly order: number;
   readonly home: Plot;
@@ -125,6 +139,8 @@ export interface Stand extends Point {
 export type Standing = ReadonlyMap<Slug, Stand>;
 
 export interface Staging {
+  readonly focus?: string | SteadPlace | undefined;
+  readonly now?: number | undefined;
   readonly standing?: Standing | undefined;
   readonly lifts?: ReadonlyMap<string, number> | undefined;
 }
@@ -154,7 +170,28 @@ export interface WorldBounds {
   readonly skyline?: readonly Tall[] | undefined;
 }
 
+export interface Transfer {
+  readonly line?: string;
+  readonly path: readonly Point[];
+  readonly from: Point;
+  readonly to: Point;
+  readonly sent: number;
+  readonly ramp: RampKey;
+}
+
 export interface BlockWorld {
+  readonly words?: TownWords;
+  readonly transfers?: readonly Transfer[];
+  readonly mapFront?: FrontMap;
+  readonly illumination?: Illumination;
+  readonly roots?: number;
+  readonly street?: {
+    readonly width: number;
+    readonly offsets: ReadonlyMap<string, number>;
+    readonly style: string;
+    readonly depth: number;
+    readonly rise: number;
+  };
   readonly cells: readonly Cell[];
   readonly walkers: readonly Walker[];
   readonly cast: readonly CastMember[];
@@ -246,12 +283,4 @@ export function wallLength(footprint: Footprint, side: Side): number {
 
 export function sideAfter(side: Side, steps: number): Side {
   return sides[(sides.indexOf(side) + steps + sides.length * 4) % sides.length] ?? side;
-}
-
-export function stillSprite(
-  frame: IndexedTexture,
-  left: number,
-  top: number,
-): Omit<Sprite, "x" | "y" | "z" | "phase"> {
-  return { frames: [frame], left, top, sequence: [], rest: undefined };
 }

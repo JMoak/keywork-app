@@ -11,6 +11,7 @@ import {
   type RememberedScope,
 } from "@keywork-app/protocol";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import { useKeyboardScope } from "../shell/keyboard-claim.ts";
 import { focusedIn, restsOnPage } from "../surfaces/runtime/realm.ts";
 import { type AnswerOffer, AskAnswers } from "./ask-card-answers.tsx";
@@ -179,7 +180,7 @@ export function AskCard(props: AskCardProps) {
         <For each={coverage()}>
           {(line) => (
             <span class="kw-ask-covers">
-              <span class="kw-ask-covers-key">{line.chord}</span> {line.text}
+              <KeyHint class="kw-ask-covers-key">{line.chord}</KeyHint> {line.text}
             </span>
           )}
         </For>

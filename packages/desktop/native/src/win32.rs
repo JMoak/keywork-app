@@ -1,12 +1,24 @@
+mod access;
 mod chat;
 mod check;
 use chat::{Chat, TALK};
 mod camera;
 mod folder;
 mod paint;
+mod placement;
+mod result;
+mod room;
+use result::*;
+use room::dpi as GetDpiForWindow;
 mod scene;
+mod text_menu;
+mod tips;
 mod town;
+mod transcript;
+mod typefaces;
 use crate::model::{Feed, Reply, read_reply};
+use room::layout;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::io::{BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -67,7 +79,8 @@ unsafe extern "system" {
         param: isize,
     ) -> Handle;
     fn SetProcessDpiAwarenessContext(ctx: isize) -> i32;
-    fn GetDpiForWindow(w: Handle) -> u32;
+    #[link_name = "GetDpiForWindow"]
+    fn display_dpi(w: Handle) -> u32;
     fn GetClientRect(w: Handle, r: *mut Rect) -> i32;
     fn GetWindowRect(w: Handle, r: *mut Rect) -> i32;
     fn MonitorFromWindow(w: Handle, flags: u32) -> Handle;
@@ -81,11 +94,13 @@ unsafe extern "system" {
         height: i32,
         flags: u32,
     ) -> i32;
-    fn MoveWindow(w: Handle, x: i32, y: i32, width: i32, height: i32, paint: i32) -> i32;
+    fn GetDlgCtrlID(w: Handle) -> i32;
     fn GetDlgItem(dialog: Handle, id: i32) -> Handle;
     fn SetWindowTextW(w: Handle, s: *const u16) -> i32;
     fn GetWindowTextW(w: Handle, s: *mut u16, n: i32) -> i32;
     fn EnableWindow(w: Handle, enable: i32) -> i32;
+    fn IsWindowEnabled(w: Handle) -> i32;
+    fn IsWindowVisible(w: Handle) -> i32;
     fn SetFocus(w: Handle) -> Handle;
     fn GetFocus() -> Handle;
     fn ShowWindow(w: Handle, show: i32) -> i32;
@@ -98,6 +113,8 @@ unsafe extern "system" {
     fn IsDialogMessageW(w: Handle, msg: *mut Message) -> i32;
     fn GetKeyState(key: i32) -> i16;
     fn MessageBoxW(w: Handle, s: *const u16, title: *const u16, flags: u32) -> i32;
+    #[cfg_attr(target_pointer_width = "32", link_name = "SetWindowLongW")]
+    fn SetWindowLongPtrW(w: Handle, index: i32, value: isize) -> isize;
     fn GetWindowLongW(w: Handle, index: i32) -> i32;
     fn GetForegroundWindow() -> Handle;
     fn GetWindowTextLengthW(w: Handle) -> i32;
@@ -110,10 +127,16 @@ unsafe extern "system" {
 }
 
 const REPLY_CAPACITY: usize = 4;
+const MOVE_TIMER: usize = 5;
+const MOVE_FRAME_MS: u32 = 83;
+const MOVE_FRAME: u32 = 0x8011;
 const COMMAND: u32 = 0x0111;
 const ACTION: u32 = 0x8001;
 const UPDATE: u32 = 0x8002;
 const ACTIVATED: u32 = 0x8003;
+const SYSTEM_LIGHT: u32 = 0x8004;
+const VIEW_CHANGED: u32 = 0x8005;
+const SAVE_PLACEMENT: u32 = 0x8010;
 const KEY_DOWN: u32 = 0x0100;
 const REFRESH: i32 = 100;
 const SEARCH: i32 = 101;
@@ -122,15 +145,36 @@ const READ: i32 = 103;
 const DETAIL: i32 = 104;
 const STATUS: i32 = 105;
 const CLOSE: i32 = 106;
-const FIND_LABEL: i32 = 107;
-const COUNT: i32 = 108;
-const TITLE: i32 = 109;
 const BACK: i32 = 110;
 const WORKSPACE: i32 = 111;
+const TOGGLE_DETAIL: i32 = 126;
+const LAST_CONTROL: i32 = chat::ASK_NO;
 const LB_GETTOPINDEX: u32 = 0x18e;
 const LB_SETTOPINDEX: u32 = 0x197;
 const LB_SELECT: u32 = 0x186;
 const LB_CURRENT: u32 = 0x188;
+
+fn button(id: i32) -> bool {
+    matches!(id, REFRESH | READ | BACK | WORKSPACE | TOGGLE_DETAIL | PREV_FILE | PREV_REV | NEXT_REV
+        | UPDATES | town::FIRST..=town::AFTER | LATEST | VISIT | chat::FEED | chat::SEND
+        | chat::REVIEW | chat::CANCEL | chat::DENY | chat::ALLOW | chat::CHAT_RESULT | chat::ASK_YES..=chat::ASK_NO)
+        || camera::CONTROLS.contains(&id)
+}
+
+fn dialog_input(kind: u32, key: usize, id: i32) -> bool {
+    matches!(
+        id,
+        SEARCH | LIST | DETAIL | chat::DRAFT | chat::HISTORY | chat::ROSTER
+    ) || !(kind == 0x102 || kind == KEY_DOWN && matches!(key, 0x26 | 0x28))
+}
+
+fn enter_click(id: i32) -> bool {
+    button(id) && !(town::FIRST..=town::LAST).contains(&id)
+}
+
+fn repeat_press(id: i32) -> bool {
+    id == SKY || button(id) && !matches!(id, chat::ALLOW | chat::DENY)
+}
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
@@ -138,12 +182,7 @@ fn wide(value: &str) -> Vec<u16> {
 
 pub fn error(message: &str) {
     unsafe {
-        MessageBoxW(
-            0,
-            wide(message).as_ptr(),
-            wide("Stead Native").as_ptr(),
-            0x10,
-        );
+        MessageBoxW(0, wide(message).as_ptr(), wide("Stead").as_ptr(), 0x10);
     }
 }
 
@@ -161,9 +200,14 @@ impl Template {
     fn add(&mut self, id: i32, class: u16, caption: &str, style: u32, edge: bool) {
         self.align();
         let style = if class == 0x80 { style | 11 } else { style };
-        self.number(style | 0x50000000);
+        self.number(style | 0x40000000);
         self.number(if edge && paint::contrast() { 0x200 } else { 0 });
-        self.0.extend([0, 0, 1, 1, id as u16, 0xffff, class]);
+        self.0.extend([0, 0, 1, 1, id as u16]);
+        if matches!(id, chat::HISTORY | DETAIL) {
+            self.0.extend(wide("RichEdit50W"));
+        } else {
+            self.0.extend([0xffff, class]);
+        }
         self.0.extend(wide(caption));
         self.0.push(0);
         self.0[4] += 1;
@@ -178,17 +222,15 @@ impl Template {
         t.number(0x02cf0840);
         t.number(0);
         t.0.extend([0, 0, 0, 530, 266, 0, 0]);
-        t.0.extend(wide(if sample {
-            "Stead Native   ·   Offline sample"
-        } else {
-            "Stead Native   ·   Workspace feed"
-        }));
+        t.0.extend(wide(if sample { "Stead · sample" } else { "Stead" }));
         t.0.push(10);
-        t.0.extend(wide("Segoe UI"));
-        town::header(&mut t, sample);
+        t.0.extend(wide(typefaces::MONO));
         town::controls(&mut t);
-        t.add(FIND_LABEL, LABEL, "&Search feed    Ctrl+F", 0, false);
-        t.add(SEARCH, EDIT, "", TAB | 0x80, true);
+        chat::add_controls(&mut t);
+        result::controls(&mut t);
+        t.add(UPDATES, BUTTON, "Feed", TAB, false);
+        t.add(WORKSPACE, BUTTON, "&Workspace…", TAB, false);
+        t.add(SEARCH, EDIT, "", TAB | 0x44, true);
         t.add(
             REFRESH,
             BUTTON,
@@ -196,14 +238,11 @@ impl Template {
             TAB,
             false,
         );
-        t.add(COUNT, LABEL, "&Updates", 0, false);
         t.add(LIST, LISTBOX, "", TAB | 0x0020_0151, true);
-        t.add(TITLE, LABEL, "&Details", 0, false);
         t.add(DETAIL, EDIT, "", TAB | 0x0020_0844, true);
         t.add(READ, BUTTON, "&Open result", TAB, false);
         t.add(BACK, BUTTON, "&Back", TAB, false);
-        chat::add_controls(&mut t);
-        t.add(CLOSE, BUTTON, "&Close", TAB, false);
+        t.add(TOGGLE_DETAIL, BUTTON, "Details", TAB, false);
         t.add(STATUS, LABEL, "Loading feed…", 0x80, false);
         t.align();
         t.0.as_chunks::<2>()
@@ -225,7 +264,8 @@ impl Drop for Window {
 }
 
 impl Window {
-    fn new(sample: bool) -> Outcome<Self> {
+    fn new(sample: bool, check: bool) -> Outcome<(Self, bool)> {
+        room::refresh_scale();
         let template = Template::dialog(sample);
         unsafe {
             SetProcessDpiAwarenessContext(-4);
@@ -243,18 +283,20 @@ impl Window {
             return Err("Windows could not create the native workspace.");
         }
         let window = Self(w);
-        window.visible(town::TOWN_ONLY, false);
-        window.visible(camera::CONTROLS, false);
+        room::resize_text(w);
         paint::initialize(w);
-        window.feed_controls(true);
-        window.fit_work_area();
+        window.init_chat();
+        tips::install(&window);
+        text_menu::install(&window);
+        let restored = if check { None } else { placement::restore(w) };
+        if restored.is_none() {
+            window.fit_work_area();
+        }
         window.send(SEARCH, 0x00c5, 256, 0);
-        window.send(DETAIL, 0x00c5, 150000, 0);
+        window.send(DETAIL, 0x435, 0, 150000);
         window.enable(READ, false);
-        window.enable(TALK, false);
-        window.enable(BACK, false);
         layout(w);
-        Ok(window)
+        Ok((window, restored.unwrap_or(false)))
     }
     fn fit_work_area(&self) {
         let mut monitor = Monitor {
@@ -269,17 +311,17 @@ impl Window {
                 return;
             }
             let area = monitor.work;
-            let width = (r.right - r.left).min(area.right - area.left);
-            let height = (r.bottom - r.top).min(area.bottom - area.top);
+            let dpi = display_dpi(self.0).max(96) as i32;
+            let text = room::target_dpi(dpi as u32);
+            let width = (1200 * dpi / 96)
+                .max(420 * text / 96)
+                .min(area.right - area.left);
+            let height = (710 * dpi / 96)
+                .max(465 * text / 96)
+                .min(area.bottom - area.top);
             let x = r.left.clamp(area.left, area.right - width);
             let y = r.top.clamp(area.top, area.bottom - height);
             SetWindowPos(self.0, 0, x, y, width, height, 0x14);
-        }
-    }
-    fn caption(&self, path: &OsStr) {
-        let text = format!("Stead Native   ·   {}", path.to_string_lossy());
-        unsafe {
-            SetWindowTextW(self.0, wide(&text).as_ptr());
         }
     }
     fn child(&self, id: i32) -> Handle {
@@ -289,10 +331,21 @@ impl Window {
         unsafe { SendMessageW(self.child(id), kind, a, b) }
     }
     fn text(&self, id: i32, value: &str) {
+        if id == chat::HISTORY {
+            self.review_text(value);
+            return;
+        }
+        let changed =
+            matches!(id, STATUS | chat::NOTE) && !value.is_empty() && self.value(id) != value;
         unsafe {
             SetWindowTextW(self.child(id), wide(value).as_ptr());
         }
         chat::scroll_bar(self.0, id);
+        if changed
+            && !(id == STATUS && value.starts_with("Feed updated") && !value.contains("Back"))
+        {
+            access::announce(self.0, value, false);
+        }
     }
     fn value(&self, id: i32) -> String {
         let len = unsafe { GetWindowTextLengthW(self.child(id)) }.clamp(0, 150000);
@@ -309,6 +362,9 @@ impl Window {
         unsafe {
             EnableWindow(self.child(id), i32::from(on));
         }
+    }
+    fn enabled(&self, id: i32) -> bool {
+        unsafe { IsWindowEnabled(self.child(id)) != 0 }
     }
     fn geometry(&self) -> String {
         let mut r = Rect::default();
@@ -332,87 +388,91 @@ impl Window {
                 a.top,
                 a.right - a.left,
                 a.bottom - a.top,
-                GetDpiForWindow(self.0)
+                display_dpi(self.0)
             )
         }
     }
 }
 
-fn layout(w: Handle) {
-    let mut r = Rect::default();
-    if unsafe { GetClientRect(w, &mut r) } == 0 || r.right <= 0 || r.bottom <= 0 {
-        return;
-    }
-    let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
-    let width = r.right * 96 / dpi;
-    let height = r.bottom * 96 / dpi;
-    let place = |id, x: i32, y: i32, dx: i32, dy: i32| unsafe {
-        MoveWindow(
-            GetDlgItem(w, id),
-            x * dpi / 96,
-            y * dpi / 96,
-            dx.max(1) * dpi / 96,
-            dy.max(1) * dpi / 96,
-            1,
-        );
-    };
-    if town::shown(w, SKY) {
-        town::layout_town(w, width, height, &place);
-        paint::pad(w);
-        return;
-    }
-    let bar = town::layout_header(width, &place);
-    let section = |id, x, y, dx, dy| place(id, x, y + bar, dx, dy);
-    if chat::layout_chat(w, width, height - bar, &section) {
-        paint::pad(w);
-        return;
-    }
-    let compact = width < 650;
-    let top = bar + if compact { 77 } else { 94 };
-    place(FIND_LABEL, 18, bar + 9, width - 36, 22);
-    place(SEARCH, 18, bar + 35, width - 193, 36);
-    place(REFRESH, width - 162, bar + 35, 144, 36);
-    let footer = if compact { 102 } else { 92 };
-    let end = height - footer;
-    let (x, y, span, bottom) = if width >= 700 {
-        let half = width * 44 / 100;
-        (half + 9, top, width - half - 27, end)
-    } else {
-        (
-            18,
-            top + ((end - top) * 43 / 100).max(102),
-            width - 36,
-            top - 10 + ((end - top) * 43 / 100).max(102),
-        )
-    };
-    place(COUNT, 18, top, if x == 18 { span } else { x - 36 }, 24);
-    place(
-        LIST,
-        18,
-        top + 26,
-        if x == 18 { span } else { x - 36 },
-        bottom - top - 26,
-    );
-    if compact {
+// Windows dispatches messages itself between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
+#[derive(Default)]
+struct Events {
+    app: RefCell<Option<App>>,
+    next_frame: Cell<Option<Instant>>,
+    resize: Cell<bool>,
+    retint: Cell<bool>,
+    error: Cell<Option<&'static str>>,
+    deferred: RefCell<Vec<(u32, usize)>>,
+}
+thread_local! {
+    static EVENTS: Events = Events::default();
+}
+
+fn moving() -> bool {
+    EVENTS.with(|events| events.next_frame.get().is_some())
+}
+
+impl Events {
+    fn begin_move(&self, w: Handle) {
+        room::leave_town();
+        self.next_frame.set(Some(Instant::now()));
         unsafe {
-            let list = GetDlgItem(w, LIST);
-            let selected = SendMessageW(list, LB_CURRENT, 0, 0);
-            let current = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
-            if selected >= 0
-                && (selected < current
-                    || selected >= current + ((bottom - top - 26) / 64).max(1) as isize)
-            {
-                SendMessageW(list, LB_SETTOPINDEX, selected as usize, 0);
-            }
+            KillTimer(w, town::CLOCK);
+            SetTimer(w, MOVE_TIMER, MOVE_FRAME_MS.div_ceil(2), 0);
         }
     }
-    place(TITLE, x, y, span, 24);
-    place(DETAIL, x, y + 26, span, end - y - 26);
-    place(READ, 18, end + 13, 137, 35);
-    place(BACK, 164, end + 13, 92, 35);
-    place(CLOSE, width - 113, end + 13, 95, 35);
-    place(STATUS, 18, end + 56, width - 36, footer - 57);
-    paint::pad(w);
+
+    fn queue_frame(&self, w: Handle) {
+        self.queue_if_due(Instant::now(), || unsafe {
+            PostMessageW(w, MOVE_FRAME, 0, 0) != 0
+        });
+    }
+
+    fn queue_if_due(&self, now: Instant, post: impl FnOnce() -> bool) {
+        if self.next_frame.get().is_some_and(|next| now >= next) && post() {
+            self.next_frame
+                .set(Some(now + Duration::from_millis(MOVE_FRAME_MS.into())));
+        }
+    }
+
+    fn fit_pending(&self, w: Handle) {
+        if self.resize.take() {
+            if room::resize_text(w) {
+                paint::fonts(w);
+            }
+            layout(w);
+        }
+    }
+
+    fn pulse(&self, w: Handle, tick: bool) {
+        if self.error.get().is_some() {
+            return;
+        }
+        let Ok(mut slot) = self.app.try_borrow_mut() else {
+            return;
+        };
+        let Some(app) = slot.as_mut().filter(|app| app.window.0 == w && !app.check) else {
+            return;
+        };
+        if tick {
+            self.fit_pending(w);
+        }
+        if let Err(reason) = app.move_update(tick) {
+            self.error.set(Some(reason));
+        }
+    }
+
+    fn end_move(&self, w: Handle) {
+        self.next_frame.set(None);
+        unsafe {
+            KillTimer(w, MOVE_TIMER);
+            for (kind, value) in self.deferred.take() {
+                PostMessageW(w, kind, value, 0);
+            }
+            PostMessageW(w, VIEW_CHANGED, 0, 0);
+            PostMessageW(w, SAVE_PLACEMENT, 0, 0);
+        }
+    }
 }
 
 unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) -> isize {
@@ -421,6 +481,52 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
     }
     match kind {
         0x0110 => 1,
+        0x0231 => {
+            EVENTS.with(|events| events.begin_move(w));
+            1
+        }
+        0x0232 => {
+            EVENTS.with(|events| events.end_move(w));
+            1
+        }
+        0x0113 if a == MOVE_TIMER => {
+            EVENTS.with(|events| events.queue_frame(w));
+            1
+        }
+        0x0216 => {
+            EVENTS.with(|events| events.queue_frame(w));
+            0
+        }
+        MOVE_FRAME if moving() => {
+            EVENTS.with(|events| events.pulse(w, true));
+            1
+        }
+        UPDATE if moving() => {
+            EVENTS.with(|events| events.pulse(w, false));
+            1
+        }
+        ACTION | ACTIVATED | SYSTEM_LIGHT if moving() => {
+            EVENTS.with(|events| events.deferred.borrow_mut().push((kind, a)));
+            1
+        }
+        0x0020 if b as u16 == 1 && a as Handle != w && room::town_cursor(a as Handle) => {
+            unsafe { SetWindowLongPtrW(w, 0, 1) };
+            1
+        }
+        0x004e if b != 0 && unsafe { tips::label(w, b) } => 1,
+        0x1a | 0x15 => {
+            if room::refresh_scale() {
+                placement::fit_text(w);
+            }
+            room::resize_text(w);
+            paint::fonts(w);
+            layout(w);
+            paint::system_colors(w);
+            unsafe {
+                PostMessageW(w, SYSTEM_LIGHT, 0, 0);
+            }
+            0
+        }
         0x0006 => {
             unsafe {
                 PostMessageW(w, ACTIVATED, 0, 0);
@@ -428,13 +534,36 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
             0
         }
         0x0005 => {
-            layout(w);
+            EVENTS.with(|events| {
+                events.resize.set(true);
+                if moving() {
+                    events.queue_frame(w);
+                } else {
+                    events.fit_pending(w);
+                    unsafe { PostMessageW(w, VIEW_CHANGED, 0, 0) };
+                }
+            });
             1
         }
-        0x0024 if b != 0 => {
-            let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
+        0x001e | 0x0218 => {
             unsafe {
-                (*(b as *mut Sizing)).min_track = [420 * dpi / 96, 465 * dpi / 96];
+                PostMessageW(w, SYSTEM_LIGHT, 0, 0);
+            }
+            0
+        }
+        0x0024 if b != 0 => {
+            let dpi = room::target_dpi(unsafe { display_dpi(w) });
+            unsafe {
+                let mut minimum = [420 * dpi / 96, 465 * dpi / 96];
+                let mut monitor = Monitor {
+                    size: size_of::<Monitor>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(w, 2), &mut monitor) != 0 {
+                    minimum[0] = minimum[0].min(monitor.work.right - monitor.work.left);
+                    minimum[1] = minimum[1].min(monitor.work.bottom - monitor.work.top);
+                }
+                (*(b as *mut Sizing)).min_track = minimum;
             }
             1
         }
@@ -451,13 +580,18 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
                     0x14,
                 );
             }
+            room::resize_text(w);
             paint::fonts(w);
+            transcript::retint(w);
             layout(w);
+            unsafe {
+                PostMessageW(w, VIEW_CHANGED, 0, 0);
+            }
             1
         }
-        0x0232 | 0x0212 => {
+        0x0018 | 0x0212 => {
             unsafe {
-                PostMessageW(w, UPDATE, 0, 0);
+                PostMessageW(w, VIEW_CHANGED, 0, 0);
             }
             0
         }
@@ -474,8 +608,22 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
                 (id, code),
                 (LIST, 1 | 2)
                     | (SEARCH, 0x300)
-                    | (WORKSPACE | CLOSE | BACK | REFRESH | READ | TALK | 2, 0)
-            ) || (((town::HOME..=VISIT).contains(&id) || camera::CONTROLS.contains(&id))
+                    | (
+                        WORKSPACE
+                            | CLOSE
+                            | BACK
+                            | REFRESH
+                            | READ
+                            | TALK
+                            | TOGGLE_DETAIL
+                            | PREV_FILE
+                            | PREV_REV
+                            | NEXT_REV
+                            | 2,
+                        0
+                    )
+            ) || (((town::HOME..=VISIT).contains(&id)
+                || (camera::FLAT..=camera::VIEW).contains(&id))
                 && code == 0)
                 || chat::notification(id, code)
             {
@@ -489,21 +637,26 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
     }
 }
 
-const READER_OFFLINE: &str = "Workspace reader unavailable. Press F5 to reconnect.";
+const READER_OFFLINE: &str = "Not connected. Try again (F5).";
 struct Reader {
+    busy: bool,
     folder: Option<std::ffi::OsString>,
     process: Child,
     input: Option<SyncSender<String>>,
     output: Receiver<Reply>,
 }
 impl Reader {
-    fn start(window: &Window, folder: Option<&OsStr>) -> Outcome<Self> {
+    fn start(window: &Window, folder: Option<&OsStr>, busy: bool) -> Outcome<Self> {
         let path = std::env::current_exe()
             .map_err(|_| "Cannot locate the workspace reader.")?
             .with_file_name("stead-reader.exe");
         let reader_lock = crate::verify::reader(&path)?;
         let mut command = Command::new(&path);
         command.current_dir(path.parent().ok_or("Cannot locate the reader directory.")?);
+        command.env(
+            "STEAD_NATIVE_BUSY",
+            if busy && folder.is_none() { "1" } else { "0" },
+        );
         match folder {
             Some(path) => command.arg("--workspace").arg(path),
             None => command.arg("--sample"),
@@ -521,6 +674,7 @@ impl Reader {
         let (input, commands) = mpsc::sync_channel::<String>(16);
         let (events, output) = mpsc::sync_channel(REPLY_CAPACITY);
         let address = window.0;
+        let skins = scene::skin_count();
         thread::spawn(move || {
             while let Ok(command) = commands.recv() {
                 if writeln!(pipe, "{command}").is_err() {
@@ -530,7 +684,7 @@ impl Reader {
         });
         thread::spawn(move || {
             loop {
-                let reply = read_reply(&mut stream).unwrap_or(Reply::Lost);
+                let reply = read_reply(&mut stream, skins).unwrap_or(Reply::Lost);
                 let end = matches!(reply, Reply::Lost);
                 if events.send(reply).is_err() {
                     break;
@@ -542,6 +696,7 @@ impl Reader {
         });
         Ok(Self {
             folder: folder.map(OsStr::to_owned),
+            busy,
             process,
             input: Some(input),
             output,
@@ -578,6 +733,7 @@ impl Drop for Reader {
 
 struct App {
     reader: Reader,
+    names: access::Names,
     window: Window,
     feed: Feed,
     town: Town,
@@ -585,29 +741,38 @@ struct App {
     connected: bool,
     loading: bool,
     reading: bool,
+    reader_list: bool,
+    page: Page,
+    sample_request: bool,
+    expanded: bool,
+    summary: bool,
     request: u64,
     check: bool,
+    check_chat: bool,
     sample: bool,
 }
 
-pub fn run(folder: Option<&OsStr>, check: bool) -> Outcome {
-    let window = Window::new(folder.is_none())?;
-    let reader = Reader::start(&window, folder)?;
-    if let Some(path) = folder {
-        window.caption(path);
+pub fn run(folder: Option<&OsStr>, check: bool, sample_request: bool, busy: bool) -> Outcome {
+    let _fonts = typefaces::load()?;
+    transcript::load()?;
+    let (window, maximized) = Window::new(folder.is_none(), check)?;
+    let names = access::Names::install(window.0)?;
+    for id in [chat::HISTORY, DETAIL] {
+        transcript::no_caret(&window, id);
     }
+    let reader = Reader::start(&window, folder, busy)?;
     if check {
         if unsafe { SetTimer(window.0, 1, 15000, 0) } == 0 {
             return Err("Could not set a deadline.");
         }
     } else {
         unsafe {
-            ShowWindow(window.0, 1);
+            ShowWindow(window.0, if maximized { 3 } else { 1 });
         }
-        window.focus(SEARCH);
     }
     let mut app = App {
         reader,
+        names,
         window,
         feed: Feed::default(),
         town: Town::default(),
@@ -615,29 +780,56 @@ pub fn run(folder: Option<&OsStr>, check: bool) -> Outcome {
         connected: false,
         loading: false,
         reading: false,
+        reader_list: false,
+        page: Page::default(),
+        sample_request,
+        expanded: false,
+        summary: false,
         request: 0,
         check,
+        check_chat: false,
         sample: folder.is_none(),
     };
     app.refresh()?;
     if !check || app.sample {
         app.town_view();
     }
-    loop {
-        match app.run() {
-            Err(READER_OFFLINE) if !app.check => app.reader_lost(),
-            outcome => return outcome,
-        }
-    }
+    EVENTS.with(|events| {
+        events.app.replace(Some(app));
+        let result = loop {
+            match events.run() {
+                Err(READER_OFFLINE) if !check => {
+                    events.app.borrow_mut().as_mut().unwrap().reader_lost()
+                }
+                outcome => break outcome,
+            }
+        };
+        drop(events.app.take());
+        result
+    })
 }
 
-impl App {
-    fn run(&mut self) -> Outcome {
+impl Events {
+    fn run(&self) -> Outcome {
         let mut message = Message::default();
         loop {
-            if self.drain_replies()? {
-                return Ok(());
+            if let Some(reason) = self.error.take() {
+                return Err(reason);
             }
+            let window = {
+                let mut slot = self.app.borrow_mut();
+                let app = slot.as_mut().unwrap();
+                self.fit_pending(app.window.0);
+                if self.retint.take() {
+                    transcript::retint(app.window.0);
+                }
+                app.update_tools();
+                if app.drain_replies()? {
+                    return Ok(());
+                }
+                app.update_places();
+                app.window.0
+            };
             let code = unsafe { GetMessageW(&mut message, 0, 0, 0) };
             if code < 0 {
                 return Err("Windows could not deliver an event.");
@@ -645,55 +837,126 @@ impl App {
             if code == 0 {
                 return Ok(());
             }
-            if message.hwnd == self.window.0 {
+            let mut slot = self.app.borrow_mut();
+            let app = slot.as_mut().unwrap();
+            if message.hwnd == app.window.0 {
                 match message.kind {
                     UPDATE => continue,
+                    SAVE_PLACEMENT if !app.check => {
+                        placement::save(app.window.0);
+                        continue;
+                    }
+                    SYSTEM_LIGHT => {
+                        app.refresh_motion();
+                        app.town.camera.refresh_light(&app.window);
+                        app.draw_blocks()?;
+                        continue;
+                    }
                     ACTIVATED => {
-                        self.reset_review();
+                        app.reset_review();
+                        continue;
+                    }
+                    VIEW_CHANGED => {
+                        app.schedule_town();
+                        app.draw_blocks()?;
+                        continue;
+                    }
+                    0x0113 if message.w == room::LEAVE_TIMER => {
+                        unsafe {
+                            KillTimer(app.window.0, room::LEAVE_TIMER);
+                        }
                         continue;
                     }
                     0x0113 if message.w == town::CLOCK => {
-                        self.draw_blocks()?;
+                        app.town_tick()?;
                         continue;
                     }
                     0x0113 if message.w == chat::REVIEW_TIMER => {
-                        self.arm_review();
+                        app.arm_review();
                         continue;
                     }
                     ACTION => {
                         let id = (message.w & 0xffff) as i32;
                         if id == CLOSE {
-                            if self.can_leave() {
+                            if app.can_leave() {
+                                if !app.check {
+                                    placement::save(app.window.0);
+                                }
                                 return Ok(());
                             }
                             continue;
                         }
-                        self.command(id, message.w >> 16)?;
+                        app.command(id, message.w >> 16)?;
                         continue;
                     }
-                    0x0113 if self.check => return Err("Native check timed out."),
+                    0x0113 if app.check => return Err("Native check timed out."),
                     _ => {}
                 }
             }
-            if self.town.open
-                && !self.reviewing()
+            if message.kind == 0x203 {
+                let id = unsafe { GetDlgCtrlID(message.hwnd) };
+                if repeat_press(id) && message.hwnd == app.window.child(id) {
+                    message.kind = 0x201;
+                }
+            }
+            if matches!(message.kind, KEY_DOWN | 0x201) {
+                paint::input(message.kind == KEY_DOWN);
+            }
+            if matches!(message.kind, 0x200 | 0x2a3 | 0x201) {
+                room::pointer(app.window.0, &message);
+                app.update_tools();
+            }
+            if app.town.open
+                && !app.reviewing()
                 && matches!(message.kind, 0x200..=0x202)
-                && self.scene_input(&message)?
+                && app.scene_input(&message)?
             {
                 continue;
             }
-            if message.kind == KEY_DOWN && self.keyboard(message.w, message.l & (1 << 30) != 0)? {
+            if message.kind == KEY_DOWN {
+                room::keyboard();
+            }
+            if message.kind == KEY_DOWN && app.keyboard(message.w, message.l & (1 << 30) != 0)? {
                 continue;
             }
+            if matches!(message.kind, KEY_DOWN | 0x102)
+                && !dialog_input(message.kind, message.w, unsafe { GetDlgCtrlID(GetFocus()) })
+            {
+                continue;
+            }
+            drop(slot);
             unsafe {
-                if IsDialogMessageW(self.window.0, &mut message) == 0 {
+                if IsDialogMessageW(window, &mut message) == 0 {
                     TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
             }
         }
     }
+}
+
+impl App {
+    fn update_places(&mut self) {
+        if self.town.tools {
+            room::fit_labels(self);
+        }
+        room::town_pointer(self);
+    }
+
+    fn move_update(&mut self, tick: bool) -> Outcome {
+        self.update_tools();
+        if let Ok(reply) = self.reader.output.try_recv() {
+            self.consume(reply)?;
+        }
+        if tick {
+            self.request_frame()?;
+        }
+        self.update_places();
+        Ok(())
+    }
+
     fn reader_lost(&mut self) {
+        self.page = Page::default();
         self.reader.stop();
         self.connected = false;
         self.clear_town();
@@ -705,8 +968,6 @@ impl App {
             ..Feed::default()
         };
         self.chat_disconnected();
-        self.window.enable(TALK, false);
-        self.window.enable(BACK, false);
         self.window.text(READ, "&Open result");
         self.show(None, false);
         self.window.text(STATUS, READER_OFFLINE);
@@ -740,8 +1001,33 @@ impl App {
             return Ok(true);
         }
         let focus = unsafe { GetFocus() };
+        if ctrl && key == 0x57 {
+            unsafe {
+                PostMessageW(self.window.0, ACTION, CLOSE as usize, 0);
+            }
+            return Ok(true);
+        }
+        if key == 0x0d && !ctrl && focus != 0 {
+            let id = unsafe { GetDlgCtrlID(focus) };
+            if enter_click(id) && self.window.child(id) == focus {
+                if self.reviewing() {
+                    self.chat_key(key, ctrl, focus)?;
+                }
+                if self.window.enabled(id) && town::shown(self.window.0, id) {
+                    self.window.send(id, 0xf5, 0, 0);
+                }
+                return Ok(true);
+            }
+        }
+        if key == 9 {
+            if self.reviewing() {
+                self.chat_key(key, ctrl, focus)?;
+            }
+            room::tab(&self.window, unsafe { GetKeyState(0x10) } < 0);
+            return Ok(true);
+        }
         if self.reviewing() {
-            return self.chat_key(key, ctrl, focus, repeat);
+            return self.chat_key(key, ctrl, focus);
         }
         if ctrl && matches!(key, 0x31..=0x33) {
             if !repeat {
@@ -749,121 +1035,179 @@ impl App {
             }
             return Ok(true);
         }
-        if self.chat.open && (self.in_conversation(focus) || matches!(key, 0x74 | 0x75)) {
-            return self.chat_key(key, ctrl, focus, repeat);
-        }
-        if self.town.open {
-            if repeat && matches!(key, 0x4d | 0x49 | 0x43 | 0x45 | 0x54 | 0x4c | 0xdb | 0xdd) {
-                return Ok(true);
+        if !ctrl && let Some(id) = self.request_key(key, focus) {
+            if !repeat {
+                self.chat_command(id)?;
             }
-            return self.town_key(key, ctrl, focus);
-        }
-        if self.chat.open {
-            return self.chat_key(key, ctrl, focus, repeat);
+            return Ok(true);
         }
         let list = focus == self.window.child(LIST);
         let search = focus == self.window.child(SEARCH);
+        let detail = focus == self.window.child(DETAIL);
         match key {
-            0x54 if ctrl && !repeat => self.open_chat()?,
-            0x4f if ctrl => self.choose()?,
+            0x4f if ctrl => self.navigate(WORKSPACE)?,
             0x46 if ctrl => {
+                self.expand_feed()?;
                 self.window.focus(SEARCH);
                 self.window.send(SEARCH, 0xb1, 0, -1);
             }
-            0x57 if ctrl => unsafe {
-                PostMessageW(self.window.0, ACTION, CLOSE as usize, 0);
-            },
+            0x54 if ctrl => {
+                if self.in_conversation(focus) {
+                    self.navigate(UPDATES)?;
+                } else {
+                    self.navigate(TALK)?;
+                }
+            }
             0x74 => self.refresh()?,
-            0x75 => self.window.focus(if list { DETAIL } else { LIST }),
-            0x0d | 0x28 if search => self.window.focus(LIST),
+            0x1b if self.town.camera.mapped() && room::town_focus(self.window.0) => {
+                self.move_camera(camera::MAP)?
+            }
+            0x1b if self.reading || self.expanded || list || search => self.escape()?,
+            0x75 if list || detail || self.expanded || self.reading => {
+                if list && !self.reading && !self.expanded {
+                    self.expand_feed()?;
+                }
+                self.focus_feed(list);
+            }
+            0x0d | 0x28 if search => self.focus_feed(false),
             0x0d if list => self.open()?,
-            0x1b => self.escape()?,
             0x21 | 0x22 if ctrl && self.reading => {
                 self.result_command(if key == 0x21 { "previous" } else { "next" })?
             }
             0x25 | 0x27 if ctrl && self.reading && list => {
                 self.result_command(if key == 0x25 { "previous" } else { "next" })?
             }
+            _ if self.in_conversation(focus) => return self.chat_key(key, ctrl, focus),
+            _ if room::town_focus(self.window.0) || focus == self.window.0 || focus == 0 => {
+                if repeat
+                    && matches!(
+                        key,
+                        0x56 | 0x4d | 0x49 | 0x43 | 0x45 | 0x54 | 0x4c | 0xdb | 0xdd
+                    )
+                {
+                    return Ok(true);
+                }
+                return self.town_key(key, ctrl, focus);
+            }
             _ => return Ok(false),
         }
         Ok(true)
     }
     fn command(&mut self, id: i32, code: usize) -> Outcome {
-        if self.chat.open && (self.reviewing() || chat::notification(id, code) || id == 2) {
+        if self.reviewing() {
             return self.chat_command(id);
         }
-        if matches!(id, HOME | UPDATES | WORKSPACE | TALK | VISIT | LATEST) {
+        if matches!(id, HOME | WORKSPACE | TALK | VISIT | LATEST) {
             return self.navigate(id);
         }
-        if self.town.open {
-            return self.town_press(id);
-        }
-        if self.chat.open {
+        if chat::notification(id, code) {
             return self.chat_command(id);
         }
         match id {
+            UPDATES => self.expand_feed()?,
+            TOGGLE_DETAIL => self.focus_feed(if self.reading {
+                self.reader_list
+            } else {
+                !self.summary
+            }),
             REFRESH => self.refresh()?,
+            PREV_FILE if self.reading => self.result_command("previous")?,
+            PREV_REV | NEXT_REV if self.reading => self.change_revision(id == NEXT_REV)?,
             READ if self.reading => self.result_command("cycle")?,
             READ => self.open()?,
-            BACK if self.reading => self.escape()?,
-            2 => self.escape()?,
+            BACK if self.reading => self.back()?,
+            2 if self.reading || self.expanded => self.escape()?,
             SEARCH => {
                 let text = self.window.value(SEARCH);
                 if self.feed.query != text {
                     self.back()?;
+                    if self.expanded && self.summary {
+                        self.summary = false;
+                        self.compose();
+                    }
                     self.feed.filter(text);
                     self.show(None, false);
                 }
             }
             LIST => {
                 let index = self.window.send(LIST, LB_CURRENT, 0, 0);
-                if index >= 0 && self.feed.position() != Some(index as usize) {
-                    self.back()?;
+                if index >= 0 {
+                    let changed = self.feed.position() != Some(index as usize);
+                    if changed && self.reading {
+                        self.back()?;
+                        if town::shown(self.window.0, LIST) {
+                            self.window.focus(LIST);
+                        } else {
+                            self.expand_feed()?;
+                        }
+                    }
                     self.feed.select(index as usize);
-                    self.details();
+                    if !self.reading {
+                        self.details();
+                        self.pick_feed()?;
+                    }
                 }
                 if code == 2 {
                     self.open()?;
                 }
             }
-            _ => {}
+            _ => self.town_press(id)?,
         }
+        Ok(())
+    }
+    fn focus_feed(&mut self, detail: bool) {
+        if self.reading {
+            self.reader_list = !detail;
+        } else {
+            self.summary = detail;
+        }
+        self.compose();
+        self.window.focus(if detail { DETAIL } else { LIST });
+    }
+    fn expand_feed(&mut self) -> Outcome {
+        self.back()?;
+        self.expanded = true;
+        self.summary = false;
+        self.compose();
+        self.window.focus(LIST);
         Ok(())
     }
     fn back(&mut self) -> Outcome {
         if self.reading {
             self.result_command("close")?;
             self.reading = false;
+            self.page = Page::default();
+            if let Err(reason) = self.names.label(DETAIL, "Result details") {
+                self.window.note(reason);
+            }
             self.window.text(READ, "&Open result");
-            self.window.enable(BACK, false);
             self.details();
-            self.hint();
+            self.window.text(STATUS, "");
+            self.compose();
+            if self.expanded {
+                self.focus_feed(self.summary);
+            } else {
+                self.window.focus(chat::HISTORY);
+            }
         }
         Ok(())
     }
     fn escape(&mut self) -> Outcome {
         if self.reading {
-            self.back()?;
-            if self.town.return_to_chat {
-                self.town.return_to_chat = false;
-                if self.town.from_chat {
-                    self.town_view();
-                    self.navigate(VISIT)?;
-                } else {
-                    self.open_chat()?;
-                }
-            } else if self.town.from_result {
-                self.town_view();
-            } else {
-                self.window.focus(LIST);
+            if self.reader_list && !town::shown(self.window.0, DETAIL) {
+                self.focus_feed(true);
+                return Ok(());
             }
+            return self.back();
+        }
+        if self.expanded && self.summary && !town::shown(self.window.0, LIST) {
+            self.focus_feed(false);
         } else if !self.feed.query.is_empty() {
             self.window.text(SEARCH, "");
-            self.window.focus(SEARCH);
+            self.command(SEARCH, 0)?;
+            self.window.focus(if self.expanded { SEARCH } else { LIST });
         } else {
-            unsafe {
-                PostMessageW(self.window.0, ACTION, CLOSE as usize, 0);
-            }
+            self.navigate(TALK)?;
         }
         Ok(())
     }
@@ -873,16 +1217,18 @@ impl App {
             Ok(None) => return Ok(()),
             Err(reason) => {
                 self.window.text(STATUS, reason);
+                self.window.note(reason);
                 return Ok(());
             }
         };
         if !self.can_leave() {
             return Ok(());
         }
-        let reader = match Reader::start(&self.window, Some(&path)) {
+        let reader = match Reader::start(&self.window, Some(&path), false) {
             Ok(reader) => reader,
             Err(reason) => {
                 self.window.text(STATUS, reason);
+                self.window.note(reason);
                 return Ok(());
             }
         };
@@ -892,17 +1238,19 @@ impl App {
         self.clear_chat_controls();
         self.connected = false;
         self.sample = false;
+        self.sample_request = false;
+        self.page = Page::default();
         self.clear_town();
-        self.window.text(town::MODE, "Local workspace");
+        self.expanded = false;
         self.reading = false;
         self.loading = false;
-        self.window.caption(&path);
+        unsafe {
+            SetWindowTextW(self.window.0, wide("Stead").as_ptr());
+        }
         self.window.text(REFRESH, "&Refresh");
         self.window.text(SEARCH, "");
         self.window.text(READ, "&Open result");
-        self.window.enable(BACK, false);
         self.show(None, false);
-        self.window.focus(SEARCH);
         self.refresh()?;
         self.town_view();
         Ok(())
@@ -912,7 +1260,11 @@ impl App {
             return Ok(());
         }
         if self.reader.input.is_none() {
-            match Reader::start(&self.window, self.reader.folder.as_deref()) {
+            match Reader::start(
+                &self.window,
+                self.reader.folder.as_deref(),
+                self.reader.busy,
+            ) {
                 Ok(reader) => self.reader = reader,
                 Err(reason) => {
                     self.window.text(STATUS, reason);
@@ -921,12 +1273,15 @@ impl App {
                 }
             }
         }
+        if self.chat.open && !self.chat.reconnecting {
+            if !self.may_leave() {
+                return Ok(());
+            }
+            self.chat_disconnected();
+        }
         self.back()?;
         self.loading = true;
-        if self.town.open {
-            self.draw_town();
-        }
-        self.window.enable(TALK, false);
+        self.draw_town();
         self.window.enable(READ, false);
         self.window.text(STATUS, "Loading feed…");
         self.reader.send("refresh")
@@ -936,15 +1291,22 @@ impl App {
             return Ok(());
         }
         if self.reading {
-            self.window.focus(DETAIL);
+            self.focus_feed(true);
             return Ok(());
         }
         if let Some(index) = self.feed.selected {
             self.reading = true;
+            self.reader_list = false;
             self.request += 1;
             self.window.enable(READ, false);
-            self.window.enable(BACK, true);
+            self.window.text(READ, "&Next file");
+            self.page = Page::default();
+            self.window.text(BYLINE, "");
+            self.window.text(FILENAME, "");
             self.window.text(STATUS, "Reading result…");
+            self.window
+                .document(transcript::Document::plain("Reading result…"));
+            self.compose();
             if !self.check {
                 self.window.focus(DETAIL);
             }
@@ -961,15 +1323,27 @@ impl App {
         Ok(())
     }
     fn show(&self, anchor: Option<String>, keep_detail: bool) {
-        self.window.send(LIST, 0xb, 0, 0);
+        let visible = town::shown(self.window.0, LIST);
+        if visible {
+            self.window.send(LIST, 0xb, 0, 0);
+        }
         self.window.send(LIST, 0x184, 0, 0);
-        for i in &self.feed.shown {
-            self.window.send(
+        paint::bind_rows(&self.feed);
+        for &i in &self.feed.shown {
+            let row = &self.feed.entries[i];
+            let index = self.window.send(
                 LIST,
                 0x180,
                 0,
-                wide(&self.feed.entries[*i].label).as_ptr() as isize,
+                wide(&self.feed.label(row)).as_ptr() as isize,
             );
+            if index >= 0
+                && let Some(skin) = self.feed.portrait(row)
+            {
+                const LB_SETITEMDATA: u32 = 0x19a;
+                self.window
+                    .send(LIST, LB_SETITEMDATA, index as usize, (skin + 1) as isize);
+            }
         }
         if let Some(index) = self.feed.position() {
             self.window.send(LIST, LB_SELECT, index, 0);
@@ -983,33 +1357,30 @@ impl App {
         {
             self.window.send(LIST, LB_SETTOPINDEX, index, 0);
         }
-        self.window.send(LIST, 0xb, 1, 0);
+        if visible {
+            self.window.send(LIST, 0xb, 1, 0);
+        }
         unsafe {
             InvalidateRect(self.window.child(LIST), std::ptr::null(), 1);
         }
-        let total = self.feed.entries.len();
-        self.window.text(
-            COUNT,
-            &format!("&Updates   ·   {} of {total}", self.feed.shown.len()),
-        );
         if !keep_detail {
             self.details();
         }
+        room::feed_changed(self.window.0);
     }
     fn details(&self) {
         self.window
             .enable(READ, !self.loading && self.feed.selected.is_some());
-        self.window.text(TITLE, "&Details");
+
         let text = match self.feed.selected {
-            Some(i) => &self.feed.entries[i].detail,
+            Some(i) => &self.feed.detail(&self.feed.entries[i]),
             None if self.feed.entries.is_empty() => "No updates to show.",
             None => "No matches. Press Esc to clear your search.",
         };
-        self.window.text(DETAIL, text);
-    }
-    fn hint(&self) {
-        self.window
-            .text(STATUS, "Enter opens    F6 switches panes    Esc goes back");
+        self.window.document(transcript::Document::summary(text));
+        if self.feed.selected.is_none() && self.expanded && !self.reading {
+            self.window.repaint(&[LIST]);
+        }
     }
     fn consume(&mut self, reply: Reply) -> Outcome<bool> {
         match reply {
@@ -1018,7 +1389,7 @@ impl App {
                 self.residents(revision, people);
                 self.draw_blocks()?;
                 if self.town.revision == revision {
-                    self.sample_conversation()?;
+                    self.first_conversation()?;
                 }
                 if self.check
                     && self.sample
@@ -1030,8 +1401,31 @@ impl App {
                 }
             }
             Reply::Talk(event) => return self.handle_chat(event),
+            Reply::Malformed(kind) => {
+                if kind == "feed" {
+                    self.loading = false;
+                    self.window.enable(READ, self.feed.selected.is_some());
+                } else if kind == "blocks" {
+                    self.town.camera.discard_pending();
+                    self.schedule_town();
+                }
+                let message = "Could not read an update. Try again (F5).";
+                self.window.text(STATUS, message);
+                if !self.reading && !self.reviewing() {
+                    self.window.note(message);
+                }
+            }
             Reply::Lost => return Err(READER_OFFLINE),
-            Reply::Status(text) => self.window.text(STATUS, &text),
+            Reply::Dates(revision, times) => {
+                if revision == self.feed.revision && times.len() == self.feed.entries.len() {
+                    self.feed.dates = times;
+                }
+            }
+            Reply::Status(text) => {
+                if !self.reading || text.starts_with("Feed updated") {
+                    self.window.text(STATUS, &text);
+                }
+            }
             Reply::Unavailable(revision) => {
                 if self.check {
                     return Err("Could not read the requested workspace.");
@@ -1039,16 +1433,21 @@ impl App {
                 if self.feed.replace(revision, vec![]) {
                     self.connected = false;
                     self.clear_town();
-                    self.window.enable(TALK, false);
                     self.chat_disconnected();
                     self.back()?;
                     self.loading = false;
                     self.show(None, false);
-                    self.window.text(
-                        DETAIL,
-                        "This workspace is unavailable. Start its Keywork server and press F5 to reconnect.",
-                    );
-                    self.window.text(STATUS, "Disconnected   ·   No data shown");
+                    self.page = Page::default();
+                    self.window.document(transcript::Document::summary(
+                        "This workspace is unavailable. Start its Stead server and try again (F5).",
+                    ));
+                    self.window.text(STATUS, READER_OFFLINE);
+                }
+            }
+            Reply::Requests(revision, entries) => {
+                if revision == self.feed.revision {
+                    self.announce_updates(&entries);
+                    self.feed.held_requests = Some(entries);
                 }
             }
             Reply::Feed(revision, entries) => {
@@ -1060,11 +1459,35 @@ impl App {
                     .map(|&i| self.feed.entries[i].key.clone());
                 let previous = self.feed.selected.map(|i| self.feed.entries[i].clone());
                 let reset_content = self.reading || self.loading;
+                if revision > self.feed.revision {
+                    self.announce_updates(&entries);
+                }
                 if !self.feed.replace(revision, entries) {
                     return Ok(false);
                 }
                 self.back()?;
                 self.loading = false;
+                if self.page.steps > 0 {
+                    self.page.steps -= 1;
+                    if self.page.steps > 0 {
+                        self.loading = true;
+                        self.reader.send("refresh")?;
+                        return Ok(false);
+                    }
+                    let key = self.page.reopen.take();
+                    if let Some(index) = self
+                        .feed
+                        .entries
+                        .iter()
+                        .position(|e| Some(&e.key) == key.as_ref())
+                    {
+                        if !self.feed.shown.contains(&index) {
+                            self.window.text(SEARCH, "");
+                            self.feed.filter(String::new());
+                        }
+                        self.feed.selected = Some(index);
+                    }
+                }
                 let keep = !reset_content
                     && previous.is_some()
                     && previous.as_ref() == self.feed.selected.map(|i| &self.feed.entries[i]);
@@ -1073,16 +1496,23 @@ impl App {
                 if self.town.open {
                     self.draw_town();
                 }
-                self.window.enable(TALK, true);
+
                 if self.chat.open && self.chat.reconnecting {
                     self.load_chat()?;
+                }
+                if let Some(file) = self.page.restore_file.take() {
+                    self.open()?;
+                    self.page.restore_file = Some(file);
                 }
                 if self.check && !self.sample {
                     return self.check_feed();
                 }
             }
             Reply::Hint(request, text) => {
-                if self.reading && request == self.request {
+                if self.reading
+                    && request == self.request
+                    && text.starts_with("Preview unavailable")
+                {
                     self.window.text(STATUS, &text);
                 }
             }
@@ -1093,12 +1523,7 @@ impl App {
             }
             Reply::Reading(revision, index, request, count, body) => {
                 if self.reading && request == self.request && self.feed.current(revision, index) {
-                    if count > 1 {
-                        self.window.text(READ, "&Next file");
-                        self.window.enable(READ, true);
-                    }
-                    self.window.text(TITLE, "&Details   ·   Read only");
-                    self.window.text(DETAIL, &body);
+                    self.read_page(index, count, &body)?;
                     if self.check {
                         return self.check_reading(count);
                     }
@@ -1112,4 +1537,96 @@ impl App {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn InvalidateRect(w: Handle, area: *const Rect, erase: i32) -> i32;
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn move_and_timer_messages_share_a_deadline_and_stop_on_release() {
+        let events = Events::default();
+        let start = Instant::now();
+        let interval = Duration::from_millis(MOVE_FRAME_MS.into());
+        let posts = Cell::new(0);
+        let post = || {
+            posts.set(posts.get() + 1);
+            true
+        };
+        events.next_frame.set(Some(start));
+        events.queue_if_due(start, || false);
+        events.queue_if_due(start, post);
+        events.queue_if_due(start + interval / 2, post);
+        assert_eq!(posts.get(), 1);
+        events.queue_if_due(start + interval, post);
+        events.next_frame.set(None);
+        events.queue_if_due(start + interval * 2, post);
+        assert_eq!(posts.get(), 2);
+    }
+
+    #[test]
+    fn dialog_letters_and_vertical_arrows_stay_in_fields_and_lists() {
+        for id in [SKY, camera::LEFT, town::FIRST, WORKSPACE, chat::CANCEL] {
+            assert!(!dialog_input(0x102, b's' as usize, id));
+            assert!(!dialog_input(KEY_DOWN, 0x26, id));
+            assert!(!dialog_input(KEY_DOWN, 0x28, id));
+            assert!(dialog_input(0x106, b'w' as usize, id));
+            assert!(dialog_input(KEY_DOWN, 0x20, id));
+        }
+        for id in [
+            SEARCH,
+            LIST,
+            DETAIL,
+            chat::DRAFT,
+            chat::HISTORY,
+            chat::ROSTER,
+        ] {
+            assert!(dialog_input(0x102, b's' as usize, id));
+            assert!(dialog_input(KEY_DOWN, 0x28, id));
+        }
+    }
+
+    #[test]
+    fn enter_keeps_special_handling_for_creatures_and_fields() {
+        for id in [
+            WORKSPACE,
+            camera::MAP,
+            READ,
+            chat::SEND,
+            chat::CANCEL,
+            chat::ALLOW,
+            chat::DENY,
+            chat::ASK_SHOW,
+        ] {
+            assert!(enter_click(id));
+        }
+        for id in [
+            town::FIRST,
+            town::LAST,
+            SKY,
+            LIST,
+            SEARCH,
+            chat::DRAFT,
+            chat::ROSTER,
+        ] {
+            assert!(!enter_click(id));
+        }
+    }
+
+    #[test]
+    fn repeat_presses_keep_native_double_clicks_for_text_lists_and_decisions() {
+        for id in [camera::STYLE, PREV_FILE, town::AFTER, SKY] {
+            assert!(repeat_press(id));
+        }
+        for id in [
+            LIST,
+            DETAIL,
+            chat::DRAFT,
+            chat::ROSTER,
+            chat::DENY,
+            chat::ALLOW,
+        ] {
+            assert!(!repeat_press(id));
+        }
+    }
 }

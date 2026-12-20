@@ -12,7 +12,7 @@ export function panelMenu(ask: PanelMenuAsk, preview?: boolean): PanelMenuItem[]
       ? []
       : [
           {
-            label: preview ? "Close native feed" : "Show native feed",
+            label: preview ? "Close the feed window" : "Show the feed window (preview)",
             action: "preview" as const,
             enabled: true,
           },

@@ -1,3 +1,4 @@
+export { windowFades } from "./activity.ts";
 export {
   type Axes,
   atRest,
@@ -50,6 +51,7 @@ export {
   type TownChange,
 } from "./change.ts";
 export { mixHex, overHex } from "./colour.ts";
+export { deliveriesAt } from "./delivery.ts";
 export {
   type Affine,
   type ArtOffset,
@@ -86,7 +88,14 @@ export {
   headingAlong,
   headingOf,
 } from "./facing.ts";
-export { type Aspect, aspects, front } from "./figure-art.ts";
+export {
+  type Aspect,
+  aspects,
+  type CreatureRounding,
+  creatureRounding,
+  figurePixel,
+  front,
+} from "./figure-art.ts";
 export {
   type Bearing,
   type Bearings,
@@ -132,6 +141,16 @@ export {
   withLineRects,
 } from "./green.ts";
 export {
+  evenCrop,
+  gridOffset,
+  minimumFit,
+  rasterStep,
+  rasterView,
+  sideMargin,
+  townFit,
+  wholeScale,
+} from "./grid.ts";
+export {
   droppedPairTakesItsRoadUp,
   type HandoffTally,
   handoffsFor,
@@ -139,10 +158,11 @@ export {
   type Pairing,
   partnershipsOf,
   roadGradeFor,
+  roadsInUse,
   tallyAfter,
   tallyOf,
 } from "./handoffs.ts";
-export { covers, hitAt, texelAt } from "./hit.ts";
+export { covers, hitAt, lineAt, pointAt, pointFor, texelAt } from "./hit.ts";
 export {
   type Appearance,
   type BannerTier,
@@ -197,6 +217,7 @@ export {
   workshopCell,
 } from "./layout.ts";
 export * from "./map/index.ts";
+export { type Caption, islandLine, townLines, workMarkLine } from "./meanings.ts";
 export {
   type BlockWorld,
   type Box,
@@ -261,17 +282,21 @@ export {
   doingOf,
   doorCrates,
   identityIndex,
+  nextSceneChange,
   type Partnership,
   type PorchNow,
   type ProjectSite,
   type Resident,
   residentsOf,
   type Stance,
+  sceneActivity,
+  smokeAfterMs,
   storeysFor,
   type ToolTier,
   undecorated,
   wallsAround,
 } from "./scene.ts";
+export { paintOrder } from "./seen-through.ts";
 export {
   directoriesIn,
   floorCap,
@@ -287,7 +312,7 @@ export {
   worksiteKey,
   worksitesAfter,
 } from "./sites.ts";
-export { type Backdrop, backdropOf, firefliesOf, type Light } from "./sky.ts";
+export { type Backdrop, backdropOf, firefliesOf, type Light, skyPixel } from "./sky.ts";
 export {
   type Manner,
   mannerOf,

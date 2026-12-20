@@ -47,7 +47,6 @@ import {
   talkingReadingOf,
   whyNoModelAnswers,
 } from "../../shell/models.ts";
-import { connectingPane } from "../../shell/open-failure.tsx";
 import { composerHold, promptReturnedNotice } from "../../shell/server-standing.ts";
 import { sessionWait } from "../../shell/session-waits.ts";
 import { EmptyState } from "../empty-state.tsx";
@@ -400,7 +399,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
       answer: (chosen) => talkOn(String(chosen), text),
     });
   };
-  const openConnect = (): void => props.shell.openPane(connectingPane);
+  const openConnect = (): void =>
+    props.shell.onboarding?.connect(props.shell.workspace, (model) => talkOn(model, undefined));
   const chatOnly = (): string | undefined => {
     const creature = creatureHere();
     if (creature === undefined) return undefined;
@@ -785,7 +785,8 @@ function sessionControlsOf(
         offered.length === 0
           ? {
               ask: connectAsk(nothingConnected),
-              answer: async () => shell.openPane(connectingPane),
+              answer: async () =>
+                shell.onboarding?.connect(shell.workspace, (model) => switchModel(id, model)),
             }
           : {
               ask: modelsAsk(undefined, offered),

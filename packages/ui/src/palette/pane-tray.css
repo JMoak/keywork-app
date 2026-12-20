@@ -54,7 +54,6 @@
   color: var(--kw-text-dim);
 }
 .kw-tray-key {
-  font: inherit;
   color: var(--kw-text-dim);
 }
 .kw-tray-row[data-selected] {

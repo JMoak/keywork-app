@@ -123,3 +123,37 @@ test("a lost answer response never triggers a second submission", async () => {
   expect(review.sent).toEqual([["call-1", "granted", "once"]]);
   expect(review.frames.join("\n")).toContain("could not be confirmed");
 });
+
+test("a request from ahead of the local clock never exposes a wire timestamp", async () => {
+  const review = fixture([{ ...write, askedAt: "9999-01-01T01:10:00Z" }]);
+  await review.refresh();
+  expect(review.frames[0]).toContain("just now");
+  expect(review.frames[0]).not.toContain("9999-01-01");
+});
+
+test("the question names the subject and file lines cannot impersonate sheet headings", async () => {
+  const review = fixture([
+    {
+      ...write,
+      arguments: { path: "invite.md", content: "Before\nAfter\n", mode: 420 },
+      preview: { path: "invite.md", before: null, after: "Before\nAfter\n" },
+    },
+  ]);
+  await review.refresh();
+  const sheet = review.frames[0]?.split("\t").at(-1)?.split("\x1f");
+  expect(sheet?.[0]).toBe("asks to write invite.md");
+  expect(sheet?.filter((line) => line === "After")).toHaveLength(1);
+  expect(sheet).toContain("│ Before");
+  expect(sheet).toContain("│ After");
+  expect(sheet).toContain("│ │ 420");
+  expect(sheet).not.toContain("Arguments");
+});
+
+test("command reviews preserve shell operators and show the entire command", async () => {
+  const { preview: _, ...base } = write;
+  const command = "bun test && echo ready";
+  const review = fixture([{ ...base, tool: "bash", arguments: { command } }]);
+  await review.refresh();
+  expect(review.frames[0]).toContain("asks to run bun test && echo ready");
+  expect(review.frames[0]).toContain("│ bun test && echo ready");
+});

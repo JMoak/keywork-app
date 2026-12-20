@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { KeyHint } from "../../chrome/key-act.tsx";
 import {
   cancelWord,
   cardKeysLine,
@@ -77,19 +78,23 @@ export function DeleteCard(props: DeleteCardProps) {
             onChange={(event) => props.onKeep(event.currentTarget.checked)}
           />
           <span>{keepWorkshopWord}</span>
-          <kbd>{keepKey}</kbd>
+          <KeyHint>{keepKey}</KeyHint>
         </label>
       </Show>
       <div class="kw-creature-card-buttons">
         <button
           type="button"
-          class="kw-creature-card-button"
+          class="kw-quiet-button kw-creature-card-button"
           data-tone="deny"
           onClick={() => props.onDelete()}
         >
           {deleteButtonWord(props.name)}
         </button>
-        <button type="button" class="kw-creature-card-button" onClick={() => props.onCancel()}>
+        <button
+          type="button"
+          class="kw-quiet-button kw-creature-card-button"
+          onClick={() => props.onCancel()}
+        >
           {cancelWord}
         </button>
       </div>

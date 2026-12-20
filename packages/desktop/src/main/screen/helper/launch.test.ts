@@ -77,6 +77,7 @@ describe("launching the input helper named by KEYWORK_INPUT_HELPER", () => {
     const started: string[] = [];
     const open = helperOpener(
       inputHelperPathFor({
+        packaged: true,
         platform: process.platform,
         resourcesPath,
         said: undefined,

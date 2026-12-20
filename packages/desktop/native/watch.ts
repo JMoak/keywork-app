@@ -3,7 +3,12 @@ import { type FeedChange, feedChangeKinds } from "@keywork-app/protocol";
 import { type FeedHeld, heldAfterChange, nothingHeld } from "../../ui/src/feed/order.ts";
 import { activeRows, maxKept, readFeed, type Snapshot } from "./source.ts";
 
-export function watch(snapshot: Snapshot, receive: (next: Snapshot) => void, lost: () => void) {
+export function watch(
+  snapshot: Snapshot,
+  receive: (next: Snapshot) => void,
+  lost: () => void,
+  townChanged?: (roster: boolean) => void,
+) {
   const stop = new AbortController();
   const client = snapshot.live;
   if (!client) return () => stop.abort();
@@ -82,6 +87,16 @@ export function watch(snapshot: Snapshot, receive: (next: Snapshot) => void, los
   void (async () => {
     for await (const envelope of events) {
       if (signal.aborted) return;
+      switch (envelope.type) {
+        case "creature.changed":
+          townChanged?.(true);
+          break;
+        case "creature.handoff":
+        case "creature.worksites":
+        case "creature.honours":
+          townChanged?.(false);
+          break;
+      }
       const change = feedChangeOf(envelope);
       if (change) apply(change);
     }

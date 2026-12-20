@@ -3,7 +3,7 @@ import {
   type HandoffTally,
   noHandoffs,
   type Pairing,
-  partnershipsOf,
+  roadsInUse,
   tallyAfter,
   tallyOf,
 } from "@keywork-app/habitat/block";
@@ -22,7 +22,7 @@ export function handoffSeamsOf(shell: Pick<ShellSeams, "client" | "feed">): Hand
 
 export function createPartnerships(seams: HandoffSeams): () => readonly Pairing[] {
   const tally = createHandoffTally(seams);
-  return createMemo(() => partnershipsOf(tally()), [], { equals: samePairings });
+  return createMemo(() => roadsInUse(tally(), Date.now()), [], { equals: samePairings });
 }
 
 export function createHandoffTally(seams: HandoffSeams): () => HandoffTally {
@@ -67,6 +67,7 @@ function samePairings(a: readonly Pairing[], b: readonly Pairing[]): boolean {
       return (
         other !== undefined &&
         pair.grade === other.grade &&
+        pair.deliveries === other.deliveries &&
         pair.between[0] === other.between[0] &&
         pair.between[1] === other.between[1]
       );

@@ -1,6 +1,6 @@
 import type { SessionSummary } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
-import { arcHueRank, titleBot } from "./identity.ts";
+import { arcHueRank, creatureInTitle, titleBot } from "./identity.ts";
 
 const session = (extra: Partial<SessionSummary>): SessionSummary => ({
   id: "s1",
@@ -16,6 +16,13 @@ const bots = [{ name: "reviewer", sigil: "◆" }];
 describe("identity in the title row", () => {
   it("spells a bound bot as sigil and name, typographic and never a hue", () => {
     expect(titleBot(session({ bot: "reviewer" }), bots)).toEqual({ sigil: "◆", name: "reviewer" });
+  });
+
+  it("shows the written creature name once beside a Stead conversation title", () => {
+    const bot = { sigil: "W", name: "wren-2" };
+    const nameOf = () => "Little Wren";
+    expect(creatureInTitle(bot, "Seat rules", nameOf)).toEqual({ name: "Little Wren" });
+    expect(creatureInTitle(bot, "Little Wren", nameOf)).toBeUndefined();
   });
 
   it("takes the arc hue from the arc's ordinal and leaves spawn rank to decide otherwise", () => {

@@ -17,7 +17,7 @@ import { ledgerRoutes } from "./ledger.ts";
 import { lifecycleRoutes } from "./lifecycle.ts";
 import { forgetApplyBody, forgetSourceBody } from "./memory.ts";
 import { creatureMessageBody, meshRoutes } from "./mesh.ts";
-import { modelRoutes } from "./models.ts";
+import { modelConnectionRoutes, modelRoutes } from "./models.ts";
 import { notificationRoutes, notificationSettingsBody } from "./notifications.ts";
 import { permissionRoutes } from "./permissions.ts";
 import { promiseAnswerBody, promiseRoutes } from "./promises.ts";
@@ -35,9 +35,9 @@ import {
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.19.1";
+export const protocolVersion = "0.20.0";
 
-export const contractVersion = "1.45";
+export const contractVersion = "1.46";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -178,6 +178,7 @@ export const routes = [
   ...ledgerRoutes,
   ...routineRoutes,
   ...modelRoutes,
+  ...modelConnectionRoutes,
   ...workshopRoutes,
   ...meshRoutes,
   ...showRoutes,

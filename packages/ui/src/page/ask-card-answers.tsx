@@ -1,5 +1,6 @@
 import type { DenyReason } from "@keywork-app/protocol";
 import { createEffect, For, Index, on, Show } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import type { AskChords, AskPick } from "./ask-card.tsx";
 import {
   type AnswerBy,
@@ -110,7 +111,7 @@ export function AnswerKey(props: AnswerKeyProps) {
   return (
     <button
       type="button"
-      class={`kw-answer ${props.class}`}
+      class={`kw-quiet-button kw-answer ${props.class}`}
       data-tone={props.tone}
       data-waiting={guarded() && !answersTakePresses() ? "" : undefined}
       aria-disabled={guarded() && !answersTakePresses() ? "true" : undefined}
@@ -125,7 +126,7 @@ export function AnswerKey(props: AnswerKeyProps) {
         {(chord) => (
           <>
             {" "}
-            <kbd data-waiting={guarded() && !answersTakeKeys() ? "" : undefined}>{chord()}</kbd>
+            <KeyHint waiting={guarded() && !answersTakeKeys()}>{chord()}</KeyHint>
           </>
         )}
       </Show>

@@ -15,6 +15,16 @@ export function titleBot(
   return name === undefined ? undefined : botIdentified(name, bots);
 }
 
+export function creatureInTitle(
+  bot: TitleBot | undefined,
+  title: string,
+  nameOf: (slug: string) => string,
+): TitleBot | undefined {
+  if (!bot) return;
+  const name = nameOf(bot.name);
+  return name === title ? undefined : { name };
+}
+
 export function botNamed(name: string, bots: readonly BotIdentity[]): string {
   const bot = botIdentified(name, bots);
   return bot.sigil === undefined ? bot.name : `${bot.sigil} ${bot.name}`;

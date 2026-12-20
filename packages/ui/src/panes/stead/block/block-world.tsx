@@ -20,8 +20,10 @@ import {
   hitAt,
   type Kit,
   leisureMemory,
+  levelEye,
   markRectsOf,
   moves,
+  nextSceneChange,
   type Partnership,
   type Picture,
   type PlaceRects,
@@ -30,16 +32,14 @@ import {
   pathKey,
   placeOfTarget,
   placeRectsOf,
-  projectorOf,
+  pointAt,
   type Quad,
-  type Resident,
   rectOfPlace,
-  reframed,
   resolveBlockPalette,
   restCamera,
-  ringFor,
   risingCells,
   samePlace,
+  sceneActivity,
   shownShare,
   sideNameOf,
   type Temperament,
@@ -48,13 +48,17 @@ import {
   type TownExtent,
   tickMs,
   townExtent,
+  townLines,
   townMargin,
   type View,
   viewOf,
   type Waiting,
+  windowFades,
   withLineRects,
+  workMarkLine,
 } from "@keywork-app/habitat/block";
 import type { QuietReason, SteadPlace } from "@keywork-app/protocol";
+import { arrivalRing, withFiguresMoved } from "./scene-motion.ts";
 import "./block.css";
 import {
   createEffect,
@@ -69,7 +73,7 @@ import {
 import { onConsoleShownChange, pageUnseen } from "../../../host/page-shown.ts";
 import type { Rect } from "../../../layout/index.ts";
 import { inWindowOf, nothing } from "../../../surfaces/runtime/realm.ts";
-import { browserFieldHost, type FieldPicture, steadField } from "../field.ts";
+import { activeFrameMs, browserFieldHost, type FieldPicture, steadField } from "../field.ts";
 import {
   devicePixelRatioOf,
   forcedColorsActive,
@@ -89,7 +93,6 @@ import {
   type CameraMotion,
   cameraAt,
   cornered,
-  eyeFor,
   lifted,
   moving,
   restAngle,
@@ -97,7 +100,7 @@ import {
   stillMotion,
   turned,
 } from "./motion.ts";
-import { paintPicture, textureCache } from "./paint.ts";
+import { paintPicture, presentFrame, textureCache } from "./paint.ts";
 import { SiteCard } from "./site-card.tsx";
 import { herdOnTheStead, type Stances } from "./stances.ts";
 import {
@@ -106,6 +109,7 @@ import {
   arrived,
   freshMs,
   paintArrival,
+  releaseArrival,
   snapshotOf,
 } from "./transition.ts";
 import { createTroupe } from "./troupe.ts";
@@ -120,6 +124,7 @@ export interface BlockWorldProps {
   readonly eye?: number | undefined;
   readonly corners?: boolean | undefined;
   readonly order?: readonly string[] | undefined;
+  readonly workingSince?: Readonly<Record<string, number>> | undefined;
   readonly projects?: Readonly<Record<string, readonly ProjectSite[]>> | undefined;
   readonly partnerships?: readonly Partnership[] | undefined;
   readonly standing?: SteadStanding | undefined;
@@ -129,17 +134,30 @@ export interface BlockWorldProps {
   readonly note?: boolean | undefined;
   readonly board?: SteadPlaceBoard | undefined;
   readonly held?: SteadPlace | undefined;
+  readonly panTo?: string | SteadPlace | undefined;
   readonly keepClear?: readonly Rect[] | undefined;
   readonly label?: string | undefined;
+  readonly needing?: readonly string[] | undefined;
+  readonly markLines?: readonly string[] | undefined;
   readonly framing?: ((fit: StageFit) => StageFraming) | undefined;
   readonly cardsWithin?: Rect | undefined;
   readonly figureMoves?: ((now: number) => ReadonlyMap<string, ArtOffset>) | undefined;
   readonly idleStepMs?: number | undefined;
   readonly children?: JSX.Element;
   readonly onPick?: ((hit: Hit) => void) | undefined;
-  readonly onHover?: ((hit: Hit | undefined) => void) | undefined;
+  readonly onHover?: ((hit: Hit | undefined, line: string | undefined) => void) | undefined;
   readonly onSiteCardYield?: ((yielded: boolean) => void) | undefined;
   readonly onControls?: ((controls: BlockWorldControls) => void) | undefined;
+}
+
+export function PointLine(props: { readonly line: string | undefined }) {
+  return (
+    <Show when={props.line}>
+      <div class="kw-stead-place kw-stead-point" aria-hidden="true">
+        <span class="kw-stead-place-words">{props.line}</span>
+      </div>
+    </Show>
+  );
 }
 
 export interface BlockWorldControls {
@@ -173,9 +191,10 @@ export interface StageFit {
   readonly dpr: number;
 }
 
-// How such a stage frames the town: whole device pixels per art unit, how far from the middle of
-// the stage the town is drawn, in art units, and whether that is still gliding somewhere.
 export interface StageFraming {
+  readonly step?: number;
+  readonly pan?: ArtOffset | undefined;
+  readonly slab?: number;
   readonly scale: number;
   readonly offset: ArtOffset;
   readonly gliding: boolean;
@@ -217,7 +236,15 @@ export function samePicture(a: Picture | undefined, b: Picture): boolean {
   if (a.list.quads.length !== b.list.quads.length || a.lights.length !== b.lights.length) {
     return false;
   }
-  if (a.list.view.width !== b.list.view.width || a.list.view.height !== b.list.view.height) {
+  const before = a.list.view;
+  const after = b.list.view;
+  if (
+    before.width !== after.width ||
+    before.height !== after.height ||
+    before.scale !== after.scale ||
+    before.pan?.x !== after.pan?.x ||
+    before.pan?.y !== after.pan?.y
+  ) {
     return false;
   }
   return (
@@ -266,6 +293,7 @@ export function siteAt(
 }
 
 interface Layout {
+  readonly panned: boolean;
   readonly rects: PlaceRects;
   readonly figures: ReadonlyMap<string, ArtRect>;
   readonly marks: ReadonlyMap<PorchMark, ArtRect>;
@@ -289,6 +317,7 @@ export function BlockWorld(props: BlockWorldProps) {
   const herd = herdOnTheStead();
   const leisure = leisureMemory();
   const troupe = createTroupe();
+  const windows = windowFades();
   const [refreshedAt, setRefreshedAt] = createSignal(Date.now());
   const [themed, setThemed] = createSignal<Appearance>("night");
   const appearance = (): Appearance => props.light ?? themed();
@@ -301,6 +330,7 @@ export function BlockWorld(props: BlockWorldProps) {
   const [stances, setStances] = createSignal<Stances>({});
   const [layout, setLayout] = createSignal<Layout>(
     {
+      panned: false,
       rects: new Map(),
       figures: new Map(),
       marks: new Map(),
@@ -313,12 +343,36 @@ export function BlockWorld(props: BlockWorldProps) {
   );
   const [pointedAt, setPointedAt] = createSignal<SteadPlace>();
   const [pointedCreature, setPointedCreature] = createSignal<string>();
-  const scene = createMemo<BlockScene>(() =>
-    blockScene(without(props.world, withheld()), {
+  const [unseen, setUnseen] = createSignal(pageUnseen(stage));
+  const hidden = () => props.hidden || unseen();
+  const town = createMemo((previous: TownSnapshot | undefined): TownSnapshot => {
+    if (hidden() && previous) return previous;
+    const world = props.world;
+    const now = Math.max(refreshedAt(), Date.now());
+    const activity = sceneActivity(world, now, props.workingSince);
+    const held = previous?.world;
+    if (
+      previous &&
+      held?.creatures === world.creatures &&
+      held.house.offsetMinutes === world.house.offsetMinutes &&
+      held.storehouse === world.storehouse &&
+      held.landmarks === world.landmarks &&
+      held.parcels === world.parcels &&
+      held.mills === world.mills &&
+      previous.activity === activity
+    ) {
+      return previous;
+    }
+    return { world, now, activity };
+  });
+  const scene = createMemo<BlockScene>((previous) => {
+    if (hidden() && previous) return previous;
+    return blockScene(without(town().world, withheld()), {
       kit: props.kit,
       appearance: appearance(),
-      now: refreshedAt(),
+      now: town().now,
       projects: props.projects,
+      workingSince: props.workingSince,
       partnerships: props.partnerships,
       temperaments: props.temperaments,
       waiting: props.waiting,
@@ -327,13 +381,23 @@ export function BlockWorld(props: BlockWorldProps) {
       ...props.standing?.world(),
       order: props.order,
       stances: stances(),
-    }),
-  );
-  const eyeWanted = (): number =>
-    props.eye ?? eyeFor(scene().residents.length, buildingsOf(scene().residents, props.projects));
+    });
+  });
+  const eyeWanted = (): number => props.eye ?? levelEye;
   let motion: CameraMotion = stillMotion(0, eyeWanted(), props.corners === true);
   const cameraSide = (): string => (motion.corner ? "corner" : sideNameOf(restAngle(motion)));
   const [side, setSide] = createSignal(cameraSide());
+  const [description, setDescription] = createSignal("");
+  const spoken = () =>
+    [
+      props.label ?? `the stead seen from the ${side()}`,
+      props.needing?.length
+        ? `${new Intl.ListFormat("en").format(props.needing)} ${props.needing.length === 1 ? "needs" : "need"} you`
+        : undefined,
+      ...outsideLines(layout(), props.cardsWithin),
+    ]
+      .filter(Boolean)
+      .join(". ");
   let palette: BlockPalette | undefined;
   let shown: { picture: Picture; theme: string } | undefined;
   let painted: Town | undefined;
@@ -342,6 +406,9 @@ export function BlockWorld(props: BlockWorldProps) {
   let size: DeviceSize = { width: 1, height: 1, dpr: 1 };
   let lastInputAt = Number.NEGATIVE_INFINITY;
   let hovered: Hit | undefined;
+  let hoverLine: string | undefined;
+  let pointer: { x: number; y: number } | undefined;
+  let marker: HTMLElement | undefined;
 
   const readTheme = (): BlockPalette => {
     const source = paletteSourceOf(stage ?? document.documentElement);
@@ -356,6 +423,7 @@ export function BlockWorld(props: BlockWorldProps) {
   const paletteNow = (): BlockPalette =>
     palette?.key.startsWith(`${props.kit.id}|${appearance()}|`) ? palette : readTheme();
   const cache = textureCache(paletteNow);
+  const frame = document.createElement("canvas");
 
   const herdContext = (tier: PowerTier, reduced: boolean): StepContext => ({
     visible: !props.hidden && !pageUnseen(stage),
@@ -390,36 +458,47 @@ export function BlockWorld(props: BlockWorldProps) {
     const idleStepMs = props.idleStepMs ?? tickMs;
     const tick = tickAt(now, reduced, idleStepMs);
     const foot = footRoom();
+    const camera = cameraAt(motion, now);
     const framing = {
       corners: motion.corner,
       margin: foot > 0 ? townMargin / 2 : townMargin,
       tight: props.framing === undefined ? undefined : motion.quarter,
+      orbit: props.framing !== undefined,
     };
     let framed: StageFraming | undefined;
     if (stage !== undefined) {
       const dpr = devicePixelRatioOf(stage);
       const fit = { width: stage.clientWidth, height: stage.clientHeight - foot, dpr };
-      framed = props.framing?.({ ...fit, extent: townExtent(world, motion.eye, framing) });
+      framed = props.framing?.({ ...fit, extent: townExtent(world, camera.eye, framing) });
       size = deviceSizeOf(stage.clientWidth, stage.clientHeight, dpr);
     }
     const kept = Math.min(size.height - 1, Math.round(foot * size.dpr));
-    const view = viewOf(world, size.width, size.height - kept, motion.eye, {
+    const view = viewOf(world, size.width, size.height - kept, camera.eye, {
       ...framing,
+      slab: framed?.slab,
       scale: framed?.scale,
+      step: framed?.step,
+      pan: framed?.pan,
       offset: framed?.offset,
     });
-    const camera = cameraAt(motion, now);
-    if (arrival !== undefined && arrived(arrival, now)) {
+    if (arrival !== undefined && (reduced || arrived(arrival, now))) {
+      releaseArrival(arrival);
       arrival = undefined;
       shown = undefined;
     }
-    arrival = reduced ? undefined : (arriving(world, camera, view, now) ?? arrival);
+    const nextArrival = reduced ? undefined : arriving(world, camera, view, now);
+    if (nextArrival) {
+      releaseArrival(arrival);
+      arrival = nextArrival;
+    }
     const rest = restCamera(motion.quarter, motion.eye, motion.corner);
     const town = troupe.town(world, now, reduced);
     const figuresMoving = reduced ? undefined : props.figureMoves?.(now);
     const list = withFiguresMoved(
-      drawList(town, camera, view, tick, colours.haze, {
-        standing: troupe.standing(town, rest, now, reduced),
+      drawList(windows.frame(town, now, reduced), camera, view, tick, colours.haze, {
+        focus: props.panTo,
+        now: reduced ? undefined : now,
+        standing: troupe.standing(town, rest, now, reduced, view.scale),
         lifts:
           arrival === undefined ? undefined : risingCells(arrival.change, now - arrival.startedAt),
       }),
@@ -427,23 +506,31 @@ export function BlockWorld(props: BlockWorldProps) {
     );
     const picture: Picture = {
       list,
-      backdrop: backdropOf(colours, view),
-      lights: firefliesOf(colours, view, list.pivot.y, tick),
+      backdrop: backdropOf(colours, view, list),
+      lights: firefliesOf(colours, view, list, tick),
     };
     paint(picture, now);
+    setDescription(townLines(list).sort().join(". "));
     painted = world;
     paintedIn = paletteNow().key;
     welcome(world);
     if (!paintedOnce()) setPaintedOnce(true);
+    const step = troupe.nextStepAt(now);
     const turning =
       moving(motion, now) ||
-      troupe.walking() ||
       arrival !== undefined ||
       framed?.gliding === true ||
       (figuresMoving?.size ?? 0) > 0;
-    const alive = !reduced && (moves(world) || picture.lights.length > 0);
-    const ticking = turning ? now : alive ? (tick + 1) * idleStepMs : undefined;
-    return { nextWakeAt: earliest(ticking, herd.nextThoughtAt()), still: !turning && !alive };
+    const alive = !reduced && (moves(world, now) || windows.active());
+    const active = turning || step !== undefined;
+    const idle = alive ? (tick + 1) * idleStepMs : undefined;
+    const roomForIdle = idle !== undefined && (step === undefined || idle + activeFrameMs <= step);
+    const ticking = turning ? now : roomForIdle ? idle : step;
+    return {
+      nextWakeAt: ticking === undefined ? undefined : earliest(ticking, herd.nextThoughtAt()),
+      still: !active && !alive,
+      active,
+    };
   };
 
   const arriving = (world: Town, camera: Camera, view: View, now: number): Arrival | undefined => {
@@ -457,15 +544,7 @@ export function BlockWorld(props: BlockWorldProps) {
     const before = snapshotOf(canvas);
     if (before === undefined) return undefined;
     const settledEye = { angle: camera.angle, eye: motion.eye };
-    const [x, y] = projectorOf(world, settledEye, view)(change.at.x, 0, change.at.z);
-    const ring = ringFor(
-      change,
-      x,
-      y,
-      view.width / view.scale,
-      view.height / view.scale,
-      reframed(painted, world) || !sameView(shown?.picture.list.view, view),
-    );
+    const ring = arrivalRing(painted, shown?.picture.list.view, world, settledEye, view, change);
     return arrivalOf(change, ring, now, before);
   };
 
@@ -488,34 +567,54 @@ export function BlockWorld(props: BlockWorldProps) {
       shown.theme === colours.key &&
       samePicture(shown.picture, picture)
     ) {
+      shown.picture = picture;
+      refreshPoint();
       return;
     }
-    if (canvas.width !== size.width) canvas.width = size.width;
-    if (canvas.height !== size.height) canvas.height = size.height;
-    canvas.style.width = `${size.width / size.dpr}px`;
-    canvas.style.height = `${size.height / size.dpr}px`;
-    shown = { picture, theme: colours.key };
-    setLayout({
+    if (frame.width !== size.width) frame.width = size.width;
+    if (frame.height !== size.height) frame.height = size.height;
+    const context = frame.getContext("2d");
+    const next = {
+      panned: picture.list.view.pan !== undefined,
       rects: withLineRects(placeRectsOf(picture.list), picture.list, scene().world),
-      figures: figureRectsOf(picture.list),
+      figures: figureRectsOf(picture.list, "body"),
       marks: markRectsOf(picture.list),
       cssPerArt: picture.list.view.scale / size.dpr,
       width: size.width / size.dpr,
       height: size.height / size.dpr,
       foot: Math.max(0, size.height - picture.list.view.height) / size.dpr,
-    });
-    const context = canvas.getContext("2d");
-    if (context === null) return;
-    paintPicture(context, picture, colours, cache);
-    paintTheFoot(context, picture.list.view, size, colours.background);
-    if (arrival === undefined) return;
-    const glow = colours.colourOf("lampHi", undefined) ?? colours.background;
-    paintArrival(context, arrival, now, picture.list.view.scale, glow);
+    };
+    if (context !== null) {
+      const crop = picture.list.view.pan && props.cardsWithin;
+      const pixels = (n: number) => Math.round(n * size.dpr);
+      paintPicture(
+        context,
+        picture,
+        colours,
+        cache,
+        crop && {
+          x: pixels(crop.x),
+          y: pixels(crop.y),
+          width: pixels(crop.width),
+          height: pixels(crop.height),
+        },
+      );
+      paintTheFoot(context, picture.list.view, size, colours.background);
+      if (arrival !== undefined) {
+        const glow = colours.colourOf("lampHi", undefined) ?? colours.background;
+        paintArrival(context, arrival, now, picture.list.view.scale, glow);
+      }
+      presentFrame(canvas, frame, size.dpr);
+    }
+    shown = { picture, theme: colours.key };
+    setLayout(next);
+    refreshPoint();
   };
 
   const loop = steadField(
     browserFieldHost(() => stage),
     {
+      stage: () => stage,
       hidden: () => props.hidden || pageUnseen(stage),
       resting: () => !props.focused,
       lastInputAt: () => lastInputAt,
@@ -587,7 +686,7 @@ export function BlockWorld(props: BlockWorldProps) {
     const reduced = reducedMotionActive();
     const rest = restCamera(motion.quarter, motion.eye, motion.corner);
     const town = troupe.town(scene().world, now, reduced);
-    const standing = troupe.standing(town, rest, now, reduced);
+    const standing = troupe.standing(town, rest, now, reduced, shown?.picture.list.view.scale);
     const eye = axesOf(cameraAt(motion, now));
     return aspectShown(town, standing, eye, tickAt(now, reduced), creature);
   };
@@ -620,24 +719,75 @@ export function BlockWorld(props: BlockWorldProps) {
       ? undefined
       : { site, building, held: samePlace(place, props.held) };
   });
-  const point = (hit: Hit | undefined): void => {
+  const point = (hit?: Hit, line?: string): void => {
+    if (line === hoverLine && sameHit(hit, hovered)) return;
+    hoverLine = line;
     hovered = hit;
     setPointedAt(hit === undefined ? undefined : placeOfTarget(hit.target));
     setPointedCreature(hit?.target.kind === "creature" ? hit.target.creature : undefined);
-    props.onHover?.(hit);
+    props.onHover?.(hit, line);
   };
 
-  const hitUnder = (event: MouseEvent): Hit | undefined => {
-    if (shown === undefined || canvas === undefined || event.target !== canvas) return undefined;
+  const under = (event: MouseEvent) => {
+    if (shown === undefined || canvas === undefined) return;
+    if (event.target instanceof Element && event.target.closest(".kw-town-mark[data-edge]")) return;
+    if (
+      event.target !== canvas &&
+      !(event.target instanceof Element && event.target.closest(".kw-town-mark"))
+    )
+      return;
     const rect = canvas.getBoundingClientRect();
-    const point = artPointOf(
-      shown.picture.list,
-      size,
-      event.clientX - rect.left,
-      event.clientY - rect.top,
-    );
-    return hitAt(shown.picture.list, point.x, point.y);
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const crop = shown.picture.list.view.pan && props.cardsWithin;
+    if (crop && (x < crop.x || y < crop.y || x >= crop.x + crop.width || y >= crop.y + crop.height))
+      return undefined;
+    return { x, y };
   };
+
+  const refreshPoint = (): void => {
+    if (!shown) return;
+    const mark = marker?.isConnected
+      ? workMarkLine(marker.dataset.state ?? "", marker.dataset.edge)
+      : undefined;
+    if (marker?.dataset.edge) {
+      point(undefined, mark);
+      return;
+    }
+    if (!pointer) {
+      if (!marker) return;
+      const quad =
+        marker.isConnected && marker.dataset.mark
+          ? shown.picture.list.quads.find((q) => q.hit?.meaning === marker?.dataset.mark)
+          : undefined;
+      point(quad?.hit, quad?.caption?.line);
+      return;
+    }
+    const { list } = shown.picture;
+    const { x, y } = artPointOf(list, size, pointer.x, pointer.y);
+    const underPointer = pointAt(list, x, y);
+    point(underPointer?.hit, mark ?? underPointer?.line);
+  };
+  const leave = (): void => {
+    pointer = undefined;
+    marker = undefined;
+    point();
+  };
+  const pointUnder = (event: PointerEvent): void => {
+    lastInputAt = Date.now();
+    pointer = under(event);
+    const target = event.target;
+    marker =
+      target instanceof Element
+        ? (target.closest<HTMLElement>(".kw-town-mark, .kw-stead-porch-mark") ?? undefined)
+        : undefined;
+    if (pointer || marker) refreshPoint();
+    else leave();
+  };
+
+  createEffect(() => {
+    if (hidden()) leave();
+  });
 
   const rethemed = (): void => {
     readTheme();
@@ -645,6 +795,7 @@ export function BlockWorld(props: BlockWorldProps) {
   };
 
   onMount(() => {
+    setUnseen(pageUnseen(stage));
     readTheme();
     loop.redraw();
     const stops = [
@@ -652,25 +803,39 @@ export function BlockWorld(props: BlockWorldProps) {
       watchMedia(forcedColorsQuery, rethemed, stage),
       watchMedia(reducedMotionQuery, () => loop.request(), stage),
       stage === undefined ? nothing : watchSize(stage, () => loop.request()),
-      watchVisibility(stage, () => loop.request()),
+      watchVisibility(stage, () => {
+        setUnseen(pageUnseen(stage));
+        loop.request();
+      }),
       props.board?.stand({ onPage }) ?? nothing,
     ];
-    const refresh = setInterval(() => {
-      if (!props.hidden && !pageUnseen(stage)) setRefreshedAt(Date.now());
-    }, sceneRefreshMs);
     onCleanup(() => {
-      clearInterval(refresh);
       for (const stop of stops) stop();
     });
   });
+  createEffect(
+    on([hidden, town, refreshedAt, pointedAt, () => props.held], () => {
+      if (hidden()) return;
+      const now = Date.now();
+      const change = nextSceneChange(props.world, now, props.workingSince);
+      const card = pointedAt() || props.held ? now + sceneRefreshMs : undefined;
+      const due = earliest(change, card);
+      if (due === undefined) return;
+      const timer = setTimeout(
+        () => setRefreshedAt(Date.now()),
+        Math.min(2_147_483_647, due - now),
+      );
+      onCleanup(() => clearTimeout(timer));
+    }),
+  );
   createEffect(
     on(
       [
         scene,
         () => props.hidden,
         () => props.focused,
-        () => props.eye,
         () => props.held,
+        () => props.panTo,
         () => props.framing,
         () => props.figureMoves,
       ],
@@ -679,6 +844,7 @@ export function BlockWorld(props: BlockWorldProps) {
     ),
   );
   createEffect(on([() => props.kit, () => props.light], rethemed, { defer: true }));
+  createEffect(on(() => props.eye, nudge, { defer: true }));
   createEffect(
     on(
       () => props.corners === true,
@@ -690,6 +856,7 @@ export function BlockWorld(props: BlockWorldProps) {
     ),
   );
   onCleanup(loop.stop);
+  onCleanup(() => releaseArrival(arrival));
 
   return (
     <div
@@ -698,22 +865,34 @@ export function BlockWorld(props: BlockWorldProps) {
       hidden={props.hidden}
       role="application"
       aria-roledescription="block world"
-      aria-label={props.label ?? `the stead seen from the ${side()}; left and right arrows turn it`}
+      aria-label={spoken()}
+      aria-description={[
+        props.label ? undefined : "left and right arrows turn it",
+        description(),
+        ...(props.markLines ?? []),
+      ]
+        .filter(Boolean)
+        .join(". ")}
       data-side={side()}
       data-kit={props.kit.id}
-      onPointerMove={(event) => {
-        lastInputAt = Date.now();
-        const hit = hitUnder(event);
-        if (!sameHit(hit, hovered)) point(hit);
+      style={{
+        "--kw-town-art-pixel": `${layout().cssPerArt}px`,
+        "--kw-town-ink": props.kit.colours[appearance()].roles.ink,
+        "--kw-town-paper": props.kit.colours[appearance()].roles.paper,
       }}
-      onPointerLeave={() => point(undefined)}
+      onPointerMove={pointUnder}
+      onPointerLeave={leave}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || hovered === undefined) return;
+        if (event.key !== "Escape" || (!hovered && !hoverLine)) return;
         event.preventDefault();
-        point(undefined);
+        leave();
       }}
       onClick={(event) => {
-        const hit = hitUnder(event);
+        const at = under(event);
+        if (!at || !shown) return;
+        const { list } = shown.picture;
+        const { x, y } = artPointOf(list, size, at.x, at.y);
+        const hit = hitAt(list, x, y);
         if (hit !== undefined) props.onPick?.(hit);
       }}
     >
@@ -791,6 +970,12 @@ function welcome(town: Town): void {
   }
 }
 
+interface TownSnapshot {
+  readonly world: HabitatState;
+  readonly now: number;
+  readonly activity: string;
+}
+
 function sameSlugs(one: readonly string[], other: readonly string[]): boolean {
   return one.length === other.length && one.every((slug, index) => slug === other[index]);
 }
@@ -824,43 +1009,25 @@ function clipped(rect: Rect, frame: Rect): Rect | undefined {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function buildingsOf(
-  residents: readonly Resident[],
-  projects: BlockWorldProps["projects"],
-): number {
-  return residents.reduce((sum, resident) => sum + (projects?.[resident.slug]?.length ?? 0), 0);
-}
-
-// A creature's figure giving a small move: its pictures drawn that far from where it stands.
-function withFiguresMoved(
-  list: DrawList,
-  moved: ReadonlyMap<string, ArtOffset> | undefined,
-): DrawList {
-  if (moved === undefined || moved.size === 0) return list;
-  return {
-    ...list,
-    quads: list.quads.map((quad) => {
-      const target = quad.hit?.target;
-      const by = target?.kind === "creature" ? moved.get(target.creature) : undefined;
-      if (by === undefined) return quad;
-      const [a, b, c, d, e, f] = quad.matrix;
-      return { ...quad, matrix: [a, b, c, d, e + by.x, f + by.y] as const };
-    }),
-  };
-}
-
-function sameView(one: View | undefined, other: View): boolean {
-  return (
-    one !== undefined &&
-    one.scale === other.scale &&
-    one.width === other.width &&
-    one.height === other.height &&
-    one.offset?.x === other.offset?.x &&
-    one.offset?.y === other.offset?.y
-  );
+function outsideLines(layout: Layout, within: Rect | undefined): string[] {
+  if (!layout.panned) return [];
+  const frame = within ?? { x: 0, y: 0, width: layout.width, height: layout.height - layout.foot };
+  const lines: string[] = [];
+  for (const [what, rects] of [
+    ["creature", layout.figures],
+    ["place", layout.rects],
+  ] as const) {
+    let count = 0;
+    for (const rect of rects.values()) {
+      if (!clipped(scaled(rect, layout.cssPerArt), frame)) count++;
+    }
+    if (count) lines.push(`${count} ${what}${count === 1 ? "" : "s"} offscreen`);
+  }
+  return lines;
 }
 
 function sameLayout(one: Layout, other: Layout): boolean {
+  if (one.panned !== other.panned) return false;
   if (one.cssPerArt !== other.cssPerArt || one.width !== other.width) return false;
   if (one.height !== other.height || one.foot !== other.foot) return false;
   return (

@@ -48,6 +48,9 @@ export function onTheRim(quad: Quad, u: number, v: number): boolean {
 
 export const forcedRoles: Readonly<Record<Role, SystemColour>> = {
   ink: "CanvasText",
+  mortar: "CanvasText",
+  ashlar: "GrayText",
+  ashlarDark: "GrayText",
   timber: "CanvasText",
   timberDk: "CanvasText",
   woodDk: "CanvasText",
@@ -59,6 +62,8 @@ export const forcedRoles: Readonly<Record<Role, SystemColour>> = {
   trim: "CanvasText",
   trimHi: "CanvasText",
   trimLo: "CanvasText",
+  "coat.o": "CanvasText",
+  "coat.d": "CanvasText",
   "hue.d": "CanvasText",
   lamp: "Highlight",
   "glow.l": "Highlight",

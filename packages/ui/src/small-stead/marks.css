@@ -46,6 +46,31 @@
   --kw-town-mark-tone: var(--kw-terminal-yellow);
 }
 
+.kw-town-mark[data-art="pixels"] {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.kw-town-mark[data-art="pixels"]:not([data-edge]) {
+  --grid: var(--kw-town-art-pixel, 1px);
+  --span: calc(9 * round(up, 1.25px, var(--grid)));
+  --x: clamp(0px, var(--kw-town-mark-x) + 7px - var(--span) / 2, 100% - var(--span));
+  --y: max(0px, var(--kw-town-mark-y) + 14px - var(--span));
+  width: var(--span);
+  height: var(--span);
+  margin-left: calc(round(nearest, var(--x), var(--grid)) - var(--kw-town-mark-x));
+  margin-top: calc(round(nearest, var(--y), var(--grid)) - var(--kw-town-mark-y));
+  background: none;
+}
+
+.kw-town-mark[data-art="pixels"][data-state="working"] {
+  --kw-town-mark-tone: var(--kw-text);
+}
+
+.kw-state-ground {
+  fill: var(--kw-panel);
+}
+
 .kw-town-mark-toward {
   width: 4px;
   height: 7px;
@@ -55,10 +80,13 @@
 .kw-town-mark[data-edge] {
   z-index: 1;
   width: 22px;
-  border-radius: 5px;
   grid-auto-flow: column;
   gap: 1px;
   border: 1px solid var(--kw-town-mark-tone);
+}
+
+.kw-town-mark[data-art="smooth"][data-edge] {
+  border-radius: 5px;
 }
 
 .kw-town-mark[data-edge="left"] .kw-town-mark-toward {
@@ -82,6 +110,16 @@
   pointer-events: auto;
 }
 
+.kw-town-mark-reveal::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+
 .kw-town-mark[data-rests] .kw-town-mark-reveal {
   pointer-events: none;
 }
@@ -90,6 +128,11 @@
   width: 11px;
   height: 11px;
   fill: currentColor;
+}
+
+.kw-town-mark[data-art="pixels"] .kw-state-glyph {
+  width: 100%;
+  height: 100%;
 }
 
 .kw-state-glyph-cut {

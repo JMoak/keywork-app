@@ -1,11 +1,14 @@
+import { project } from "@keywork-app/habitat";
 import {
   backdropOf,
   blockScene,
   drawList,
   firefliesOf,
+  firstKit,
   identityCount,
   kits,
   lanternKit,
+  levelEye,
   neonKit,
   type Picture,
   raisedEye,
@@ -19,7 +22,10 @@ import { noon, pageGround, sketchTown } from "@keywork-app/habitat/block/testing
 import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppFault, createAppFault } from "../../../chrome/app-fault.tsx";
 import { rampStops } from "../../../chrome/pane-frame.tsx";
+import { feedItem } from "../../../feed/testing.ts";
+import { TownMarks } from "../../../small-stead/marks.tsx";
 import { coatOf } from "../herd.ts";
 import { artPointOf, BlockWorld, type BlockWorldControls, deviceSizeOf } from "./block-world.tsx";
 import { cameraAt, cornered, cornerMs, stillMotion, turned, turnMs } from "./motion.ts";
@@ -87,6 +93,38 @@ describe("fitting, ticks and motion", () => {
 });
 
 describe("painting a picture", () => {
+  it("bounds texture and colour keys through a turn without rounding a resting corner", () => {
+    const world = blockScene(sketchTown(5), {
+      kit: firstKit,
+      appearance: "night",
+      now: noon,
+    }).world;
+    const view = viewOf(world, 1600, 900, levelEye);
+    const palette = resolveBlockPalette(firstKit, "night");
+    const colours = new Set<string>();
+    const counted = {
+      ...palette,
+      colourOf: (...args: Parameters<typeof palette.colourOf>) => {
+        colours.add(args.join("|"));
+        return palette.colourOf(...args);
+      },
+    };
+    const make = vi.fn(fakeCanvas);
+    const cache = textureCache(() => counted, make);
+    const turn = turned(stillMotion(0, levelEye), 1, 0, false);
+    const haze = palette.colours.haze;
+    const { context } = recordingContext();
+    for (let step = 0; step <= 38; step++) {
+      const list = drawList(world, cameraAt(turn, (step * turnMs) / 38), view, 0, haze);
+      paintPicture(context, { list, backdrop: [], lights: [] }, counted, cache);
+    }
+    expect(make.mock.calls.length).toBeLessThan(1500);
+    expect(colours.size).toBeLessThan(8192);
+    const corner = restCamera(0, raisedEye, true);
+    const list = drawList(world, corner, viewOf(world, 1600, 900, raisedEye), 0, haze);
+    expect(list.quads.some((quad) => Math.abs(quad.haze - haze * Math.SQRT1_2) < 1e-12)).toBe(true);
+  });
+
   it("paints the sky, every quad on whole pixels with smoothing off, and the drifting lights, from a cache kept per theme", () => {
     const world = blockScene(sketchTown(5), { kit: neonKit, appearance: "night", now: noon }).world;
     const view = viewOf(world, 1008, 580, raisedEye);
@@ -120,6 +158,115 @@ describe("painting a picture", () => {
 });
 
 describe("the block world on the stead", () => {
+  it("keeps the last frame, tells the fault card once and retries a failed paint", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    stubCanvas();
+    const front = recordingContext().context;
+    const back = recordingContext().context;
+    const blit = vi.spyOn(front, "drawImage");
+    const fill = vi.spyOn(front, "fillRect");
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return (this.isConnected ? front : back) as unknown as RenderingContext;
+    });
+    const [kit, setKit] = createSignal(neonKit);
+    let fault: AppFault | undefined;
+    const world = sketchTown(1);
+    const { container } = render(() => {
+      fault = createAppFault({ writeClipboard: async () => {} });
+      return <BlockWorld world={world} focused={true} hidden={false} kit={kit()} />;
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    const stage = container.querySelector(".kw-stead-block");
+    expect(blit).toHaveBeenCalled();
+    blit.mockClear();
+    const failure = vi.spyOn(back, "fillRect").mockImplementation(() => {
+      throw new Error("paint failed");
+    });
+    setKit(lanternKit);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(failure.mock.calls.length).toBeGreaterThan(1);
+    expect(stage?.hasAttribute("data-stale")).toBe(true);
+    expect(fault?.standing()).toMatchObject({ count: 1, message: "paint failed" });
+    expect(blit).not.toHaveBeenCalled();
+    expect(fill).not.toHaveBeenCalled();
+    failure.mockRestore();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(blit).toHaveBeenCalled();
+    expect(stage?.hasAttribute("data-stale")).toBe(false);
+  });
+
+  it("schedules nothing for a settled street and cancels every wake when hidden", async () => {
+    vi.useFakeTimers();
+    const now = noon + 100 * 86_400_000;
+    vi.setSystemTime(now);
+    stubCanvas();
+    const [hidden, setHidden] = createSignal(false);
+    const [world, setWorld] = createSignal({ ...sketchTown(1), threads: {}, mills: {} });
+    render(() => <BlockWorld world={world()} focused={false} hidden={hidden()} kit={firstKit} />);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    setWorld(sketchTown(1, now));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the scene through a streamed reply and catches up when shown", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    stubCanvas();
+    const [controls, setControls] = createSignal<BlockWorldControls>();
+    const [hidden, setHidden] = createSignal(false);
+    const [world, setWorld] = createSignal(sketchTown(1));
+    const kit = { ...neonKit, house: vi.fn(neonKit.house) };
+    render(() => (
+      <BlockWorld
+        world={world()}
+        focused={true}
+        hidden={hidden()}
+        kit={kit}
+        onControls={setControls}
+      />
+    ));
+    const scene = () => controls()?.look().world;
+    const working = scene();
+    expect(working).toBeDefined();
+    kit.house.mockClear();
+    for (let id = 1; id <= 100; id++) {
+      setWorld((held) =>
+        project(held, {
+          id,
+          ts: new Date(noon + id * 16).toISOString(),
+          sessionId: "c00-now",
+          type: "turn.delta",
+          payload: { delta: { type: "text", text: "more" } },
+        }),
+      );
+    }
+    expect(world().threads["c00-now"]?.turn?.lastProgressAt).toBe(
+      new Date(noon + 1600).toISOString(),
+    );
+    expect(scene()).toBe(working);
+    expect(kit.house).not.toHaveBeenCalled();
+    setHidden(true);
+    const active = world();
+    setWorld({ ...active, threads: {} });
+    expect(kit.house).not.toHaveBeenCalled();
+    expect(scene()).toBe(working);
+    setHidden(false);
+    const idle = scene();
+    expect(idle).not.toBe(working);
+    expect(kit.house).toHaveBeenLastCalledWith(expect.objectContaining({ lit: false }));
+    setWorld(active);
+    expect(scene()).not.toBe(idle);
+    expect(kit.house).toHaveBeenLastCalledWith(expect.objectContaining({ lit: true }));
+  });
+
   it("turns mid-preset and lands exactly on the requested face even when interrupted", () => {
     const diagonal = cornered(stillMotion(0, raisedEye), true, 0, false);
     const turn = turned(diagonal, 1, cornerMs / 2, false);
@@ -130,6 +277,134 @@ describe("the block world on the stead", () => {
     expect(cameraAt(straight, at)).toEqual(cameraAt(turn, at));
     expect(straight.turn?.to).toBe(restCamera(1, raisedEye).angle);
     expect(cameraAt(straight, at + cornerMs)).toEqual(restCamera(1, raisedEye));
+  });
+
+  it("names the figure on pointing, follows its changing work and clears the line on leaving", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    stubCanvas();
+    const [controls, setControls] = createSignal<BlockWorldControls>();
+    const [world, setWorld] = createSignal(sketchTown(1));
+    const pick = vi.fn();
+    const hover = vi.fn();
+    const { container } = render(() => (
+      <BlockWorld
+        world={world()}
+        focused={true}
+        hidden={false}
+        kit={neonKit}
+        onControls={setControls}
+        onPick={pick}
+        onHover={hover}
+      />
+    ));
+    await vi.advanceTimersByTimeAsync(50);
+    const canvas = container.querySelector("canvas");
+    const figure = controls()?.figureOnStage("c00");
+    if (!canvas || !figure) throw new Error("missing figure");
+    canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        bubbles: true,
+        clientX: figure.x + figure.width / 2,
+        clientY: figure.y + figure.height / 2,
+      }),
+    );
+    expect(hover).toHaveBeenLastCalledWith(
+      { target: { kind: "creature", creature: "c00" } },
+      expect.stringContaining("c00 · working"),
+    );
+    const state = world();
+    const threads = Object.fromEntries(
+      Object.entries(state.threads).map(([id, thread]) => [
+        id,
+        { ...thread, title: "a new title" },
+      ]),
+    );
+    setWorld({ ...state, threads });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(hover.mock.lastCall?.[1]).toContain("a new title");
+    expect(canvas.parentElement?.getAttribute("aria-label")).toBe("the stead seen from the front");
+    const spoken = canvas.parentElement?.getAttribute("aria-description");
+    expect(spoken).toContain("left and right arrows");
+    expect(spoken).toContain(hover.mock.lastCall?.[1]);
+    expect(spoken).toContain("porch bell");
+    expect(spoken).toContain("lit window");
+    canvas.parentElement?.dispatchEvent(new MouseEvent("pointerleave"));
+    expect(hover).toHaveBeenLastCalledWith(undefined, undefined);
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  it("explains an edge mark without pressing the street under its arrow", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    stubCanvas();
+    const [controls, setControls] = createSignal<BlockWorldControls>();
+    const work = {
+      items: () => [feedItem("work", 1, { creature: "c00", state: "working" })],
+      since: () => 0,
+    };
+    const hover = vi.fn();
+    const pick = vi.fn();
+    const { container } = render(() => (
+      <BlockWorld
+        world={sketchTown(1)}
+        focused={true}
+        hidden={false}
+        kit={neonKit}
+        light="night"
+        cardsWithin={{ x: 0, y: 0, width: 60, height: 400 }}
+        onControls={setControls}
+        onHover={hover}
+        onPick={pick}
+      >
+        <TownMarks work={work} controls={controls()} />
+      </BlockWorld>
+    ));
+    await vi.advanceTimersByTimeAsync(50);
+    const stage = container.querySelector<HTMLElement>(".kw-stead-block");
+    const arrow = container.querySelector('.kw-town-mark[data-edge="right"] .kw-town-mark-toward');
+    const body = controls()?.figureOnStage("c00");
+    if (!stage || !arrow || !body) throw new Error("missing edge mark");
+    expect(stage.style.getPropertyValue("--kw-town-ink")).toBe(neonKit.colours.night.roles.ink);
+    const at = {
+      bubbles: true,
+      clientX: body.x + body.width / 2,
+      clientY: body.y + body.height / 2,
+    };
+    arrow.dispatchEvent(new MouseEvent("pointermove", at));
+    expect(hover).toHaveBeenLastCalledWith(
+      undefined,
+      "three dots · working now · off the right edge",
+    );
+    arrow.dispatchEvent(new MouseEvent("click", at));
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  it("anchors an attention mark above the middle of its own body", async () => {
+    vi.useFakeTimers();
+    stubCanvas();
+    const [controls, setControls] = createSignal<BlockWorldControls>();
+    const work = {
+      items: () => [feedItem("need", 1, { creature: "c01", state: "needs-you" })],
+      since: () => 0,
+    };
+    const { container } = render(() => (
+      <BlockWorld
+        world={sketchTown(4)}
+        focused={false}
+        hidden={false}
+        kit={neonKit}
+        onControls={setControls}
+      >
+        <TownMarks work={work} controls={controls()} />
+      </BlockWorld>
+    ));
+    await vi.advanceTimersByTimeAsync(50);
+    const figure = controls()?.figureOnStage("c01");
+    const mark = container.querySelector<HTMLElement>(".kw-town-mark");
+    if (!mark || !figure) throw new Error("missing creature or attention mark");
+    expect(Number.parseFloat(mark.style.left) + 7).toBe(figure.x + figure.width / 2);
+    expect(Number.parseFloat(mark.style.top) + 14).toBeLessThan(figure.y);
   });
 
   it("turns a quarter at a time on the pane's keys, rests on corners, and changes kit", () => {
@@ -172,6 +447,7 @@ describe("the block world on the stead", () => {
         removeEventListener: () => undefined,
       }));
       const context = stubCanvas();
+      let controls: BlockWorldControls | undefined;
       const [eye, setEye] = createSignal<number | undefined>(isometric ? raisedEye : undefined);
       const { container } = render(() => (
         <BlockWorld
@@ -179,6 +455,9 @@ describe("the block world on the stead", () => {
           focused={false}
           hidden={false}
           kit={neonKit}
+          onControls={(stage) => {
+            controls = stage;
+          }}
           corners={isometric}
           eye={eye()}
         />
@@ -187,12 +466,14 @@ describe("the block world on the stead", () => {
         isometric ? "corner" : "front",
       );
       await vi.advanceTimersByTimeAsync(50);
+      expect(controls?.look().motion.eye).toBe(isometric ? raisedEye : levelEye);
       const painted = context.clears();
       await vi.advanceTimersByTimeAsync(20_000);
       expect(painted).toBeGreaterThan(0);
       expect(context.clears()).toBe(painted);
-      setEye(0);
+      setEye(isometric ? levelEye : raisedEye);
       await vi.advanceTimersByTimeAsync(50);
+      expect(controls?.look().motion.eye).toBe(isometric ? levelEye : raisedEye);
       expect(context.clears()).toBeGreaterThan(painted);
       vi.unstubAllGlobals();
     },

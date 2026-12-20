@@ -69,7 +69,7 @@ export function makeAsks(
           : await client.answerAsk(expected.callId, "denied");
       if (outcome === "settled") notice(choice === "allow" ? "Allowed once." : "Denied.");
       else if (typeof outcome === "string") notice("This request is no longer pending.");
-      else notice("Keywork declined the answer. Review it in the full Stead app.");
+      else notice("Stead declined the answer. Review it in the full Stead app.");
     } catch {
       notice(
         submitted
@@ -98,39 +98,62 @@ function uniqueCall(pending: readonly PendingAsk[], expected: PendingAsk) {
   return same.length === 1 ? same[0] : undefined;
 }
 
-function review(ask: PendingAsk) {
+export function review(ask: PendingAsk) {
   const { arguments: args, preview, tool } = ask;
   if (!ask.callId || !ask.askedAt || !args || typeof args !== "object" || Array.isArray(args))
     return;
+  let subject: string;
   if (tool === "bash") {
     if (!("command" in args) || typeof args.command !== "string") return;
+    subject = args.command;
   } else if (tool === "write" || tool === "edit" || tool === "read") {
     if (!("path" in args) || typeof args.path !== "string") return;
     if (tool !== "read" && !preview) return;
+    subject = args.path;
   } else return;
+  if (!subject.trim()) return;
+  const asked = new Date(ask.askedAt);
+  if (!Number.isFinite(asked.getTime()) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ask.askedAt)) return;
+  const time =
+    asked.getTime() > Date.now()
+      ? "just now"
+      : [asked.getHours(), asked.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+  const verb = tool === "bash" ? "run" : tool;
+  const words = [...subject.replace(/\s+/g, " ").trim()];
+  const short =
+    words.length <= 180
+      ? words.join("")
+      : tool === "bash"
+        ? `${words.slice(0, 179).join("")}…`
+        : `…${words.slice(-179).join("")}`;
   const lines = [
-    `Tool   ${tool}`,
-    `Requested   ${ask.askedAt}`,
+    `asks to ${verb} ${short}`,
+    `Asked ${time}`,
     ask.carried
       ? "Pending from before a restart. Allow once runs this call and resumes the conversation."
       : "Allow once applies only to this call.",
     "",
-    "Arguments",
-    ...JSON.stringify(args, null, 2).split("\n"),
+    tool === "bash" ? "Command" : "File",
+    ...quoted(subject),
   ];
+  for (const [key, value] of Object.entries(args)) {
+    if (key === (tool === "bash" ? "command" : "path")) continue;
+    lines.push("", ...argumentLines(key, value).map((line) => `│ ${line}`));
+  }
   if (preview) {
     const { path, before, after } = preview;
     if (!path || !(before === null || typeof before === "string") || typeof after !== "string")
       return;
     lines.push(
       "",
-      `File   ${JSON.stringify(path)}`,
+      "File",
+      ...quoted(path),
       "",
       "Before",
-      before === null ? "New file" : JSON.stringify(before),
+      ...(before === null ? ["New file"] : quoted(before)),
       "",
       "After",
-      JSON.stringify(after),
+      ...quoted(after),
     );
   }
   if (
@@ -139,4 +162,19 @@ function review(ask: PendingAsk) {
   )
     return;
   return lines.join("\x1f");
+}
+
+function quoted(value: string) {
+  return value.split("\n").map((line) => `│ ${line.replace(/\r/g, "␍").replace(/\t/g, "␉")}`);
+}
+
+function argumentLines(key: string, value: unknown): string[] {
+  if (typeof value === "string") return [key, ...quoted(value)];
+  if (value === null || typeof value !== "object") return [key, `│ ${String(value)}`];
+  return [
+    key + (Array.isArray(value) ? " []" : " {}"),
+    ...Object.entries(value).flatMap(([child, item]) =>
+      argumentLines(child, item).map((line) => `│ ${line}`),
+    ),
+  ];
 }

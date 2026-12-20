@@ -29,7 +29,6 @@ export interface KitColours {
   readonly sky: readonly string[];
   readonly orb: string | undefined;
   readonly orbSlit: boolean;
-  readonly orbRays: boolean;
   readonly star: string | undefined;
   readonly pool: string | undefined;
   readonly haze: number;
@@ -90,6 +89,7 @@ export interface Glow {
 export interface GroundSpec {
   readonly cx: number;
   readonly cz: number;
+  readonly roots?: number;
   readonly worn: Footprint | undefined;
   readonly roads: RoadEdges;
   readonly glow: readonly Glow[];
@@ -107,6 +107,8 @@ export interface WorkshopSpec {
   readonly door: Side;
   readonly storeys: number;
   readonly lit: boolean;
+  readonly pending?: boolean;
+  readonly smoke?: boolean;
   readonly loft: boolean;
   readonly delivered: number;
   readonly chores: number;
@@ -176,6 +178,7 @@ export type ProjectStage = (typeof projectStages)[number];
 export const familyFlags = 6;
 
 export interface ProjectSpec {
+  readonly daylight?: boolean;
   readonly stage: ProjectStage;
   readonly seed: number;
   readonly order: number;
@@ -195,6 +198,7 @@ export type PropSpec =
   | { readonly kind: "crate" }
   | { readonly kind: "council"; readonly lit: boolean }
   | { readonly kind: "monument"; readonly tier: MonumentTier }
+  | { readonly kind: "flowers" }
   | { readonly kind: "tree" }
   | { readonly kind: "well" }
   | { readonly kind: "road-lamp"; readonly lit: boolean };

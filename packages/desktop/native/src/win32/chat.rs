@@ -5,29 +5,29 @@ use std::collections::HashMap;
 mod review;
 
 pub(super) const TALK: i32 = 112;
-const FEED: i32 = 113;
-const WHO: i32 = 114;
-const ROSTER: i32 = 115;
-const TRANSCRIPT: i32 = 116;
-const HISTORY: i32 = 117;
-const LABEL: i32 = 118;
-const DRAFT: i32 = 119;
-const SEND: i32 = 120;
-const REVIEW: i32 = 121;
-const NOTE: i32 = 122;
-const CANCEL: i32 = 123;
-const DENY: i32 = 124;
-const ALLOW: i32 = 125;
+pub(super) const FEED: i32 = 113;
+pub(super) const ROSTER: i32 = 115;
+pub(super) const TRANSCRIPT: i32 = 116;
+pub(super) const HISTORY: i32 = 117;
+pub(super) const DRAFT: i32 = 119;
+pub(super) const SEND: i32 = 120;
+pub(super) const REVIEW: i32 = 121;
+pub(super) const NOTE: i32 = 122;
+pub(super) const CANCEL: i32 = 123;
+pub(super) const DENY: i32 = 124;
+pub(super) const ALLOW: i32 = 125;
 pub(super) const REVIEW_TIMER: usize = 2;
 pub(super) const CHAT_RESULT: i32 = 143;
-pub(super) const PROMPT: i32 = 153;
-const FEED_CONTROLS: &[i32] = &[
-    FIND_LABEL, SEARCH, REFRESH, COUNT, LIST, TITLE, DETAIL, READ, BACK, STATUS,
+pub(super) const ASK_YES: i32 = 154;
+pub(super) const ASK_SHOW: i32 = 155;
+pub(super) const ASK_NO: i32 = 156;
+pub(super) const REQUEST_BUTTONS: [(i32, &str); 3] = [
+    (ASK_YES, "Review before allowing once (y)"),
+    (ASK_SHOW, "Show request"),
+    (ASK_NO, "Review before denying (n)"),
 ];
-const CHAT_CONTROLS: &[i32] = &[
-    WHO, ROSTER, FEED, TRANSCRIPT, HISTORY, LABEL, DRAFT, SEND, REVIEW, NOTE,
-];
-const DECISIONS: &[i32] = &[CANCEL, DENY, ALLOW];
+
+const CHAT_CONTROLS: &[i32] = &[ROSTER, CHAT_RESULT, HISTORY, DRAFT, SEND, REVIEW];
 
 #[derive(Default)]
 pub(super) struct Chat {
@@ -41,21 +41,20 @@ pub(super) struct Chat {
     drafts: HashMap<String, String>,
     pending: Option<String>,
     ready: bool,
-    body: String,
+    body: crate::conversation::Transcript,
+    steps: Vec<crate::conversation::Step>,
     ask: Option<(u64, String)>,
     quiet: Option<Quiet>,
+    pub(super) review_choice: i32,
 }
 
 pub(super) fn add_controls(t: &mut Template) {
     const TAB: u32 = 0x10000;
-    t.add(WHO, 0x82, "Chat &with", 0, false);
     t.add(ROSTER, 0x85, "", TAB | 0x0020_0213, false);
     t.add(FEED, 0x80, "&Back", TAB, false);
     t.add(CHAT_RESULT, 0x80, "Open result", TAB, false);
     t.add(TRANSCRIPT, 0x82, "&Conversation", 0, false);
     t.add(HISTORY, 0x81, "", TAB | 0x0020_0844, true);
-    t.add(LABEL, 0x82, "&Message    ·    Ctrl+Enter to send", 0, false);
-    t.add(PROMPT, 0x82, "", 13 | 0x100, false);
     t.add(DRAFT, 0x81, "", TAB | 0x0020_1044, true);
     t.add(SEND, 0x80, "&Send", TAB, false);
     t.add(REVIEW, 0x80, "&Review request", TAB, false);
@@ -63,6 +62,9 @@ pub(super) fn add_controls(t: &mut Template) {
     t.add(DENY, 0x80, "Deny", TAB, false);
     t.add(ALLOW, 0x80, "Allow once", TAB, false);
     t.add(NOTE, 0x82, "", 0x80, false);
+    for (id, name) in REQUEST_BUTTONS {
+        t.add(id, 0x80, name, TAB, false);
+    }
 }
 
 pub(super) fn notification(id: i32, code: usize) -> bool {
@@ -71,7 +73,7 @@ pub(super) fn notification(id: i32, code: usize) -> bool {
         (ROSTER, 1)
             | (DRAFT, 0x300)
             | (
-                FEED | SEND | REVIEW | CANCEL | DENY | ALLOW | CHAT_RESULT | PROMPT,
+                FEED | SEND | REVIEW | CANCEL | DENY | ALLOW | CHAT_RESULT | ASK_YES..=ASK_NO,
                 0
             )
     )
@@ -85,7 +87,7 @@ unsafe extern "system" {
 // Win32 reserves a full scroll track even for one line in a multiline edit.
 // Restore it as soon as content needs scrolling, including after a resize.
 pub(super) fn scroll_bar(w: Handle, id: i32) {
-    if !matches!(id, HISTORY | DRAFT) || !town::shown(w, id) {
+    if !matches!(id, HISTORY | DRAFT | DETAIL) || !town::shown(w, id) {
         return;
     }
     unsafe {
@@ -94,166 +96,40 @@ pub(super) fn scroll_bar(w: Handle, id: i32) {
         SendMessageW(edit, 0xb2, 0, &mut r as *mut Rect as isize);
         let lines = SendMessageW(edit, 0xba, 0, 0);
         let dpi = GetDpiForWindow(w).max(96) as isize;
-        let line = (if id == HISTORY { 19 } else { 16 }) * dpi / 96;
-        let needed =
-            !town::shown(w, SKY) || (lines > 1 && lines * line > (r.bottom - r.top) as isize);
+        let line = (if id == HISTORY { 22 } else { 20 }) * dpi / 96;
+        let needed = if id == DRAFT {
+            GetClientRect(edit, &mut r);
+            lines > 1 && lines * line > r.bottom as isize
+        } else {
+            lines > 1 && lines * line > (r.bottom - r.top) as isize
+        };
+        show_scroll(edit, needed);
+    }
+}
+
+fn scroll_bar_changed(w: Handle) -> bool {
+    let style = || unsafe { GetWindowLongW(GetDlgItem(w, DRAFT), -16) };
+    let before = style();
+    scroll_bar(w, DRAFT);
+    style() != before
+}
+
+pub(super) fn show_scroll(edit: Handle, needed: bool) {
+    unsafe {
         if needed != (GetWindowLongW(edit, -16) & 0x0020_0000 != 0) {
             ShowScrollBar(edit, 1, i32::from(needed));
         }
     }
 }
 
-pub(super) fn layout_beside(
-    w: Handle,
-    x: i32,
-    top: i32,
-    width: i32,
-    height: i32,
-    place: &impl Fn(i32, i32, i32, i32, i32),
-) {
-    if !town::shown(w, HISTORY) {
-        return;
-    }
-    if town::shown(w, CANCEL) {
-        place(TRANSCRIPT, x, top, width, 44);
-        place(HISTORY, x, top + 44, width, height - top - 136);
-        place(NOTE, x, height - 90, width, 34);
-        let step = width / 3;
-        for (i, id) in DECISIONS.iter().enumerate() {
-            place(*id, x + i as i32 * step, height - 50, step - 4, 38);
-        }
-        return;
-    }
-    let bottom = height - 58;
-    let review = town::shown(w, REVIEW);
-    let label = town::shown(w, LABEL);
-    let note = bottom
-        - if review {
-            47
-        } else if label {
-            23
-        } else {
-            39
-        };
-    place(HISTORY, x, top, width, note - top - 2);
-    place(
-        NOTE,
-        x + 8,
-        note,
-        width
-            - if review {
-                160
-            } else if label {
-                151
-            } else {
-                16
-            },
-        bottom - note,
-    );
-    place(LABEL, x + width - 141, bottom - 23, 141, 21);
-    place(REVIEW, x + width - 146, bottom - 39, 146, 32);
-    place(PROMPT, x, bottom, 20, 42);
-    place(DRAFT, x + 20, bottom, width - 61, 42);
-    place(SEND, x + width - 41, bottom, 41, 42);
-}
-
-pub(super) fn layout_chat(
-    w: Handle,
-    width: i32,
-    height: i32,
-    place: &impl Fn(i32, i32, i32, i32, i32),
-) -> bool {
-    let shown = |id| unsafe { GetWindowLongW(GetDlgItem(w, id), -16) & 0x10000000 != 0 };
-    if !shown(HISTORY) {
-        return false;
-    }
-    let full = width - 36;
-    let buttons = height - 94;
-    place(WHO, 18, 10, full - 140, 22);
-    let extra = if shown(CHAT_RESULT) { 131 } else { 0 };
-    place(ROSTER, 18, 29, full - 102 - extra, 250);
-    place(CHAT_RESULT, width - 243, 37, 123, 34);
-    place(FEED, width - 112, 37, 94, 34);
-    place(TRANSCRIPT, 18, 87, full, 21);
-    place(NOTE, 18, buttons + 43, full, 46);
-    if shown(CANCEL) {
-        place(HISTORY, 18, 112, full, buttons - 124);
-        place(CANCEL, 18, buttons, 102, 35);
-        place(DENY, width - 246, buttons, 88, 35);
-        place(ALLOW, width - 150, buttons, 132, 35);
-    } else {
-        let draft = (height / 6).clamp(45, 130);
-        place(HISTORY, 18, 112, full, buttons - draft - 163);
-        place(LABEL, 18, buttons - draft - 36, full, 22);
-        place(DRAFT, 18, buttons - draft - 11, full, draft);
-        place(SEND, 18, buttons, 96, 35);
-        place(REVIEW, 123, buttons, 151, 35);
-        place(CLOSE, width - 113, buttons, 95, 35);
-    }
-    true
-}
-
 impl Window {
-    pub(super) fn visible(&self, ids: &[i32], show: bool) {
-        for &id in ids {
-            unsafe {
-                ShowWindow(self.child(id), if show { 8 } else { 0 });
-            }
-        }
-    }
-    pub(super) fn hide_feed(&self) {
-        self.visible(FEED_CONTROLS, false);
-        self.visible(&[CLOSE, CHAT_RESULT], false);
-    }
-    pub(super) fn feed_controls(&self, feed: bool) {
-        self.visible(&[CHAT_RESULT, PROMPT], false);
-        self.visible(FEED_CONTROLS, feed);
-        self.visible(CHAT_CONTROLS, !feed);
-        self.visible(DECISIONS, false);
-        self.repaint(town::HEADER);
-        self.visible(&[CLOSE], true);
+    pub(super) fn init_chat(&self) {
         self.send(DRAFT, 0x00c5, 65535, 0);
-        self.send(HISTORY, 0x00c5, 150000, 0);
-        layout(self.0);
-    }
-    fn hint(&self) {
-        if town::shown(self.0, town::SKY) && town::shown(self.0, DRAFT) {
-            let short = self.send(NOTE, 0x000e, 0, 0) <= 20 && !town::shown(self.0, REVIEW);
-            if town::shown(self.0, LABEL) != short {
-                self.visible(&[LABEL], short);
-                layout(self.0);
-            }
-        }
+        self.send(HISTORY, 0x435, 0, 150000);
     }
     pub(super) fn note(&self, message: &str) {
         self.text(NOTE, message);
-        self.hint();
-    }
-    fn transcript(&self, body: &str, reset: bool) {
-        let top = self.send(HISTORY, 0xce, 0, 0);
-        let lines = self.send(HISTORY, 0xba, 0, 0);
-        let mut a = 0u32;
-        let mut b = 0u32;
-        self.send(
-            HISTORY,
-            0xb0,
-            (&mut a as *mut u32) as usize,
-            (&mut b as *mut u32) as isize,
-        );
-        let mut rect = Rect::default();
-        unsafe {
-            GetClientRect(self.child(HISTORY), &mut rect);
-        }
-        let line_height = (unsafe { GetDpiForWindow(self.0) } as i32 * 19 / 96).max(1);
-        let follow = reset || (a == b && top + (rect.bottom / line_height) as isize >= lines - 1);
-        self.text(HISTORY, body);
-        if follow {
-            self.send(HISTORY, 0xb1, body.encode_utf16().count(), -1);
-            self.send(HISTORY, 0xb7, 0, 0);
-        } else {
-            self.send(HISTORY, 0xb1, a as usize, b as isize);
-            self.send(HISTORY, 0xb6, 0, top - self.send(HISTORY, 0xce, 0, 0));
-        }
+        room::note(self.0, !message.is_empty());
     }
 }
 
@@ -287,7 +163,7 @@ impl App {
             MessageBoxW(
                 self.window.0,
                 wide(message).as_ptr(),
-                wide("Stead Native").as_ptr(),
+                wide("Stead").as_ptr(),
                 0x134,
             ) == 6
         }
@@ -299,11 +175,20 @@ impl App {
     pub(super) fn in_conversation(&self, focus: Handle) -> bool {
         CHAT_CONTROLS
             .iter()
-            .chain([&CHAT_RESULT])
             .any(|&id| self.window.child(id) == focus)
     }
     pub(super) fn focus_draft(&self) {
-        self.window.focus(DRAFT);
+        self.window.focus(if self.chat.selected.is_some() {
+            DRAFT
+        } else {
+            HISTORY
+        });
+    }
+    pub(super) fn live_chat(&self) -> Option<&str> {
+        self.chat
+            .ready
+            .then_some(self.chat.selected.as_deref())
+            .flatten()
     }
     pub(super) fn town_key_in_use(&self) -> Option<&str> {
         if self.town.open && self.chat.open {
@@ -324,7 +209,7 @@ impl App {
         } else if self.chat.selected.as_deref() != Some(key) {
             let Some(index) = self.chat.people.iter().position(|p| p.key == key) else {
                 self.window
-                    .note("Conversation unavailable. F5 refreshes the town.");
+                    .note("Conversation unavailable. Try again (F5).");
                 return Ok(false);
             };
             self.switch_creature(index)?;
@@ -337,19 +222,12 @@ impl App {
         }
         self.back()?;
         self.chat.open = true;
-        self.window.feed_controls(false);
-        self.window.visible(&[REVIEW], false);
-        if self.town.open {
-            self.window
-                .visible(&[WHO, ROSTER, FEED, TRANSCRIPT, CLOSE], false);
-            self.window.visible(&[PROMPT], true);
-            self.draw_town();
-        }
+        self.compose();
         self.load_chat()
     }
     pub(super) fn load_chat(&mut self) -> Outcome {
         self.chat.ready = false;
-        self.sync_result();
+        self.compose();
         self.chat.epoch += 1;
         self.chat.reconnecting = false;
         self.chat.people.clear();
@@ -361,8 +239,7 @@ impl App {
         self.window.text(HISTORY, "Loading conversations…");
         self.window
             .note("Select a creature to read its conversation.");
-        self.window
-            .focus(if self.town.open { HISTORY } else { FEED });
+
         self.reader.send(format!("talk {}", self.chat.epoch))
     }
     pub(super) fn may_leave(&self) -> bool {
@@ -381,46 +258,17 @@ impl App {
         }
         self.window.repaint(&[ROSTER]);
     }
-    pub(super) fn sync_result(&self) {
-        if !self.chat.open {
-            return;
-        }
-        let has = self.chat.quiet.is_none()
-            && self.chat.ready
+    pub(super) fn has_result(&self) -> bool {
+        self.chat.ready
             && self
                 .chat
                 .selected
                 .as_deref()
                 .and_then(|key| self.town.result_for(key))
-                .is_some();
-        if town::shown(self.window.0, CHAT_RESULT) != has {
-            self.window.visible(&[CHAT_RESULT], has);
-            layout(self.window.0);
-        }
+                .is_some()
     }
-    pub(super) fn leave_chat(&mut self) -> Outcome {
-        if self.chat.quiet.is_some() {
-            self.finish_review();
-            return Ok(());
-        }
-        if self.busy() {
-            return Ok(());
-        }
-        self.save_draft();
-        if self.connected {
-            self.reader
-                .send(format!("talk-close {}", self.chat.epoch))?;
-        }
-        self.chat.open = false;
-        self.chat.ready = false;
-        self.chat.ask = None;
-        self.window.feed_controls(true);
-        if self.town.from_chat {
-            self.town_view();
-        } else {
-            self.window.focus(LIST);
-        }
-        Ok(())
+    pub(super) fn has_request(&self) -> bool {
+        self.chat.ask.is_some()
     }
     fn busy(&self) -> bool {
         if self.chat.pending.is_none() {
@@ -430,6 +278,13 @@ impl App {
             .note("Waiting for the server to confirm your message.");
         true
     }
+    fn name_conversation(&self, index: usize) -> Outcome {
+        let name = self.chat.people.get(index).map_or_else(
+            || "Conversation".to_owned(),
+            |person| format!("Conversation with {}", person.label),
+        );
+        self.names.label(HISTORY, &name)
+    }
     fn switch_creature(&mut self, index: usize) -> Outcome {
         if self.busy() || self.chat.quiet.is_some() || index >= self.chat.people.len() {
             return Ok(());
@@ -438,13 +293,15 @@ impl App {
         self.chat.turn += 1;
         self.chat.ready = false;
         self.chat.ask = None;
-        self.chat.body.clear();
+        self.chat.body = Default::default();
+        self.chat.steps.clear();
         let key = self.chat.people[index].key.clone();
         self.window.send(ROSTER, 0x14e, index, 0);
         self.window
             .text(DRAFT, self.chat.drafts.get(&key).map_or("", String::as_str));
+        self.follow_roster(&key);
         self.chat.selected = Some(key);
-        self.sync_result();
+        self.compose();
         self.window.send(
             DRAFT,
             0xb1,
@@ -453,14 +310,11 @@ impl App {
         );
         self.window.enable(DRAFT, true);
         self.window.enable(REVIEW, false);
-        self.window.visible(&[REVIEW], false);
         self.window.enable(SEND, false);
         self.window.text(HISTORY, "Loading conversation…");
-        self.window.note(if self.sample {
-            "Offline sample   ·   Replies are scripted"
-        } else {
-            "Connecting…"
-        });
+        self.window.repaint(&[ROSTER]);
+        self.window
+            .note(self.name_conversation(index).err().unwrap_or(""));
         self.reader.send(format!(
             "talk-pick {} {} {index}",
             self.chat.epoch, self.chat.turn
@@ -475,35 +329,34 @@ impl App {
         self.chat.ask = None;
         self.chat.ready = false;
         self.chat.reconnecting = true;
-        self.chat.body.clear();
+        self.chat.body = Default::default();
+        self.chat.steps.clear();
         self.finish_review();
         self.window.enable(ROSTER, false);
-        self.sync_result();
+        self.compose();
         self.window.text(
             HISTORY,
-            "Disconnected. Press F5 to reconnect. Your draft stays in this window.",
+            "Not connected. Try again (F5). Your draft stays in this window.",
         );
         self.window.note(if uncertain {
             "Send unconfirmed. Check the conversation before sending again."
         } else {
-            "Offline   ·   F5 reconnects"
+            READER_OFFLINE
         });
         self.sync_controls();
     }
     fn sync_controls(&self) {
         let draft = self.window.value(DRAFT);
+        room::draft(self.window.0, !draft.is_empty());
         let too_long = draft.encode_utf16().count() > MAX_DRAFT;
         let idle = self.chat.pending.is_none();
         self.window.enable(
             SEND,
             self.chat.ready && idle && !too_long && !draft.trim().is_empty(),
         );
-        let review = self.chat.open && self.chat.quiet.is_none() && self.chat.ask.is_some();
-        if town::shown(self.window.0, REVIEW) != review {
-            self.window.visible(&[REVIEW], review);
-            layout(self.window.0);
-        }
-        self.window.enable(REVIEW, self.chat.ask.is_some() && idle);
+        self.enable_question(
+            self.chat.ask.is_some() && self.chat.ready || self.waiting().is_some(),
+        );
         self.window.enable(
             ROSTER,
             self.chat.quiet.is_none()
@@ -511,20 +364,16 @@ impl App {
                 && !self.chat.people.is_empty()
                 && !self.chat.reconnecting,
         );
-        self.window.hint();
-        scroll_bar(self.window.0, DRAFT);
-        self.window.text(
-            LABEL,
-            if self.town.open && too_long {
-                "Over 8,000 chars"
-            } else if self.town.open {
-                "Ctrl+Enter to send"
-            } else if too_long {
-                "&Message   ·   Shorten to 8,000 characters to send"
-            } else {
-                "&Message   ·   Ctrl+Enter to send"
-            },
-        );
+        if too_long {
+            self.window
+                .note("Shorten the draft to 8,000 characters to send.");
+        } else if self.window.value(NOTE).starts_with("Shorten the draft") {
+            self.window.note("");
+        }
+        if scroll_bar_changed(self.window.0) {
+            paint::pad(self.window.0);
+        }
+        self.window.repaint(&[DRAFT, SEND]);
     }
     fn send_chat(&mut self) -> Outcome {
         if !self.chat.ready || self.chat.pending.is_some() || self.chat.quiet.is_some() {
@@ -550,19 +399,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn chat_key(
-        &mut self,
-        key: usize,
-        ctrl: bool,
-        focus: Handle,
-        repeat: bool,
-    ) -> Outcome<bool> {
-        if ctrl && key == 0x57 {
-            unsafe {
-                PostMessageW(self.window.0, ACTION, CLOSE as usize, 0);
-            }
-            return Ok(true);
-        }
+    pub(super) fn chat_key(&mut self, key: usize, ctrl: bool, focus: Handle) -> Outcome<bool> {
         if self.chat.quiet.is_some() {
             if !matches!(key, 0x10..=0x12 | 0x5b | 0x5c) {
                 self.record_review_key();
@@ -577,19 +414,14 @@ impl App {
             return Ok(false);
         }
         match key {
-            0x1b if self.town.open => self.window.focus(camera::ISO),
-            0x1b => self.leave_chat()?,
-            0x54 if ctrl && !repeat => self.leave_chat()?,
+            0x1b if focus == self.window.child(DRAFT) => self.window.focus(SKY),
+            0x1b => self.navigate(HOME)?,
             0x0d if ctrl && focus == self.window.child(DRAFT) => self.send_chat()?,
             0x75 => self.window.focus(if focus == self.window.child(DRAFT) {
                 HISTORY
             } else {
                 DRAFT
             }),
-            0x74 if !self.busy() => {
-                self.chat_disconnected();
-                self.refresh()?;
-            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -629,19 +461,19 @@ impl App {
                     .and_then(|key| self.town.result_for(key))
                 {
                     self.town.select(index);
-                    let from_chat = self.town.from_chat;
-                    self.town.from_chat = false;
-                    self.leave_chat()?;
                     self.navigate(LATEST)?;
-                    self.town.return_to_chat = self.reading;
-                    self.town.from_chat = from_chat;
                 }
             }
-            FEED | 2 => self.leave_chat()?,
-            PROMPT => self.focus_draft(),
+            FEED | 2 => self.navigate(TALK)?,
             SEND => self.send_chat()?,
             DRAFT => self.sync_controls(),
-            REVIEW => self.start_review(),
+            REVIEW | ASK_YES..=ASK_NO if town::shown(self.window.0, id) => {
+                if self.chat.ask.is_some() {
+                    self.start_review(id);
+                } else if let Some((row, _, _)) = self.waiting() {
+                    self.visit_request(row)?;
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -671,10 +503,18 @@ impl App {
                         .send(ROSTER, 0x143, 0, wide(&p.label).as_ptr() as isize)
                         != i as isize
                     {
-                        return Err("Could not display the conversation list.");
+                        self.chat.people.clear();
+                        self.window.send(ROSTER, 0x14b, 0, 0);
+                        self.chat_disconnected();
+                        self.window
+                            .text(HISTORY, "Could not display the conversation list.");
+                        self.window
+                            .note("Press F5 to refresh or Ctrl+2 to open Feed.");
+                        return Ok(false);
                     }
                 }
                 self.chat.people = people;
+                paint::roster_width(self.window.0);
                 self.sync_portraits();
                 if self.chat.people.is_empty() {
                     self.window
@@ -684,47 +524,71 @@ impl App {
                 self.window.enable(ROSTER, true);
                 self.switch_creature(index)?;
                 if !self.check
-                    && unsafe { GetFocus() }
-                        == self
-                            .window
-                            .child(if self.town.open { HISTORY } else { FEED })
+                    && unsafe { GetFocus() } == self.window.child(WORKSPACE)
+                    && !self.expanded
+                    && !self.reading
                 {
-                    self.window.focus(DRAFT);
+                    self.window.focus(HISTORY);
                 }
+            }
+            Event::Steps(e, t, steps)
+                if (e, t) == (epoch, turn) && self.chat.ready && self.chat.steps != steps =>
+            {
+                self.chat.steps = steps;
+                if self.chat.quiet.is_none() {
+                    self.window
+                        .messages(&self.chat.body, &self.chat.steps, false);
+                }
+            }
+            Event::Replied(e, t) if (e, t) == (epoch, turn) && self.chat.ready => {
+                access::announce(
+                    self.window.0,
+                    &format!("{} replied", self.chat.body.name),
+                    false,
+                );
             }
             Event::Chat(e, t, ready, body) if (e, t) == (epoch, turn) => {
                 if !ready {
+                    self.chat.steps.clear();
                     self.chat.ask = None;
                     self.finish_review();
                 }
                 if self.chat.quiet.is_none() && body != self.chat.body {
-                    self.window.transcript(&body, self.chat.body.is_empty());
-                }
-                if ready && !self.chat.ready {
-                    self.window.note(if self.town.open && self.sample {
-                        "Scripted replies"
-                    } else if self.town.open {
-                        "Esc to town"
-                    } else if self.sample {
-                        "Offline sample   ·   Scripted replies   ·   Esc goes back"
-                    } else {
-                        "F6 switches panes   ·   Esc goes back"
-                    });
-                } else if !ready {
                     self.window
-                        .note("Waiting for a connection   ·   F5 reconnects");
+                        .messages(&body, &self.chat.steps, self.chat.body.lines.is_empty());
                 }
+                if ready && !self.chat.ready && self.window.value(NOTE) != access::NAME_ERROR {
+                    self.window.note("");
+                } else if !ready {
+                    self.window.note(READER_OFFLINE);
+                }
+                let changed = ready && self.chat.ready && body != self.chat.body;
                 self.chat.ready = ready;
-                self.sync_result();
+                if ready
+                    && self.sample
+                    && self.sample_request
+                    && self.chat.ask.is_none()
+                    && self.window.send(ROSTER, 0x147, 0, 0) == 1
+                {
+                    let request = "asks to read invitation.md\r\nOffline sample. No file will be opened.\r\n\r\nFile\r\n│ invitation.md";
+                    self.set_request(0, request.to_owned());
+                }
+                if changed && let Some(reason) = body.ending() {
+                    access::announce(self.window.0, reason, false);
+                }
+                self.compose();
                 self.chat.body = body;
                 self.sync_controls();
-                if self.check && self.sample && ready && self.feed.revision > 1 {
+                if self.check_chat && ready {
                     if self.chat.serial == 0 {
                         self.window.text(DRAFT, "When does the garden open? 🌿");
                         self.send_chat()?;
                         self.window.text(DRAFT, "Next draft");
                     } else if self.chat.pending.is_none()
-                        && self.chat.body.contains("Doors open at 6:30 pm.")
+                        && self.chat.body.lines.iter().any(|line| {
+                            line.role == crate::conversation::Role::Assistant
+                                && line.text.contains("Doors open at 6:30 pm.")
+                        })
                     {
                         if self.window.value(DRAFT) != "Next draft"
                             || !self.window.value(HISTORY).contains("🌿")
@@ -737,7 +601,8 @@ impl App {
                         if !town::shown(self.window.0, SKY)
                             || !town::shown(self.window.0, HISTORY)
                             || !self.window.value(DRAFT).is_empty()
-                            || self.window.value(town::HEADLINE) != "Event requirements"
+                            || self.window.value(town::HEADLINE)
+                                != "Moss delivered Event requirements."
                         {
                             return Err(
                                 "Town selection lost the thread or exposed a different draft.",
@@ -748,7 +613,7 @@ impl App {
                             return Err("Returning to Pip lost the unsent draft.");
                         }
                         self.window.text(DRAFT, "");
-                        self.leave_chat()?;
+                        self.navigate(HOME)?;
                         if !self.town.open {
                             return Err("Leaving Chat did not restore Town.");
                         }
@@ -764,7 +629,11 @@ impl App {
                         self.window.text(DRAFT, "");
                     }
                     self.save_draft();
-                    self.window.note(&message);
+                    self.window.note(if accepted && self.sample {
+                        ""
+                    } else {
+                        &message
+                    });
                     self.sync_controls();
                 }
             }
@@ -772,14 +641,7 @@ impl App {
                 self.window.note(&text);
             }
             Event::Ask(e, t, sequence, text) if (e, t) == (epoch, turn) => {
-                self.finish_review();
-                self.chat.ask = (!text.is_empty()).then_some((sequence, text));
-                self.sync_controls();
-                self.window.note(if self.chat.ask.is_some() {
-                    "Permission requested   ·   Choose Review request to inspect it."
-                } else {
-                    "No pending request on this conversation."
-                });
+                self.set_request(sequence, text);
             }
             _ => {}
         }

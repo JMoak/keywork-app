@@ -53,6 +53,8 @@ describe("when the town holds the keyboard by his act", () => {
     expect(at.held()).toBe(false);
     at.key(at.town);
     expect(at.held()).toBe(true);
+    at.point(at.elsewhere);
+    expect(at.held()).toBe(false);
     at.dispose();
   });
 });

@@ -181,6 +181,28 @@ afterEach(() => {
 });
 
 describe("the companion page", () => {
+  it("redraws only the companion from the last snapshot after a render error", () => {
+    const port = fakePort();
+    let broken = false;
+    const view = render(() => (
+      <CompanionPage
+        port={port}
+        host={fakeHost()}
+        rendererFor={(skin) => {
+          if (broken && skin) throw new Error("private detail");
+          return placeholderRenderer;
+        }}
+      />
+    ));
+    broken = true;
+    port.emitSnapshot({ ...porch, creature: { ...porch.creature, skin: "cairn" } });
+    expect(view.getByRole("alert").textContent).toBe("The companion could not be drawn.");
+    expect(view.getByText("private detail").closest("details")?.open).toBe(false);
+    broken = false;
+    fireEvent.click(view.getByRole("button", { name: "Draw again" }));
+    expect(view.getByText("rename the ledger")).toBeTruthy();
+  });
+
   it("shows the needs-you bubble with its answer keys; an answer never opens the thread, the title does", () => {
     const { port, view, calls } = mount();
     port.emitSnapshot(porch);

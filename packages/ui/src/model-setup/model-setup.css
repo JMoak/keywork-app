@@ -15,6 +15,60 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.kw-model-dialog {
+  width: min(32rem, 92vw);
+  max-height: 90vh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+  background: var(--kw-panel);
+}
+
+.kw-model-dialog::backdrop {
+  background: color-mix(in srgb, var(--kw-background) 75%, transparent);
+}
+
+.kw-model-connection,
+.kw-model-connection label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.kw-model-connection .kw-model-consent {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.kw-model-connection input,
+.kw-model-connection select {
+  min-width: 0;
+  padding: 0.5rem;
+  font: inherit;
+  color: var(--kw-text);
+  background: var(--kw-panel-lift);
+  border: 1px solid var(--kw-border);
+}
+
+.kw-model-connection :is(select, input):focus-visible {
+  outline: 2px solid var(--kw-accent);
+  outline-offset: 2px;
+}
+
+.kw-model-silent {
+  max-height: 8rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--kw-text-mid);
+}
+
+.kw-model-routes:empty {
+  display: none;
+}
+
 .kw-model-heading,
 .kw-meet-creature-copy {
   display: grid;
@@ -167,6 +221,7 @@
 }
 
 .kw-model-setup button:disabled,
+.kw-model-setup button[aria-disabled="true"],
 .kw-meet-creature button:disabled {
   cursor: default;
   opacity: 0.75;

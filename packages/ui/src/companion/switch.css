@@ -9,14 +9,6 @@
   font-family: var(--kw-font-mono);
 }
 
-.kw-companion-switch button {
-  font: inherit;
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-}
-
 .kw-companion-switch-state {
   color: var(--kw-text-mid);
   text-align: start;

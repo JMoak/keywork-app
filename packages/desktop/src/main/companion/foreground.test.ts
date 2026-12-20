@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   encodedCommand,
   foregroundFeed,
@@ -26,11 +26,13 @@ describe("foregroundOf", () => {
 });
 
 describe("the probe script", () => {
-  it("polls SHQueryUserNotificationState no faster than every five seconds and prints only changes", () => {
+  it("prints notification changes and a foreground sample every five seconds", () => {
     const script = probeScript(5);
     expect(script).toContain("SHQueryUserNotificationState");
     expect(script).toContain("Start-Sleep -Seconds 5");
     expect(script).toContain("-ne $last");
+    expect(script).toContain("\n  [Console]::Out.WriteLine($window)");
+    expect(script).not.toContain("$lastWindow");
     const encoded = encodedCommand(script);
     expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(script);
     expect(powershellArguments(script)).toEqual([
@@ -50,6 +52,64 @@ describe("the probe script", () => {
 });
 
 describe("windowsForegroundProbe", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("forgets a dead probe's busy state and window until a replacement answers", () => {
+    vi.useFakeTimers();
+    const lines: ((line: string) => void)[] = [];
+    const ends: ((reason: string) => void)[] = [];
+    const log = vi.fn();
+    const feed = foregroundFeed(
+      () => ({
+        onLine: (read) => lines.push(read),
+        onClosed: (lost) => ends.push(lost),
+        kill: vi.fn(),
+      }),
+      5,
+      log,
+    );
+    const states: string[] = [];
+    const handles: (string | undefined)[] = [];
+    feed.probe.start((state) => states.push(state));
+    feed.onChange(() => handles.push(feed.window()));
+    lines[0]?.("3");
+    lines[0]?.("window 777 0 0 1920 1080");
+    ends[0]?.("access denied");
+    ends[0]?.("closed");
+    expect(log).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("access denied"));
+    expect([feed.window(), feed.bounds(), feed.notificationState()]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(states).toEqual(["busy", "free"]);
+    expect(handles.at(-1)).toBeUndefined();
+    feed.noteForeground("4242");
+    vi.runOnlyPendingTimers();
+    lines[0]?.("window 5");
+    expect(feed.window()).toBe("4242");
+    lines[1]?.("window 777 0 0 1920 1080");
+    expect(handles.at(-1)).toBe("777");
+    ends[1]?.("lost");
+    feed.stop();
+    vi.runAllTimers();
+    expect(lines).toHaveLength(2);
+  });
+
+  it("limits retries when starting the probe is blocked", () => {
+    vi.useFakeTimers();
+    const log = vi.fn();
+    const spawn = vi.fn(() => {
+      throw new Error("blocked");
+    });
+    const feed = foregroundFeed(spawn, 5, log);
+    vi.runAllTimers();
+    expect(spawn).toHaveBeenCalledTimes(6);
+    expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/retired.*blocked/));
+    feed.stop();
+  });
+
   it("spawns one process, reports transitions once, and kills it on stop", () => {
     let listener: ((line: string) => void) | undefined;
     let killed = 0;
@@ -57,6 +117,7 @@ describe("windowsForegroundProbe", () => {
     const probe = windowsForegroundProbe((command, args) => {
       spawned.push(`${command} ${args[0]}`);
       return {
+        onClosed: vi.fn(),
         onLine: (next) => {
           listener = next;
         },
@@ -111,6 +172,7 @@ describe("the OS foreground window", () => {
   it("keeps the foreground's rectangle with its handle, and forgets it when the console takes focus", () => {
     let listener: ((line: string) => void) | undefined;
     const feed = foregroundFeed(() => ({
+      onClosed: vi.fn(),
       onLine: (next) => {
         listener = next;
       },
@@ -136,6 +198,7 @@ describe("the OS foreground window", () => {
     const feed = foregroundFeed(() => {
       spawned += 1;
       return {
+        onClosed: vi.fn(),
         onLine: (next) => {
           listener = next;
         },
@@ -158,9 +221,10 @@ describe("the OS foreground window", () => {
     expect([spawned, killed]).toEqual([1, 1]);
   });
 
-  it("keeps the raw notification state and tells a watcher about every probe line", () => {
+  it("keeps the raw notification state and tells a watcher about both kinds of change", () => {
     let listener: ((line: string) => void) | undefined;
     const feed = foregroundFeed(() => ({
+      onClosed: vi.fn(),
       onLine: (next) => {
         listener = next;
       },
@@ -173,6 +237,7 @@ describe("the OS foreground window", () => {
     expect(feed.notificationState()).toBeUndefined();
     listener?.("4");
     listener?.("window 777");
+    listener?.("window 777");
     expect(feed.notificationState()).toBe(4);
     stop();
     listener?.("2");
@@ -183,15 +248,19 @@ describe("the OS foreground window", () => {
   it("takes a focus event as the foreground at once, until the next probe line says otherwise", () => {
     let listener: ((line: string) => void) | undefined;
     const feed = foregroundFeed(() => ({
+      onClosed: vi.fn(),
       onLine: (next) => {
         listener = next;
       },
       kill: () => undefined,
     }));
     listener?.("window 777");
+    const seen: (string | undefined)[] = [];
+    feed.onChange(() => seen.push(feed.window()));
     feed.noteForeground("4242");
     expect(feed.window()).toBe("4242");
     listener?.("window 777");
+    expect(seen).toEqual(["777"]);
     expect(feed.window()).toBe("777");
     feed.stop();
   });

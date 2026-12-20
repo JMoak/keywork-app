@@ -74,7 +74,13 @@ export function NeedsYouBubble(props: NeedsYouBubbleProps) {
             </span>
           )}
         </Show>
-        <span class={`${prefix()}-bubble-line`}>{props.bubble.line}</span>
+        <span
+          class={`${prefix()}-bubble-line`}
+          data-ask={props.bubble.callId}
+          title={props.bubble.line}
+        >
+          {props.bubble.line}
+        </span>
       </button>
       <Show
         when={props.wording === true}

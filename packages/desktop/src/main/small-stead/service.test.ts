@@ -310,6 +310,9 @@ describe("the native feed belongs to the visible small stead", () => {
     menu({ id: 3 });
     expect(popup).not.toHaveBeenCalled();
     toggle();
+    expect(popup.mock.calls.at(-1)?.[0]).toContainEqual(
+      expect.objectContaining({ label: "Show the feed window (preview)" }),
+    );
     const first = session(0);
     frame("wrong console", { id: 2 });
     frame("panel", { id: 3 });
@@ -319,7 +322,7 @@ describe("the native feed belongs to the visible small stead", () => {
     expect(first.close).not.toHaveBeenCalled();
     toggle();
     expect(popup.mock.calls.at(-1)?.[0]).toContainEqual(
-      expect.objectContaining({ label: "Close native feed" }),
+      expect.objectContaining({ label: "Close the feed window" }),
     );
     frame("after close");
     expect(first.close).toHaveBeenCalledOnce();

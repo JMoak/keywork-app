@@ -11,8 +11,10 @@ import {
   Show,
 } from "solid-js";
 import { KeyAct } from "../chrome/key-act.tsx";
+import { WaitedSeconds } from "../page/opening-note.tsx";
 import { keepInView } from "../panes/overview/rows.tsx";
 import { loadSkin } from "../panes/stead/habitat-render.ts";
+import { paletteSourceOf, watchTheme } from "../panes/stead/painter.ts";
 import { raiseStageWords } from "../panes/workshop/copy.ts";
 import { useKeyboardScope } from "../shell/keyboard-claim.ts";
 import type { OnboardingController } from "./controller.ts";
@@ -24,6 +26,7 @@ import {
   coatsName,
   connectActs,
   conversationActs,
+  detailsLabel,
   eggActs,
   eggName,
   lookLine,
@@ -65,14 +68,20 @@ export function HatchStage(props: HatchStageProps) {
   let egg: HTMLButtonElement | undefined;
   let field: HTMLInputElement | undefined;
   const [measures, setMeasures] = createSignal<StageMeasures>();
+  const [colours, setColours] = createSignal<readonly string[]>([]);
+  const [nameEdited, setNameEdited] = createSignal(false);
   const phase = (): Phase => props.onboarding.phase();
   const kind = (): Phase["kind"] => phase().kind;
+  const editing = () => kind() === "meet" && nameEdited();
   const hatchling = () => props.onboarding.hatchling();
-  const trouble = () => props.onboarding.trouble();
+  const trouble = () => props.onboarding.trouble()?.line;
+  const detail = () => props.onboarding.trouble()?.detail ?? made()?.detail;
   const made = (): Made | undefined => madeIn(phase());
   const named = (): boolean => kind() === "meet" || kind() === "making";
   const who = (): string => whoLine(hatchling()?.skin);
-  const said = (): string => saidIn(phase(), trouble(), who());
+  const colour = (coat: number) => colours()[coat - 1];
+  const said = (): string =>
+    saidIn(phase(), trouble(), who(), colour(props.onboarding.coat() ?? 0));
   const raisingNow = (): string | undefined => raisingIn(phase());
 
   const act = (verb: Verb): boolean => {
@@ -86,12 +95,36 @@ export function HatchStage(props: HatchStageProps) {
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (editing() && event.target instanceof HTMLButtonElement) {
+      if (event.key === "Tab" && !event.shiftKey && !detail()) {
+        event.preventDefault();
+        field?.focus();
+      }
+      return;
+    }
+    const summary = root?.querySelector("summary");
+    if (summary && event.target === summary && (event.key === "Enter" || event.key === space))
+      return;
+    if (
+      summary &&
+      event.key === "Tab" &&
+      (event.shiftKey || kind() !== "meet" || event.target === summary)
+    ) {
+      event.preventDefault();
+      if (event.target === summary)
+        (root?.querySelector<HTMLElement>("input, .kw-hatch-egg") ?? root)?.focus();
+      else summary.focus();
+      return;
+    }
+    if (editing() && event.target === field && event.key !== "Enter") return;
     const verb = verbOf(event);
     if (verb === undefined) return;
     if (act(verb) || event.key === "Tab") event.preventDefault();
   };
   const keepFocus = (event: MouseEvent): void => {
-    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+    if (!(event.target instanceof Element && event.target.closest("input, details"))) {
+      event.preventDefault();
+    }
   };
   const measure = (next: StageMeasures): void => {
     const held = measures();
@@ -105,6 +138,16 @@ export function HatchStage(props: HatchStageProps) {
       else if (current !== "making") root?.focus({ preventScroll: true });
     }),
   );
+  createEffect(() => {
+    const held = root;
+    if (kind() !== "meet" || held === undefined) return;
+    const read = () => {
+      const source = paletteSourceOf(held);
+      setColours(coats().map((coat) => coatName(source.read(`--kw-ramp-${coat}`))));
+    };
+    read();
+    onCleanup(watchTheme(read, held));
+  });
   onMount(() => {
     if (root === undefined) return;
     if (props.controller !== undefined) onCleanup(props.controller.bindCard(root));
@@ -119,6 +162,7 @@ export function HatchStage(props: HatchStageProps) {
       aria-busy={kind() === "making"}
       tabIndex={-1}
       ref={root}
+      data-keys-owned={editing() ? "" : undefined}
       data-phase={kind()}
       style={measureStyle(measures())}
       onKeyDown={onKeyDown}
@@ -189,7 +233,10 @@ export function HatchStage(props: HatchStageProps) {
               spellcheck={false}
               autocomplete="off"
               style={{ width: `${fieldWidth(hatchling()?.name ?? "")}ch` }}
-              onInput={(event) => props.onboarding.rename(event.currentTarget.value)}
+              onInput={(event) => {
+                setNameEdited(true);
+                props.onboarding.rename(event.currentTarget.value);
+              }}
             />
             <Show when={kind() === "meet"}>
               <button
@@ -214,6 +261,9 @@ export function HatchStage(props: HatchStageProps) {
             }
           >
             {trouble() ?? raisingNow() ?? who()}
+            <Show when={kind() === "making"}>
+              <WaitedSeconds />
+            </Show>
           </p>
         </Show>
         <Show when={kind() === "meet"}>
@@ -225,7 +275,7 @@ export function HatchStage(props: HatchStageProps) {
                   class="kw-hatch-coat"
                   name={coatsId}
                   checked={hatchling()?.coat === coat}
-                  aria-label={coatName(coat, coats().length)}
+                  aria-label={colour(coat)}
                   tabIndex={-1}
                   style={{ "--kw-hatch-coat": `var(--kw-ramp-${coat})` }}
                   onChange={() => props.onboarding.wear(coat)}
@@ -272,12 +322,24 @@ export function HatchStage(props: HatchStageProps) {
           )}
         </Show>
         <p class="kw-hatch-keys" id={keysId}>
-          <StageActs acts={actsIn(phase(), trouble())} onAct={act} />
+          <StageActs
+            acts={editing() && !detail() ? editingActs : actsIn(phase(), trouble(), detail())}
+            editing={editing()}
+            onAct={act}
+          />
         </p>
-        <Show when={kind() === "meet"}>
+        <Show when={kind() === "meet" && !detail()}>
           <p class="kw-hatch-keys" data-aside="">
-            <StageActs acts={[notNowAct]} onAct={act} />
+            <StageActs acts={[notNowAct]} editing={editing()} onAct={act} />
           </p>
+        </Show>
+        <Show when={detail()} keyed>
+          {(text) => (
+            <details class="kw-hatch-details">
+              <summary>{detailsLabel}</summary>
+              {text}
+            </details>
+          )}
         </Show>
       </div>
     </section>
@@ -312,14 +374,19 @@ function whoLine(skin: string | undefined): string {
   return lookLine(skin, loaded.ok ? loaded.skin.displayName : skin);
 }
 
-function saidIn(phase: Phase, trouble: string | undefined, who: string): string {
+function saidIn(
+  phase: Phase,
+  trouble: string | undefined,
+  who: string,
+  colour: string | undefined,
+): string {
   switch (phase.kind) {
     case "egg":
       return trouble ?? eggName;
     case "meet":
-      return trouble ?? who;
+      return trouble ?? (colour === undefined ? who : `${who} · ${colour}`);
     case "made":
-      return [phase.made.name, ...phase.made.lines].join(" · ");
+      return trouble ?? [phase.made.name, ...phase.made.lines].join(" · ");
     case "making":
       return raisingIn(phase) ?? "";
     default:
@@ -332,12 +399,16 @@ function raisingIn(phase: Phase): string | undefined {
   return phase.stage === "waking" ? wakingLine : raiseStageWords[phase.stage];
 }
 
-function actsIn(phase: Phase, trouble: string | undefined): readonly StageAct[] {
+function actsIn(
+  phase: Phase,
+  trouble: string | undefined,
+  detail: string | undefined,
+): readonly StageAct[] {
   switch (phase.kind) {
     case "egg":
       return trouble === undefined ? eggActs : retryActs;
     case "meet":
-      return meetActs;
+      return detail ? retryActs : meetActs;
     case "made":
       return madeActs[phase.made.next.kind];
     case "hatching":
@@ -353,6 +424,8 @@ const madeActs = {
   choose: chooseActs,
   nothing: closeActs,
 } as const;
+
+const editingActs = meetActs.filter((act) => act.keys[0]?.verb === "accept");
 
 function ModelsField(props: { typed: string; onNarrow(text: string): void }) {
   let field: HTMLInputElement | undefined;
@@ -409,6 +482,7 @@ function ModelChoice(props: {
 
 interface StageActsProps {
   readonly acts: readonly StageAct[];
+  readonly editing?: boolean;
   onAct(verb: Verb): void;
 }
 
@@ -440,10 +514,10 @@ function StageActs(props: StageActsProps) {
           >
             {(held) => (
               <KeyAct
-                chord={held().key}
+                chord={props.editing && held().verb === "leave" ? undefined : held().key}
                 label={act.words}
                 keyLeads
-                offTheTabPath
+                offTheTabPath={!props.editing || held().verb !== "leave"}
                 onPress={() => props.onAct(held().verb)}
               />
             )}

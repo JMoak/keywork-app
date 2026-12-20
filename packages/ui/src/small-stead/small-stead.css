@@ -111,7 +111,6 @@
   user-select: text;
 }
 .kw-feed-find kbd {
-  font: 11px var(--kw-font-mono);
   color: var(--kw-text-mid);
 }
 .kw-small-stead-forward {
@@ -131,6 +130,12 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms ease-out;
+}
+
+.kw-small-stead-forward::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
 }
 
 .kw-small-stead[data-over] .kw-small-stead-forward,

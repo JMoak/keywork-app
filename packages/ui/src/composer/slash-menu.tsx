@@ -1,4 +1,5 @@
 import { For, Match, Show, Switch } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import { descriptionOf, hintOf, type Suggestion } from "../palette/slash.ts";
 
 export interface SlashMenuProps {
@@ -34,7 +35,7 @@ export function SlashMenu(props: SlashMenuProps) {
                 <SuggestionName suggestion={suggestion} />
               </span>
               <span class="kw-slash-description">{descriptionOf(suggestion)}</span>
-              <kbd class="kw-slash-key">{suggestion.command.shortcut ?? ""}</kbd>
+              <KeyHint class="kw-slash-key">{suggestion.command.shortcut ?? ""}</KeyHint>
             </div>
           )}
         </For>

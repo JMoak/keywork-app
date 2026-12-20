@@ -5,6 +5,7 @@ import {
   type DrawList,
   drawList,
   type Kit,
+  levelEye,
   rasterizePicture,
   resolveBlockPalette,
   restCamera,
@@ -24,7 +25,6 @@ interface Tile {
 }
 
 const area = { x: 12, y: 47, width: 300, height: 260 };
-const eye = 0.5;
 
 interface Model {
   standing: unknown;
@@ -68,8 +68,8 @@ export function townMap(
 }
 
 function drawTown(world: BlockWorld, kit: Kit, appearance: Appearance, quarter: number): Tile[] {
-  const view = viewOf(world, area.width, area.height, eye, { corners: true, scale: 1 });
-  const list = drawList(world, restCamera(quarter, eye, true), view);
+  const view = viewOf(world, area.width, area.height, levelEye, { orbit: true, scale: 1 });
+  const list = drawList(world, restCamera(quarter, levelEye), view);
   const palette = resolveBlockPalette(kit, appearance);
   for (let pixel = 2; ; pixel++) {
     const fitted = fit(list, pixel);

@@ -47,8 +47,9 @@
 }
 
 @media (forced-colors: active) {
-  :where(:focus-visible) {
-    outline-color: Highlight;
+  :root body :focus-visible:is(button, input, textarea, select, a, :not([tabindex="-1"])) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

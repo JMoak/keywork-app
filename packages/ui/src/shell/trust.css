@@ -32,12 +32,8 @@
 }
 
 .kw-trust-accept {
-  font: inherit;
-  padding: 0 0.5ch;
-  border: none;
-  background: var(--kw-accent);
-  color: var(--kw-background);
-  cursor: pointer;
+  --kw-button-edge: var(--kw-terminal-yellow);
+  color: var(--kw-text);
 }
 
 .kw-trust-keys kbd {
@@ -45,19 +41,7 @@
 }
 
 .kw-trust-later {
-  font: inherit;
-  padding: 0 0.5ch;
-  border: none;
-  background: none;
-  color: var(--kw-accent);
-  cursor: pointer;
-}
-
-.kw-trust-later:hover,
-.kw-trust-later:focus-visible {
-  outline: none;
-  color: var(--kw-text);
-  background: var(--kw-panel-lift);
+  color: var(--kw-text-mid);
 }
 
 .kw-trust-ask,
@@ -104,26 +88,8 @@
   margin-top: 5px;
   font-size: 0.75rem;
 }
-.kw-feed-scroll > .kw-trust :is(.kw-trust-accept, .kw-trust-later),
-.kw-ground-rows > .kw-trust :is(.kw-trust-accept, .kw-trust-later) {
-  height: 1.7em;
-  padding: 0 0.575em;
-  border: 1px solid transparent;
-  border-radius: 5px;
+.kw-feed-scroll > .kw-trust .kw-quiet-button,
+.kw-ground-rows > .kw-trust .kw-quiet-button {
+  font-size: inherit;
   font-weight: 600;
-  line-height: 1;
-  color: var(--kw-text);
-  background: none;
-}
-.kw-feed-scroll > .kw-trust .kw-trust-accept,
-.kw-ground-rows > .kw-trust .kw-trust-accept {
-  border-color: var(--kw-terminal-yellow);
-}
-.kw-feed-scroll > .kw-trust .kw-trust-accept:hover,
-.kw-ground-rows > .kw-trust .kw-trust-accept:hover {
-  background: color-mix(in srgb, var(--kw-terminal-yellow) 20%, transparent);
-}
-.kw-feed-scroll > .kw-trust .kw-trust-later,
-.kw-ground-rows > .kw-trust .kw-trust-later {
-  color: var(--kw-text-mid);
 }

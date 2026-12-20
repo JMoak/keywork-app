@@ -1,14 +1,24 @@
 import { readFile } from "node:fs/promises";
 import type { BusEnvelope } from "@keywork-app/protocol";
 import { describe, expect, it } from "vitest";
+import { staleAfter } from "../creature/semantic.ts";
 import { project, projectAll } from "../world/project.ts";
 import { emptyHabitat, type HabitatState } from "../world/types.ts";
+import { windowFades } from "./activity.ts";
+import { restCamera } from "./camera.ts";
+import { drawList, moves, viewOf } from "./draw-list.ts";
 import { critterOf } from "./figures.ts";
 import type { HouseSpec, Kit, MillSpec, ProjectSpec, PropSpec, WorkshopSpec } from "./kit.ts";
-import { kits, neonKit } from "./kits/index.ts";
+import { decoSilverKit, kits, lanternKit, neonKit } from "./kits/index.ts";
 import { lotOf, reserved, workshopCell } from "./layout.ts";
-import type { BlockWorld, Item } from "./model.ts";
-import { blockScene, type ProjectSite, wallsAround } from "./scene.ts";
+import { type BlockWorld, type Item, sides, tickMs } from "./model.ts";
+import {
+  blockScene,
+  type ProjectSite,
+  smokeAfterMs,
+  wallsAround,
+  workshopLights,
+} from "./scene.ts";
 import { noon, plotProjects, sketchCreature, sketchTown, slugOf } from "./testing.ts";
 
 const whileAsking = Date.parse("2026-11-06T06:23:10.000Z");
@@ -27,13 +37,28 @@ describe("the block world as a reading of the habitat", () => {
     expect(working.workshops.bea).toMatchObject({ lit: true, boarded: false });
     expect(working.house?.bell).toBe("still");
     expect(figureCell(working.world, "bea")).toEqual(workshopCell(0));
+    expect(moves(working.world)).toBe(true);
+    expect(moves({ ...working.world, cast: [] })).toBe(false);
+    const idle = scene({ ...upTo(3), threads: {} }, whileAsking);
+    expect(figureCell(idle.world, "bea")).toEqual(workshopCell(0));
+    expect(moves(idle.world)).toBe(false);
 
     const asking = scene(upTo(5), whileAsking);
     expect(asking.house?.bell).toBe("ringing");
     expect(figureCell(asking.world, "bea")).toEqual(reserved.house);
+    const porch = { ...asking.world, cast: [] };
+    expect(moves(porch)).toBe(true);
+    const view = viewOf(porch, 900, 600, 0);
+    const bell = (tick: number) => {
+      const { quads } = drawList(porch, restCamera(0, 0), view, tick);
+      const paint = quads.find((quad) => quad.hit?.meaning === "bell")?.paint;
+      if (!paint || !("texture" in paint)) throw new Error("Missing porch bell");
+      return paint.texture.key;
+    };
+    expect(new Set([bell(0), bell(1), bell(2)]).size).toBe(3);
 
     const back = scene(upTo(13), afterTheTurn);
-    expect(back.workshops.bea).toMatchObject({ lit: false });
+    expect(back.workshops.bea).toMatchObject({ lit: false, pending: true, smoke: false });
     expect(back.world.walkers.map((walker) => walker.target)).toEqual([
       { kind: "creature", creature: "bea" },
     ]);
@@ -66,6 +91,7 @@ describe("the block world as a reading of the habitat", () => {
     expect(read(endedWith("5d0c1f6a9b3e7a41")).storehouse.shelves).toHaveLength(1);
 
     const replied = scene(endedWith(null), afterTheTurn);
+    expect(replied.workshops.bea?.pending).toBe(false);
     expect(replied.world.walkers).toEqual([]);
     expect(replied.world.cast.map((member) => critterOf(member.parts)?.doing)).toEqual(["wait"]);
     expect(figureCell(replied.world, "bea")).toEqual(reserved.house);
@@ -74,6 +100,105 @@ describe("the block world as a reading of the habitat", () => {
     const afterReading = read(endedWith(null));
     expect(afterReading.storehouse.shelves).toEqual([]);
     expect(figureCell(scene(afterReading, afterTheTurn).world, "bea")).toEqual(workshopCell(0));
+  });
+
+  it("keeps a working window separate from unopened deliveries and stops smoking when progress goes stale", () => {
+    const state = sketchTown(3);
+    const slug = slugOf(2);
+    const task = state.threads[`${slug}-now`]?.turn;
+    if (!task) throw new Error("Missing parallel work");
+    const threshold = Date.parse(task.startedAt) + smokeAfterMs;
+    const read = (now: number, unopened: number) =>
+      workshopLights(
+        {
+          ...state,
+          storehouse: { ...state.storehouse, kept: { shelved: 1, unopened: { [slug]: unopened } } },
+        },
+        slug,
+        { now },
+      );
+    expect(read(threshold - 1, 1)).toMatchObject({ lit: true, smoke: false, pending: true });
+    expect(read(threshold, 0)).toMatchObject({ lit: true, smoke: true, pending: false });
+    expect(read(Date.parse(task.lastProgressAt) + staleAfter.working, 1)).toMatchObject({
+      lit: false,
+      smoke: false,
+      pending: true,
+    });
+  });
+
+  it("fades working windows in both directions and snaps with reduced motion", () => {
+    const state = sketchTown(3);
+    const build = (s: HabitatState) =>
+      blockScene(s, { kit: decoSilverKit, now: noon, appearance: "night" }).world;
+    const lit = build(state),
+      dark = build({ ...state, threads: {} });
+    const windows = windowFades();
+    const brightestPane = (world: BlockWorld) => {
+      let level = 0;
+      for (const [source, box] of world.illumination?.surfaces ?? []) {
+        const target = world.cells === lit.cells ? lit : dark;
+        const original = target.illumination?.surfaces.get(source) ?? source;
+        for (const side of sides) {
+          const face = box.faces[side],
+            final = original.faces[side];
+          if (!face || !("texture" in face) || face === final) continue;
+          const existing = final && "texture" in final ? final.texture.roles.length : 0;
+          for (const role of face.texture.roles.slice(existing)) {
+            if (role.startsWith("glass~lamp@")) level = Math.max(level, Number(role.split("@")[1]));
+          }
+        }
+      }
+      return level;
+    };
+    expect(windows.frame(dark, noon, false)).toBe(dark);
+    const fade = (world: BlockWorld, start: number) => {
+      const levels = [0, 1, 2].map((i) =>
+        brightestPane(windows.frame(world, start + i * tickMs, false)),
+      );
+      expect(windows.frame(world, start + 3 * tickMs, false)).toBe(world);
+      return levels;
+    };
+    const up = fade(lit, noon);
+    expect(up[0]).toBeLessThan(up[1] ?? 0);
+    expect(up[1]).toBeLessThan(up[2] ?? 0);
+    expect(fade(dark, noon + 4 * tickMs)).toEqual(up.reverse());
+    expect(windows.frame(lit, noon + 8 * tickMs, true)).toBe(lit);
+    expect(windows.active()).toBe(false);
+  });
+
+  it("lights the pavement and stone lip once each on a two-tier Lantern street", () => {
+    const { world } = blockScene(sketchTown(9), {
+      kit: lanternKit,
+      now: noon,
+      appearance: "night",
+    });
+    const view = viewOf(world, 900, 720, 0, { orbit: true });
+    const list = drawList(world, restCamera(0, 0), view);
+    const street = list.quads.find((quad) => quad.width === world.street?.width)?.paint;
+    if (!street || !("texture" in street)) throw new Error("missing street");
+    const lit = street.texture.roles.filter((role) => role.includes("~lamp@"));
+    expect(lit.some((role) => role.startsWith("ashlar"))).toBe(true);
+    expect(lit.some((role) => role.startsWith("path"))).toBe(true);
+    expect(lit.every((role) => role.indexOf("~lamp@") === role.lastIndexOf("~lamp@"))).toBe(true);
+  });
+
+  it("lights only active projects, with more panes at each stage", () => {
+    for (const kit of kits.filter((kit) => kit.id.startsWith("deco-"))) {
+      let previous = 0;
+      for (const stage of ["shack", "shed", "house", "tower", "high-rise", "skyscraper"] as const) {
+        const panes = (lit: boolean) =>
+          kit.project({ stage, order: 0, seed: 2, lit }).parts.reduce((count, part) => {
+            const face = "box" in part ? part.box.faces.pz : undefined;
+            if (!face || !("texture" in face)) return count;
+            const { indices, roles } = face.texture;
+            return count + indices.filter((i) => roles[i - 1] === "lamp").length;
+          }, 0);
+        expect(panes(false), stage).toBe(0);
+        const on = panes(true);
+        expect(on, stage).toBeGreaterThan(previous);
+        previous = on;
+      }
+    }
   });
 
   it("builds a world at every moment of every recorded run, one workshop and one creature each", async () => {

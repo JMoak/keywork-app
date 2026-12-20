@@ -40,6 +40,45 @@ describe("a stead connected to its creature home", () => {
     held.dispose();
   });
 
+  it("places the project action beside an explicitly selected building on the front", async () => {
+    const held = connectedHome();
+    const openProject = vi.fn();
+    const scope = held.shell.steadHome;
+    if (!scope) throw new Error("no home");
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(720);
+    const { container, act } = mountPane(
+      steadPane.component,
+      { kind: "stead" },
+      {
+        ...held.shell,
+        steadHome: { ...scope, openProject },
+        ground: () => ({
+          room: { x: 0, y: 0, width: 444, height: 544 },
+        }),
+      },
+    );
+    const project = () =>
+      container.querySelector<HTMLButtonElement>(".kw-stead-block .kw-town-project");
+    await waitFor(() => expect(held.hostRebind).toHaveBeenCalled());
+    expect(container.querySelector(".kw-stead[data-ground]")).not.toBeNull();
+    expect(project()).toBeNull();
+    act("stead.down");
+    const button = await waitFor(() => {
+      const held = project();
+      if (!held) throw new Error("no project action at the workshop");
+      return held;
+    });
+    expect(button.closest(".kw-town-hand")).toBeNull();
+    fireEvent.click(button);
+    expect(openProject).toHaveBeenCalledTimes(1);
+    act("stead.at");
+    expect(project()).toBeNull();
+    act("stead.project");
+    expect(openProject).toHaveBeenCalledTimes(2);
+    held.dispose();
+  });
+
   it("keeps missing-artwork residents as the target of navigation, conversations and project actions", async () => {
     const held = connectedHome();
     const { container, act } = mountPane(steadPane.component, { kind: "stead" }, held.shell);

@@ -1,6 +1,8 @@
 import { type MotionPrefs, type Rows, referenceRows } from "@keywork-app/habitat";
 import type { DenyReason } from "@keywork-app/protocol";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { DrawBoundary } from "../chrome/draw-boundary.tsx";
+import { KeyHint } from "../chrome/key-act.tsx";
 import { type AskPick, askKeyPick, cardKeys } from "../page/ask-card.tsx";
 import { type AnswerBy, admitsAnswer } from "../page/ask-card-guard.ts";
 import { askingWhy, askWhy, readWhyKeys, stopAskingWhy } from "../page/ask-card-why.ts";
@@ -41,7 +43,7 @@ import {
   sameCreature,
   steppingPose,
 } from "./handover.ts";
-import { insideWithHysteresis, unionMask } from "./hit-test.ts";
+import { emptyMask, insideWithHysteresis, unionMask } from "./hit-test.ts";
 import {
   type ChoreAccept,
   type CompanionConditions,
@@ -118,6 +120,35 @@ export function browserPageHost(): PageHost {
 }
 
 export function CompanionPage(props: CompanionPageProps) {
+  const [latest, setLatest] = createSignal<CompanionSnapshot>();
+  const [conditions, setConditions] = createSignal<CompanionConditions>(restingConditions);
+  onMount(() => {
+    onCleanup(props.port.onSnapshot(setLatest));
+    onCleanup(props.port.onConditions(setConditions));
+  });
+  const showFailure = (card: HTMLElement) => {
+    const { width, height } = props.host?.viewport() ?? {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+    props.port.sendMask(unionMask(emptyMask(width, height), [card.getBoundingClientRect()]));
+    props.port.setInteractive(true);
+    props.port.ready();
+    onCleanup(() => props.port.setInteractive(false));
+  };
+  return (
+    <DrawBoundary part="The companion" onFailure={showFailure}>
+      <CompanionView {...props} latest={latest()} conditions={conditions()} />
+    </DrawBoundary>
+  );
+}
+
+function CompanionView(
+  props: CompanionPageProps & {
+    latest: CompanionSnapshot | undefined;
+    conditions: CompanionConditions;
+  },
+) {
   const host = props.host ?? browserPageHost();
   const [snapshot, setSnapshot] = createSignal<CompanionSnapshot>();
   const skinId = createMemo(() => snapshot()?.creature.skin);
@@ -128,7 +159,7 @@ export function CompanionPage(props: CompanionPageProps) {
   );
   const rows = (): Rows => renderer()?.rows ?? referenceRows;
   const unavailable = () => renderer() === undefined;
-  const [conditions, setConditions] = createSignal<CompanionConditions>(restingConditions);
+  const conditions = () => props.conditions;
   const [hovering, setHovering] = createSignal(false);
   const [dragging, setDragging] = createSignal(false);
   const [reacting, setReacting] = createSignal(false);
@@ -671,11 +702,17 @@ export function CompanionPage(props: CompanionPageProps) {
     ),
   );
 
+  createEffect(
+    on(
+      () => props.latest,
+      (next) => {
+        if (next) receive(next);
+      },
+    ),
+  );
   onMount(() => {
     wearRememberedTheme({ storage: host.storage });
     const stops = [
-      props.port.onSnapshot(receive),
-      props.port.onConditions(setConditions),
       props.port.onSteadKey(askForStead),
       props.port.onTalk?.(openTheLine) ?? (() => undefined),
       host.onWindowFocus?.(() => {
@@ -876,26 +913,26 @@ export function CompanionPage(props: CompanionPageProps) {
         >
           <button
             type="button"
-            class="kw-companion-control"
+            class="kw-quiet-button kw-companion-control"
             data-hit
             aria-keyshortcuts="Enter"
             onClick={open}
           >
-            talk <kbd>enter</kbd>
+            talk <KeyHint>enter</KeyHint>
           </button>
           <button
             type="button"
-            class="kw-companion-control"
+            class="kw-quiet-button kw-companion-control"
             data-hit
             aria-pressed={steadOut()}
             aria-keyshortcuts="Space"
             onClick={askForStead}
           >
-            {steadName} <kbd>space</kbd>
+            {steadName} <KeyHint>space</KeyHint>
           </button>
           <button
             type="button"
-            class="kw-companion-control"
+            class="kw-quiet-button kw-companion-control"
             data-hit
             aria-haspopup="menu"
             onClick={(event) => props.port.openMenu({ x: event.clientX, y: event.clientY })}

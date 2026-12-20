@@ -94,26 +94,15 @@
   margin: -2px -4px -2px 0.5ch;
   align-self: end;
 }
-.kw-composer-tools button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4ch;
+.kw-composer-tools .kw-quiet-button {
   min-width: 28px;
   min-height: 28px;
-  padding: 0 0.65ch;
-  background: none;
   color: var(--kw-text-mid);
-  border: none;
-  border-radius: 6px;
-  font: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
 }
-.kw-composer-tools button:focus-visible {
-  outline: 2px solid var(--kw-border-focus);
-  outline-offset: 1px;
+.kw-composer-tools .kw-composer-stop {
+  margin-inline-end: 2ch;
 }
+.kw-composer-tools .kw-composer-stop:hover,
 .kw-composer-tools .kw-composer-commands:hover {
   color: var(--kw-text);
   background: var(--kw-panel-lift);
@@ -126,6 +115,8 @@
   background: var(--kw-text);
 }
 .kw-composer-tools button:disabled {
+  --kw-button-edge: transparent;
+  background: none;
   color: var(--kw-text-dim);
   cursor: default;
 }
@@ -181,9 +172,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.kw-slash-key {
-  font: inherit;
 }
 .kw-slash-row[data-selected] {
   background: color-mix(in oklch, var(--kw-accent) 14%, transparent);

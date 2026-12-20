@@ -48,7 +48,7 @@ pub fn choose(owner: Handle) -> Outcome<Option<OsString>> {
     }
     let _apartment = Apartment;
     let title = wide(
-        "Choose a running Keywork workspace. Feed is read-only. Chat can send messages and answer requests.",
+        "Choose a running Stead workspace. Feed is read-only. Chat can send messages and answer requests.",
     );
     let mut display = [0u16; 260];
     let mut info = Browse {

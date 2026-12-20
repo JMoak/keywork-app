@@ -4,6 +4,7 @@ import {
   type Camera,
   type CastMember,
   critterOf,
+  deliveriesAt,
   eighthTurn,
   type FacedStand,
   type Heading,
@@ -19,15 +20,13 @@ import {
   pointAlong,
   type Standing,
   standingFor,
-  tickMs,
   turnsToDawdle,
-  type Walker,
 } from "@keywork-app/habitat/block";
 
 export interface Troupe {
   town(world: BlockWorld, now: number, reduced: boolean): BlockWorld;
-  standing(town: BlockWorld, rest: Camera, now: number, reduced: boolean): Standing;
-  walking(): boolean;
+  standing(town: BlockWorld, rest: Camera, now: number, reduced: boolean, scale?: number): Standing;
+  nextStepAt(now: number): number | undefined;
 }
 
 export const stepMs = 50;
@@ -39,77 +38,38 @@ export const clearOfTheWall = 2;
 
 export function createTroupe(): Troupe {
   const tracks = new Map<string, Track>();
-  const members = new Map<string, CastMember>();
-  const homeward = new Map<string, Point>();
-  const setOut = new Map<string, number>();
-  let held: HeldTown | undefined;
-
-  const goingHome = (world: BlockWorld, walker: Walker, now: number): CastMember | undefined => {
-    const slug = walkerSlug(walker);
-    const member = slug === undefined ? undefined : members.get(slug);
-    const track = slug === undefined ? undefined : tracks.get(slug);
-    if (slug === undefined || member === undefined || track === undefined) return undefined;
-    if (world.cast.some((each) => each.slug === slug)) return undefined;
-    const door = homeward.get(slug) ?? doorOf(walker, member);
-    if (door === undefined) return undefined;
-    if (standsAt(track, door)) {
-      homeward.delete(slug);
-      setOut.set(slug, phaseSettingOutFrom(walker, door, now));
-      return undefined;
-    }
-    homeward.set(slug, door);
-    const { order, home, road, ramp } = member;
-    return { slug, order, home, stands: home, road, still: false, parts: walker.parts, ramp };
-  };
-
-  const onItsOwnLap = (walker: Walker): Walker => {
-    const phase = setOut.get(walkerSlug(walker) ?? "");
-    return phase === undefined ? walker : { ...walker, phase };
-  };
-
+  let previousScale: number | undefined;
   return {
-    town: (world, now, reduced) => {
-      for (const member of world.cast) members.set(member.slug, member);
-      const going = reduced
-        ? []
-        : world.walkers.flatMap((walker) => goingHome(world, walker, now) ?? []);
-      for (const slug of homeward.keys()) {
-        if (!going.some((member) => member.slug === slug)) homeward.delete(slug);
-      }
-      const walking = new Set(world.walkers.map(walkerSlug));
-      for (const slug of setOut.keys()) if (reduced || !walking.has(slug)) setOut.delete(slug);
-      if (going.length === 0 && setOut.size === 0) return world;
-      const key = [
-        ...going.map((member) => member.slug),
-        ...[...setOut].map(([slug, phase]) => `${slug}@${phase}`),
-      ].join(" ");
-      if (held?.world === world && held.key === key) return held.town;
-      const leaving = new Set(going.map((member) => member.slug));
-      const town: BlockWorld = {
-        ...world,
-        walkers: world.walkers
-          .filter((walker) => !leaving.has(walkerSlug(walker) ?? ""))
-          .map(onItsOwnLap),
-        cast: [...world.cast, ...going],
-      };
-      held = { world, key, town };
-      return town;
-    },
-    standing: (world, rest, now, reduced) => {
-      const wanted = standingFor(world, rest);
+    town: (world, now, reduced) => deliveriesAt(world, reduced ? undefined : now),
+    standing: (world, rest, now, reduced, scale) => {
+      const resized = previousScale !== scale;
+      previousScale = scale;
+      const wanted = standingFor(world, rest, scale);
       const standing = new Map<string, FacedStand>();
       for (const member of world.cast) {
-        const spot = homeward.get(member.slug) ?? wanted.get(member.slug);
+        const spot = wanted.get(member.slug);
         if (spot === undefined) continue;
         const to = reduced ? spot : nearerItsWork(member, spot);
-        const track = headedFor(tracks.get(member.slug), member, to, now, reduced);
+        const prior = tracks.get(member.slug);
+        const snap = resized && prior?.walk === undefined && prior?.plot === member.stands;
+        const track = headedFor(prior, member, to, now, reduced || snap);
         tracks.set(member.slug, track);
         standing.set(member.slug, reduced ? track.to : standAt(track, member, now));
       }
       for (const slug of tracks.keys()) if (!standing.has(slug)) tracks.delete(slug);
       return standing;
     },
-    walking: () => [...tracks.values()].some((track) => track.walk !== undefined || track.turning),
+    nextStepAt: (now) => {
+      let next = Infinity;
+      for (const track of tracks.values()) {
+        if (track.turning) next = Math.min(next, track.turnedAt + eighthMs);
+        if (!track.walk) continue;
+        const start = track.walk.startsAt;
+        const steps = Math.floor(Math.max(0, now - start) / stepMs);
+        next = Math.min(next, start + (steps + 1) * stepMs);
+      }
+      return Number.isFinite(next) ? next : undefined;
+    },
   };
 }
 
@@ -117,20 +77,10 @@ export function paceOf(member: Pick<CastMember, "order" | "still">): number {
   return member.still ? 2 : 3 + (member.order % 2);
 }
 
-export function dawdleOf(order: number): number {
-  return turnOf(order) * dawdleMs;
-}
-
 export function travelledBy(gait: readonly number[], steps: number): number {
   const stride = gait.reduce((sum, step) => sum + step, 0);
   const begun = gait.slice(0, steps % gait.length).reduce((sum, step) => sum + step, 0);
   return Math.floor(steps / gait.length) * stride + begun;
-}
-
-interface HeldTown {
-  readonly world: BlockWorld;
-  readonly key: string;
-  readonly town: BlockWorld;
 }
 
 interface Walk {
@@ -227,37 +177,6 @@ function wrapped(eighths: number): number {
 
 function gaitOf(member: CastMember, manner: Manner): readonly number[] {
   return member.still || manner.gait === undefined ? [paceOf(member)] : manner.gait;
-}
-
-function doorOf(walker: Walker, member: CastMember): Point | undefined {
-  const { ground } = member.home;
-  const middle = { x: (ground.x0 + ground.x1) / 2, z: (ground.z0 + ground.z1) / 2 };
-  const ends = [walker.path[0], walker.path[walker.path.length - 1]].filter(
-    (end): end is Point => end !== undefined,
-  );
-  return ends.sort((a, b) => apart(a, middle) - apart(b, middle))[0];
-}
-
-function standsAt(track: Track, door: Point): boolean {
-  return track.walk === undefined && track.to.x === door.x && track.to.z === door.z;
-}
-
-function phaseSettingOutFrom(walker: Walker, door: Point, now: number): number {
-  const lap = 2 * pathLength(walker.path);
-  if (lap === 0) return walker.phase;
-  const first = walker.path[0];
-  const fromItsStart = first !== undefined && first.x === door.x && first.z === door.z;
-  const travelled = fromItsStart ? 0 : lap / 2;
-  const walked = Math.floor(now / tickMs) * walker.pace;
-  return (((travelled - walked) % lap) + lap) % lap;
-}
-
-function walkerSlug(walker: Walker): string | undefined {
-  return walker.target?.kind === "creature" ? walker.target.creature : undefined;
-}
-
-function apart(one: Point, other: Point): number {
-  return Math.abs(one.x - other.x) + Math.abs(one.z - other.z);
 }
 
 function turnOf(order: number): number {

@@ -15,6 +15,22 @@ export interface Pairing extends Partnership {
   readonly handoffs: number;
 }
 
+export const crossingMs = 4000;
+
+export function roadsInUse(tally: HandoffTally, now: number): Pairing[] {
+  const deliveries = new Map<string, { from: string; sent: number }[]>();
+  for (const { from, to, lastAt, count } of Object.values(tally)) {
+    const sent = Date.parse(lastAt);
+    if (!(count > 0 && sent <= now && sent + crossingMs > now)) continue;
+    const key = from < to ? directionKey(from, to) : directionKey(to, from);
+    deliveries.set(key, [...(deliveries.get(key) ?? []), { from, sent }]);
+  }
+  return partnershipsOf(tally).map((pair) => {
+    const held = deliveries.get(directionKey(...pair.between));
+    return held ? { ...pair, deliveries: held } : pair;
+  });
+}
+
 export function roadGradeFor(handoffs: number): RoadGrade {
   if (handoffs >= handoffsFor.paved) return 3;
   if (handoffs >= handoffsFor.cart) return 2;

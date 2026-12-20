@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { Absence } from "../layout/index.ts";
+import { KeyHint } from "./key-act.tsx";
 import { type LifecycleState, stampGlyph } from "./stamp.ts";
 import { pinMark } from "./title-row.tsx";
 import "./pane-shelf.css";
@@ -64,7 +65,11 @@ export function PaneShelf(props: PaneShelfProps) {
           </For>
         </div>
         <Show when={props.hint}>
-          {(hint) => <kbd class="kw-shelf-hint">{hint()} returns the last</kbd>}
+          {(hint) => (
+            <span class="kw-shelf-hint">
+              <KeyHint>{hint()}</KeyHint> returns the last
+            </span>
+          )}
         </Show>
       </nav>
     </Show>

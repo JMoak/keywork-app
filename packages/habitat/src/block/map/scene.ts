@@ -13,6 +13,7 @@ import {
   movedPart,
   type Point,
 } from "../model.ts";
+import { frontMapOf } from "./front.ts";
 import type { LaneKind } from "./kit.ts";
 import { faded, type Land, laneKindOf } from "./lands.ts";
 import { cellsOf, type HomeRect, homeRectOf, type LandPlace, landPlace } from "./layout.ts";
@@ -59,7 +60,13 @@ export function mapChangesBetween(before: MapScene, after: MapScene): MapChange[
   return [...after.marks].flatMap(([land, mark]): MapChange[] => {
     const held = before.marks.get(land);
     if (held === undefined) return [{ land, at: mark.centre }];
-    if (held.lane !== mark.lane) return [{ land, at: mark.laneAt ?? held.laneAt ?? mark.centre }];
+    if (held.lane !== mark.lane)
+      return [
+        {
+          land,
+          at: after.world.mapFront ? mark.centre : (mark.laneAt ?? held.laneAt ?? mark.centre),
+        },
+      ];
     return held.standing === mark.standing ? [] : [{ land, at: mark.centre }];
   });
 }
@@ -108,7 +115,7 @@ class MapBuilder {
     }
     for (const draft of this.drafts.values()) owners.set(cellKey(draft.address), draft.owner);
     return {
-      world: this.finish(),
+      world: this.finish(owners),
       lands: this.input.lands,
       home: this.home,
       owners,
@@ -125,7 +132,7 @@ class MapBuilder {
       this.put(
         draft,
         "signpost",
-        this.kit.map.signpost({ name: land.name ?? "", night: this.night }),
+        this.kit.map.signpost({ name: "", night: this.night }),
         signpostAt,
       );
     }
@@ -199,7 +206,7 @@ class MapBuilder {
     this.reach = Math.max(this.reach, built.reach);
   }
 
-  private finish(): BlockWorld {
+  private finish(owners: ReadonlyMap<string, string>): BlockWorld {
     const filled = cellsOf(this.home)
       .filter((address) => !this.town.has(cellKey(address)))
       .map((address) => this.ground(address, true, 0, [], undefined, []));
@@ -212,6 +219,7 @@ class MapBuilder {
     const zs = framed.map((cell) => cell.cz * cellPitch);
     return {
       cells,
+      mapFront: frontMapOf(this.input, away, owners),
       walkers: this.input.town.walkers,
       cast: this.input.town.cast,
       bounds: {
@@ -274,7 +282,7 @@ function sameStep(one: Point, other: Point): boolean {
 }
 
 function standingOf(land: Land): string {
-  return `${land.kind} ${land.answers ? "answers" : "quiet"} ${faded(land) ? "faded" : "clear"}`;
+  return `${land.kind} ${land.lends} ${land.loaded} ${land.answers ? "answers" : "quiet"} ${faded(land) ? "faded" : "clear"}`;
 }
 
 function middleOf(home: HomeRect): Point {

@@ -1,25 +1,41 @@
-import type { FeedItem } from "@keywork-app/protocol";
+import { type ConsoleClient, honourKey } from "@keywork-app/client";
+import { type FeedItem, isServedRefusal } from "@keywork-app/protocol";
 import {
   type Appearance,
+  type ArtOffset,
   type BlockWorld,
   blockScene,
+  changesBetween,
   drawList,
   eighthTurn,
   type FacedStand,
+  inOrderOfFounding,
   type Kit,
   kits,
   type Land,
   landsOf,
   mapScene,
+  moves,
   noLands,
+  projectSitesOf,
+  type Ring,
   raisedEye,
   restCamera,
+  ringOver,
+  risingCells,
+  roadsInUse,
   type Stance,
   type Standing,
+  type SystemColours,
+  smokeAfterMs,
+  type TownChange,
+  tallyOf,
   tickMs,
-  townExtent,
-  viewOf,
+  type View,
+  windowFades,
+  withModelLenders,
 } from "../../habitat/src/block/index.ts";
+import { staleAfter } from "../../habitat/src/creature/semantic.ts";
 import {
   type CreatureReading,
   coldStart,
@@ -27,44 +43,91 @@ import {
   quietContext,
   type Semantic,
   step,
+  withCreatures,
 } from "../../habitat/src/index.ts";
 import { creatureIds } from "../../habitat/src/skins/index.ts";
 import { newestFirst } from "../../ui/src/feed/order.ts";
 import { censusSchema } from "../../ui/src/panes/parcels/wire.ts";
+import {
+  arrivalRing,
+  whereItHappened,
+  withFiguresMoved,
+} from "../../ui/src/panes/stead/block/scene-motion.ts";
+import { worldStandingOf } from "../../ui/src/panes/stead/block/standing.ts";
+import { freshMs } from "../../ui/src/panes/stead/block/transition.ts";
 import { createTroupe } from "../../ui/src/panes/stead/block/troupe.ts";
-import { framedIn } from "../../ui/src/panes/stead/framing.ts";
-import { packPicture } from "./picture.ts";
+import { figureMoveAt, moveOfState } from "../../ui/src/small-stead/figure-moves.ts";
+import { packPicture, townView } from "./picture.ts";
 import type { Snapshot } from "./source.ts";
 import type { Contact } from "./town.ts";
 
+interface Arrival {
+  id: number;
+  change: TownChange;
+  ring: Ring;
+  started: number;
+}
+
+interface LastScene {
+  model: BlockWorld;
+  view: View;
+  kit: Kit;
+  appearance: Appearance;
+  honours: ReadonlySet<string>;
+  arrival: Arrival | undefined;
+}
+
+const lastScenes = new WeakMap<object, LastScene>();
+let arrivalId = 0;
+
+function townMotion(order: string[], started: number, offsetMinutes: number) {
+  const stances: Record<string, Stance> = {};
+  return {
+    started,
+    stances,
+    windows: windowFades(),
+    entered: new Map<string, number>(),
+    troupe: createTroupe(),
+    residents: order.map((slug) =>
+      createCreature(slug, started, { place: "bench", offsetMinutes }),
+    ),
+    origin: undefined as number | undefined,
+    lastStep: undefined as number | undefined,
+    generation: 0,
+  };
+}
+
+export type TownHistory = WeakMap<readonly Contact[], ReturnType<typeof townMotion>>;
+const motionHistory: TownHistory = new WeakMap();
+
 export function townStage(people: readonly Contact[], snapshot: Snapshot) {
-  const frame = townFrames(people, snapshot);
+  const frame = townFrames(people, snapshot, Date.now(), motionHistory);
   return async (request: readonly number[]) => paintTown(await frame(request));
 }
 
 export type TownFrame = Awaited<ReturnType<ReturnType<typeof townFrames>>>;
 
 export function paintTown(frame: TownFrame) {
-  const { town, camera, rest, kit, appearance, tick, mode, stage, standing } = frame;
-  const { width, height, room, skyWidth, skyHeight } = stage;
-  const side = Math.round(rest.angle / (Math.PI / 4));
-  const lens = { corners: side % 2 !== 0, tight: Math.floor(side / 2) };
-  const extent = townExtent(town, rest.eye, lens);
-  const nativeGrid = mode === 0 && extent.width <= width && extent.height <= room;
-  const fit = framedIn({ x: 0, y: 0, width, height: room })({
-    width: skyWidth,
-    height: skyHeight,
-    dpr: 1,
-    extent,
-  });
-  const view = nativeGrid
-    ? viewOf(town, skyWidth, skyHeight, rest.eye, { ...lens, scale: fit.scale, offset: fit.offset })
-    : viewOf(town, width, height, camera.eye, { corners: true, scale: 1 });
-  const list = drawList(town, camera, view, tick, kit.colours[appearance].haze, { standing });
-  return packPicture(list, kit, appearance, tick, mode, stage, nativeGrid);
+  const { town, camera, kit, appearance, tick, mode, stage, standing } = frame;
+  const view = townView(town, camera.eye, stage);
+  const list = withFiguresMoved(
+    drawList(town, camera, view, tick, kit.colours[appearance].haze, {
+      focus: frame.focus,
+      standing,
+      now: frame.at,
+      lifts: frame.arrival ? risingCells(frame.arrival.change, frame.arrival.elapsed) : undefined,
+    }),
+    frame.offsets,
+  );
+  return packPicture(list, kit, appearance, tick, mode, stage, frame.cadence, frame.arrival);
 }
 
-export function townFrames(people: readonly Contact[], snapshot: Snapshot, now = Date.now()) {
+export function townFrames(
+  people: readonly Contact[],
+  snapshot: Snapshot,
+  now = Date.now(),
+  history: TownHistory = new WeakMap(),
+) {
   const sample = people.some((p) => p.example);
   const creatures = people.map((person, i) => ({
     slug: `r${i}`,
@@ -72,22 +135,71 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
     skin: creatureIds[person.skin] ?? "cairn",
     seed: person.seed ?? i,
   }));
-  const state = coldStart({ at: new Date(now).toISOString(), sessions: [], creatures });
+  const residentKeys = new Map(people.map((person, i) => [`r${i}`, person.key]));
+  const atStart = new Date(now).toISOString();
+  const state = creatures.reduce(
+    (held, creature, i) => withCreatures(held, [creature], people[i]?.created ?? atStart),
+    coldStart({ at: atStart, sessions: [] }),
+  );
   const items = newestFirst(snapshot.items.slice(0, 500));
   const readings: Record<string, CreatureReading> = {};
+  const titles: Record<string, string> = {};
+  const lastActivity: Record<string, number> = {};
+  const workingSince: Record<string, number> = {};
   const delivered: Record<string, number> = {};
   for (const [i, p] of people.entries()) {
     const key = `r${i}`;
     const work = items.filter((item) => item.creature === (sample ? p.name : p.slug));
+    lastActivity[key] = Math.max(
+      ...work.map((item) => Date.parse(item.stateAt)).filter(Number.isFinite),
+    );
+    const active = work.filter((item) => item.putAwayAt === null);
+    const pending = active.filter((item) => item.state === "delivered" && item.openedAt === null);
+    const ongoing = active.filter((item) => item.state === "working" && !item.stale);
+    const started = Math.min(
+      ...ongoing.map((item) => Date.parse(item.stateAt)).filter(Number.isFinite),
+    );
+    if (Number.isFinite(started)) workingSince[key] = started;
     const count = work.filter((item) => item.state === "delivered").length;
     delivered[key] = sample ? ([3, 3, 1][i] ?? count) : count;
-    const pose = activity(work[0]?.state);
+    const item =
+      active.find((item) => item.state === "needs-you") ??
+      ongoing[0] ??
+      active.find((item) => !item.stale);
+    if (item?.title) titles[key] = item.title;
+    const since = Date.parse(item?.stateAt ?? "");
+    const back =
+      item?.state === "delivered" &&
+      item.openedAt === null &&
+      item.session !== null &&
+      now < since + staleAfter.back;
+    const pose = back ? "back" : activity(item?.state);
     readings[key] = {
       state: pose,
-      carrier: undefined,
-      lamps: pose === "working" ? 1 : 0,
-      lanterns: sample && i < 2 ? 1 : 0,
-      crates: Math.min(3, count),
+      carrier:
+        item?.session && Number.isFinite(since)
+          ? {
+              thread: item.session,
+              state: pose,
+              since,
+              staleAt: back ? since + staleAfter.back : undefined,
+              tool: undefined,
+              stumbledAt: undefined,
+              repair: undefined,
+              asks: pose === "porch" ? 1 : 0,
+              back: back
+                ? {
+                    at: item.stateAt,
+                    preview: item.line?.text ?? "",
+                    report: undefined,
+                    crate: item.delivery !== null,
+                  }
+                : undefined,
+            }
+          : undefined,
+      lamps: ongoing.length,
+      lanterns: 0,
+      crates: Math.min(3, pending.length),
       notes: 0,
       asks: pose === "porch" ? 1 : 0,
     };
@@ -114,17 +226,32 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
     : state.landmarks;
   const world = { ...state, landmarks, mills, storehouse: { ...state.storehouse, delivered } };
   const order = creatures.map((c) => c.slug);
-  const troupe = createTroupe();
-  const residents = order.map((slug) =>
-    createCreature(slug, now, { place: "bench", offsetMinutes: world.house.offsetMinutes }),
+  const timeline = history.get(people) ?? townMotion(order, now, world.house.offsetMinutes);
+  history.set(people, timeline);
+  const generation = ++timeline.generation;
+  const owner = snapshot.live ?? timeline;
+  const stateKey = (item: FeedItem) => `${item.id}\n${item.stateAt}`;
+  timeline.entered = new Map(
+    items.map((item) => {
+      const key = stateKey(item);
+      return [
+        key,
+        timeline.entered.get(key) ?? (generation === 1 ? Date.parse(item.stateAt) : now),
+      ];
+    }),
   );
-  const stances: Record<string, Stance> = {};
-  let lastStep: number | undefined;
-  let origin: number | undefined;
+  const gestures = people.flatMap((person, i) => {
+    const item = items.find((row) => row.creature === (sample ? person.name : person.slug));
+    if (!item) return [];
+    const since = timeline.entered.get(stateKey(item)) ?? Date.parse(item.stateAt);
+    const move = moveOfState[item.state];
+    return move && Number.isFinite(since) ? [{ slug: `r${i}`, move, since }] : [];
+  });
+  const { troupe, residents, stances, windows } = timeline;
   function liveAt(elapsed: number) {
-    origin ??= elapsed;
-    const at = now + Math.max(0, elapsed - origin);
-    if (lastStep === undefined || at >= lastStep + tickMs) {
+    timeline.origin ??= elapsed;
+    const at = Math.max(now, timeline.started + Math.max(0, elapsed - timeline.origin));
+    if (timeline.lastStep === undefined || at >= timeline.lastStep + tickMs) {
       for (const [index, before] of residents.entries()) {
         if (readings[before.slug]?.state !== "idle") continue;
         const next = step(before, world, at, quietContext);
@@ -136,7 +263,7 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
           current = undefined;
         }
       }
-      lastStep = at;
+      timeline.lastStep = at;
     }
     return at;
   }
@@ -147,25 +274,53 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
   let census: Promise<void> | undefined;
   function readLands() {
     if (!snapshot.census || census) return;
-    census = snapshot
-      .census()
-      .then((answer) => {
+    const client: Partial<ConsoleClient> | undefined = snapshot.live;
+    census = Promise.all([snapshot.census(), client?.models?.().catch(() => undefined)])
+      .then(([answer, inventory]) => {
         const parsed = censusSchema.safeParse(answer);
         if (!parsed.success) return;
-        lands = landsOf({ ...parsed.data, peers: parsed.data.peers.slice(0, 32) }, noLands);
+        lands = withModelLenders(
+          landsOf({ ...parsed.data, peers: parsed.data.peers.slice(0, 32) }, noLands),
+          inventory && !isServedRefusal(inventory) ? inventory : undefined,
+        );
         if (current) delete current.map;
       })
       .catch(() => {});
   }
+  let nextSmoke = 0;
+  let details: Awaited<ReturnType<typeof townDetails>> | undefined;
+  let readingDetails: Promise<void> | undefined;
+  function readDetails() {
+    if (!snapshot.live || sample || !people.length) return;
+    readingDetails ??= townDetails(snapshot.live, people, now).then((found) => {
+      details = found;
+      current = undefined;
+    });
+    return readingDetails;
+  }
   function scene(kit: Kit, appearance: Appearance, map: boolean, opening: boolean) {
+    const at = timeline.lastStep ?? now;
+    if (at >= nextSmoke) {
+      current = undefined;
+      nextSmoke = Math.min(
+        ...Object.values(workingSince)
+          .map((start) => start + smokeAfterMs)
+          .filter((due) => due > at),
+      );
+    }
     if (!current || current.kit !== kit || current.appearance !== appearance) {
       const built = blockScene(world, {
         kit,
         appearance,
-        now: lastStep ?? now,
+        now: at,
+        workingSince,
+        lastActivity,
         order,
+        ...details,
         stances,
         readings,
+        titles,
+        clockOffsetMinutes: -new Date(now).getTimezoneOffset(),
         ...(sample
           ? {
               temperaments: { r0: "calm", r1: "eager", r2: "playful" },
@@ -179,9 +334,11 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
               },
               tools: { r0: 3, r1: 2, r2: 1 },
               projects: {
-                r0: [{ id: "garden", floors: 2, lit: true, conversations: 6 }],
-                r1: [{ id: "brief", floors: 1, lit: true, spot: 1, conversations: 4 }],
-                r2: [{ id: "tickets", floors: 1, lit: true, spot: 1 }],
+                r0: [{ id: "garden", floors: 2, lit: !!readings.r0?.lamps, conversations: 6 }],
+                r1: [
+                  { id: "brief", floors: 1, lit: !!readings.r1?.lamps, spot: 1, conversations: 4 },
+                ],
+                r2: [{ id: "tickets", floors: 1, lit: !!readings.r2?.lamps, spot: 1 }],
               },
             }
           : {}),
@@ -207,11 +364,20 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
       motion = 1,
       greeted = 0,
       steps = 0,
+      chosen = 0,
+      contrast = 0,
+      canvas = 0,
+      text = 0,
+      highlight = 0,
+      gray = 0,
     ] = request.slice(8);
     const kit = kits[style];
     if (
       !kit ||
-      (request.length !== 8 && request.length !== 16) ||
+      (request.length === 22
+        ? contrast !== 1 || request.slice(18).some((colour) => colour > 0xffffff)
+        : request.length !== 8 && request.length !== 16 && request.length !== 17) ||
+      chosen > people.length ||
       greeted > people.length ||
       steps > 4 ||
       room < 1 ||
@@ -226,9 +392,7 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
       !request.every((n) => Number.isSafeInteger(n) && n >= 0) ||
       width < 1 ||
       height < 1 ||
-      width > 4096 ||
-      height > 4096 ||
-      width * height > 3000000 ||
+      width * height > 16_000_000 ||
       turn > 4000 ||
       lift > 1000 ||
       mode > 2 ||
@@ -237,18 +401,33 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
     )
       throw new Error("Invalid town camera");
     const appearance: Appearance = light === 1 ? "day" : "night";
+    if (snapshot.live && !details) await readDetails();
     if (mode === 1) {
       readLands();
       await census;
     }
+    if (generation !== timeline.generation) throw new Error("Superseded town");
     const animate = motion === 1 && mode === 0;
-    const at = animate ? liveAt(elapsed) : now;
+    const at = motion && mode !== 2 ? liveAt(elapsed) : now;
     const model = scene(kit, appearance, mode !== 0, facing === 500 && eye === 1000);
-    const camera = restCamera(turn / 1000, (raisedEye * lift) / 1000);
+    const camera =
+      mode === 0 ? restCamera(turn / 1000, (raisedEye * lift) / 1000) : restCamera(0, 0);
     const rest = restCamera(facing / 1000, (raisedEye * eye) / 1000);
-    const town = mode === 0 ? troupe.town(model, at, !animate) : model;
-    const tick = Math.floor(elapsed / tickMs);
-    const standing = mode === 0 ? troupe.standing(town, rest, at, !animate) : undefined;
+    const town = mode === 0 ? windows.frame(troupe.town(model, at, !animate), at, !animate) : model;
+    const tick = motion ? Math.floor(at / tickMs) : 0;
+    const forced: SystemColours | undefined = contrast
+      ? {
+          Canvas: rgb(canvas),
+          CanvasText: rgb(text),
+          Highlight: rgb(highlight),
+          GrayText: rgb(gray),
+        }
+      : undefined;
+    const stage = { width, height, room, skyWidth, skyHeight, residentKeys, forced };
+    const standing =
+      mode === 0
+        ? troupe.standing(town, rest, at, !animate, townView(town, rest.eye, stage).scale)
+        : undefined;
     const resident = order[greeted - 1];
     const glance =
       animate &&
@@ -261,17 +440,140 @@ export function townFrames(people: readonly Contact[], snapshot: Snapshot, now =
       standing
         ? lookUp(standing, resident, rest.angle, steps)
         : standing;
+    const offsets = new Map<string, ArtOffset>();
+    if (animate) {
+      for (const { slug, move, since } of gestures) {
+        const by = figureMoveAt(move, at - since);
+        if (by) offsets.set(slug, by);
+      }
+    }
+    const view = townView(town, camera.eye, stage);
+    const previous = lastScenes.get(owner);
+    const honours = details?.honours ?? [];
+    const matching =
+      animate &&
+      previous &&
+      previous.kit === kit &&
+      previous.appearance === appearance &&
+      previous.view.width === view.width &&
+      previous.view.height === view.height;
+    let arrival = matching ? previous.arrival : undefined;
+    if (arrival && ringOver(arrival.ring, at - arrival.started)) arrival = undefined;
+    if (matching && previous.model !== model) {
+      let change = changesBetween(previous.model, model).find((change) => {
+        if (change.kind === "council" || change.kind === "honour") return true;
+        const heard =
+          change.kind === "creature"
+            ? Date.parse(people[Number(change.creature.slice(1))]?.created ?? "")
+            : details?.projects[change.creature]?.find((site) => site.id === change.project)
+                ?.latest;
+        return heard !== undefined && at - heard < freshMs;
+      });
+      if (!change && !arrival) {
+        const earned = honours.find(
+          (row) => !previous.honours.has(honourKey(row)) && at - Date.parse(row.earnedAt) < freshMs,
+        );
+        const point = earned && whereItHappened(model, earned.holder);
+        if (earned && point)
+          change = { kind: "honour", holder: earned.holder ?? undefined, at: point };
+      }
+      if (change)
+        arrival = {
+          id: ++arrivalId,
+          change,
+          started: at,
+          ring: arrivalRing(
+            previous.model,
+            previous.view,
+            model,
+            { angle: camera.angle, eye: rest.eye },
+            view,
+            change,
+          ),
+        };
+    }
+    if (mode === 0)
+      lastScenes.set(owner, {
+        model,
+        view,
+        kit,
+        appearance,
+        arrival,
+        honours: new Set(honours.map(honourKey)),
+      });
+    else lastScenes.delete(owner);
+    const fast = animate && (arrival || offsets.size > 0 || troupe.nextStepAt(at) !== undefined);
+    const cadence = fast
+      ? 50
+      : motion && mode !== 2 && (moves(town, at) || (animate && windows.active()))
+        ? tickMs
+        : 0;
     return {
       town,
+      view,
+      offsets,
+      cadence,
+      arrival: arrival && { ...arrival, elapsed: at - arrival.started },
+      at: animate ? at : undefined,
       camera,
       rest,
       kit,
       appearance,
       tick,
       mode,
-      stage: { width, height, room, skyWidth, skyHeight },
+      stage,
       standing: glance,
+      focus:
+        mode === 0
+          ? (order.find((slug) => readings[slug]?.state === "porch") ?? order[chosen - 1])
+          : undefined,
     };
+  };
+}
+
+function rgb(value: number) {
+  return `#${value.toString(16).padStart(6, "0")}`;
+}
+
+async function townDetails(
+  client: Partial<ConsoleClient>,
+  people: readonly Contact[],
+  now: number,
+) {
+  const slugs = new Map(people.map((person, i) => [person.slug, `r${i}`]));
+  const [sites, honours, handoffs] = await Promise.all([
+    client.creatureWorksites?.().catch(() => undefined),
+    client.creatureHonours?.().catch(() => undefined),
+    client.creatureHandoffs?.().catch(() => undefined),
+  ]);
+  const knownSites =
+    !sites || isServedRefusal(sites)
+      ? []
+      : sites.flatMap((site) => {
+          const creature = slugs.get(site.creature);
+          return creature ? [{ ...site, creature }] : [];
+        });
+  const earned =
+    !honours || isServedRefusal(honours)
+      ? []
+      : honours.flatMap((honour) => {
+          if (honour.holder === null) return [honour];
+          const holder = slugs.get(honour.holder);
+          return holder ? [{ ...honour, holder }] : [];
+        });
+  const roads =
+    !handoffs || isServedRefusal(handoffs)
+      ? []
+      : handoffs.flatMap((row) => {
+          const from = slugs.get(row.from),
+            to = slugs.get(row.to);
+          return from && to ? [{ ...row, from, to }] : [];
+        });
+  return {
+    honours: earned,
+    partnerships: roadsInUse(tallyOf(roads), now),
+    projects: projectSitesOf(inOrderOfFounding(knownSites)),
+    ...worldStandingOf(earned),
   };
 }
 
@@ -304,24 +606,22 @@ function lookUp(
 function sampleStaging(town: BlockWorld, opening: boolean): BlockWorld {
   // On the opening diagonal the council eave hides Pip's ear, and the
   // streetlight crosses the porch. Let Pip greet us from the end of the path.
-  // Moss stands a little closer to the door to leave room for the tail.
   const cast = town.cast.map((member) => {
     if (member.stands !== member.home) return member;
     const porch = member.stands;
     if (member.slug === "r0") {
       // At street level the well crosses this spot. The troupe walks Pip
       // back to the workshop when the target camera changes.
-      if (!opening) return { ...member, stands: { ...porch, beside: 34 } };
-      const ground = { ...porch.ground, z1: porch.ground.z1 + 7 };
-      return { ...member, stands: { ...porch, ground, beside: 54 } };
+      if (!opening) return member;
+      const ground = { ...porch.ground, z1: porch.ground.z1 + 8 };
+      return { ...member, stands: { ...porch, ground, beside: 65 } };
     }
-    if (member.slug === "r1") return { ...member, stands: { ...porch, beside: 11 } };
     return member;
   });
   return { ...town, cast };
 }
 
-function sampleLands(): Land[] {
+export function sampleLands(): Land[] {
   const peer = (id: string, machine: string, online: boolean) => ({
     stableId: id,
     machine,
@@ -329,8 +629,9 @@ function sampleLands(): Land[] {
     path: { kind: online ? "direct" : "offline" },
     node: online ? { version: "sample" } : null,
   });
-  return landsOf(
+  const lands = landsOf(
     { peers: [peer("a", "Studio", true), peer("b", "Loft", false), peer("c", "Library", true)] },
-    noLands,
+    { order: ["b", "a", "c"], halls: ["b"] },
   );
+  return lands.map((land) => (land.id === "a" ? { ...land, lends: true, loaded: true } : land));
 }

@@ -137,6 +137,48 @@ export interface ModelProbeRequest {
   refresh?: boolean | undefined;
 }
 
+export type ModelConnectionTarget =
+  | "openrouter"
+  | "openai"
+  | "anthropic"
+  | "ollama"
+  | "lmstudio"
+  | "llamacpp"
+  | "vllm"
+  | "custom";
+
+export interface ModelConnectionRequest {
+  target: ModelConnectionTarget;
+  name?: string;
+  endpoint?: string;
+  key?: string;
+  insecureTransport?: boolean;
+}
+
+export interface ModelConnectionReport {
+  connection: { name: string; endpoint: string; verifiedAt: string; models: readonly string[] };
+  choices: readonly string[];
+  cannotTalk: readonly string[];
+  starting: { model: string | null; configured: string | null; detail?: string };
+  models: ModelsReport;
+}
+
+export interface ModelConnectionRefusal {
+  refused: "target" | "draft" | "plain-http" | "verification";
+  field?: "name" | "endpoint" | "key";
+  error: string;
+}
+
+export interface StartingModelRequest {
+  model: string;
+  previous?: string | null;
+}
+
+export type StartingModelAnswer =
+  | { model: string }
+  | { error: string; configured: string | null }
+  | { error: string };
+
 export type ModelProbeStatus = "recognized" | "unrecognized" | "unreachable";
 
 export interface ModelProbeReport {
@@ -182,6 +224,11 @@ export interface ModelWaitChange {
 export interface ModelWaits {
   readonly waits: readonly ModelWait[];
 }
+
+export const modelConnectionRoutes = [
+  { method: "POST", path: "/models/connections", operationId: "connectModel" },
+  { method: "PUT", path: "/models/starting", operationId: "chooseStartingModel" },
+] as const;
 
 export const modelRoutes = [
   { method: "GET", path: "/models", operationId: "listModels" },

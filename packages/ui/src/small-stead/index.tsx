@@ -10,6 +10,8 @@ import {
   untrack,
 } from "solid-js";
 import { render } from "solid-js/web";
+import { DrawBoundary } from "../chrome/draw-boundary.tsx";
+import { KeyHint } from "../chrome/key-act.tsx";
 import type { CompanionHost } from "../companion/port.ts";
 import type { SteadBeside } from "../companion/stead-beside.ts";
 import { createFeedKeys } from "../feed/actions.ts";
@@ -233,6 +235,14 @@ interface PanelInItsWindowProps {
 }
 
 function PanelInItsWindow(props: PanelInItsWindowProps) {
+  return (
+    <DrawBoundary part="The small panel">
+      <PanelTownView {...props} />
+    </DrawBoundary>
+  );
+}
+
+function PanelTownView(props: PanelInItsWindowProps) {
   const town = createPanelTown({
     shell: props.resident,
     spec: props.seams.steadSpec,
@@ -571,7 +581,7 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
       else if (action === "previewClosed" || action === "previewFailed") {
         preview.show(false);
         if (action === "previewFailed")
-          seams.say("Native feed unavailable. You can still use the small panel.");
+          seams.say("The feed window could not open. You can still use the small panel.");
       } else if (action === "off") props.onOff();
     }),
   );
@@ -689,7 +699,7 @@ export function PanelOfATown(props: PanelInItsWindowProps & { readonly town: Pan
                 on:keyup={(event) => event.stopPropagation()}
                 on:blur={preview.blur}
               />
-              <kbd>esc</kbd>
+              <KeyHint>esc</KeyHint>
             </label>
           </Show>
           <Show when={talk.at()} keyed>

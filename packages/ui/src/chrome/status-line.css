@@ -55,10 +55,7 @@
 }
 .kw-status-leader,
 .kw-status-chain {
-  font: inherit;
-  color: var(--kw-background);
-  background: var(--kw-accent);
-  padding: 0 0.5ch;
+  color: var(--kw-accent);
 }
 .kw-status-notice {
   color: var(--kw-text-mid);
@@ -72,24 +69,11 @@
 .kw-status-update {
   color: var(--kw-text-dim);
 }
-.kw-status-update-accept {
-  font: inherit;
+.kw-status .kw-status-update-accept {
+  margin-left: 1ch;
   color: var(--kw-text-mid);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-}
-.kw-status-update-accept::before {
-  content: "·";
-  margin: 0 1ch;
-  color: var(--kw-text-dim);
 }
 .kw-status-update-accept:hover,
 .kw-status-update-accept:focus-visible {
   color: var(--kw-text);
-}
-.kw-status-update-accept:focus-visible {
-  outline: 1px solid var(--kw-border-focus);
-  outline-offset: 2px;
 }

@@ -102,7 +102,7 @@ export function shedSpot(
   };
 }
 
-export const treeSpot: Point = { x: 18, z: -2 };
+export const treeSpot: Point = { x: 15, z: -2 };
 export const wellSpot: Point = { x: -20, z: 2 };
 export const monumentSpot: Point = { x: 18, z: 22 };
 

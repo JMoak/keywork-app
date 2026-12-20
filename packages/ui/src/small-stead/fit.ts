@@ -1,4 +1,4 @@
-import type { ArtOffset } from "@keywork-app/habitat/block";
+import { type ArtOffset, gridOffset, sideMargin, townFit } from "@keywork-app/habitat/block";
 import type { StageFit } from "../panes/stead/block/block-world.tsx";
 import { smallSteadView } from "./picks.ts";
 
@@ -7,16 +7,9 @@ export interface TownScale {
   readonly whole: boolean;
 }
 
-// The town in the panel is never drawn smaller than one art unit to a unit of the app's layout.
-// Where it fits whole at that or larger, it is drawn whole at the largest whole number of device
-// pixels per art unit that fits; where it does not, the floor holds and part of the town shows.
 export function townScale(fit: StageFit): TownScale {
-  const floor = Math.max(1, Math.ceil(fit.dpr - 1e-6));
-  if (fit.width <= 0 || fit.height <= 0) return { scale: floor, whole: false };
-  const across = (fit.width * fit.dpr) / fit.extent.width;
-  const down = (fit.height * fit.dpr) / fit.extent.height;
-  const fits = Math.floor(Math.min(across, down));
-  return fits >= floor ? { scale: fits, whole: true } : { scale: floor, whole: false };
+  const { scale, pan } = townFit(fit.extent, fit.width * fit.dpr, fit.height * fit.dpr);
+  return { scale, whole: pan === undefined };
 }
 
 // How far the view is turned from where it rests, in art units.
@@ -41,11 +34,12 @@ export function bandInArt(fit: StageFit, scale: number): BandInArt {
 export function restingOffset(fit: StageFit, scale: number, lowest?: number): ArtOffset {
   const { extent } = fit;
   const band = bandInArt(fit, scale);
-  if (extent.tall <= band.down) return { x: 0, y: band.down / 2 - extent.tall / 2 };
+  if (extent.tall <= band.down)
+    return gridOffset({ x: 0, y: Math.max(0, (band.down - extent.tall) / 2 - 1) }, scale);
   const room = smallSteadView.roomBelow;
   const groundAtFoot = band.down / 2 - extent.tall / 2 + extent.slab - smallSteadView.slabShown;
   const y = lowest === undefined ? groundAtFoot : band.down / 2 - room - lowest;
-  return { x: 0, y: within(y, downRange(fit, scale)) };
+  return gridOffset({ x: 0, y: within(y, downRange(fit, scale)) }, scale);
 }
 
 // The offset a shift from rest comes to, kept so the band is full: no sky beside the town where
@@ -53,10 +47,12 @@ export function restingOffset(fit: StageFit, scale: number, lowest?: number): Ar
 // the band. A town narrower than the band stands in its middle across.
 export function offsetFor(fit: StageFit, scale: number, rest: ArtOffset, shift: ViewShift) {
   const band = bandInArt(fit, scale);
-  const spare = Math.max(0, (fit.extent.width - band.across) / 2);
+  const span = fit.extent.width - (fit.extent.sideMargin ?? sideMargin);
+  const spare = Math.max(0, Math.floor(((span - band.across) * scale) / 2) / scale);
   const x = within(rest.x + shift.x, { least: -spare, most: spare });
-  if (fit.extent.tall <= band.down) return { x, y: rest.y };
-  return { x, y: within(rest.y + shift.y, { least: rest.y, most: downRange(fit, scale).most }) };
+  if (fit.extent.tall <= band.down) return gridOffset({ x, y: rest.y }, scale);
+  const y = within(rest.y + shift.y, { least: rest.y, most: downRange(fit, scale).most });
+  return gridOffset({ x, y }, scale);
 }
 
 interface Range {

@@ -74,6 +74,21 @@ describe("the fuzzy match as density", () => {
 });
 
 describe("palette entries", () => {
+  it("finds a creature by its name and passes its slug to the command", () => {
+    const commands = new CommandRegistry();
+    const opened: string[] = [];
+    commands.register({
+      name: "bot",
+      description: "open",
+      argument: { hint: "", choices: () => [{ value: "wren-2", label: "Little Wren" }] },
+      run: (slug) => opened.push(slug ?? ""),
+    });
+    render(() => <Palette registry={commands} initialQuery="/bot little" onDismiss={() => {}} />);
+    expect(screen.getByRole("option").textContent).toContain("Little Wren");
+    fireEvent.keyDown(screen.getByLabelText("palette"), { key: "Enter" });
+    expect(opened).toEqual(["wren-2"]);
+  });
+
   it("shows jump targets by default and commands behind a slash", () => {
     const commands = registry([]);
     expect(paletteModeOf("/zo")).toBe("commands");

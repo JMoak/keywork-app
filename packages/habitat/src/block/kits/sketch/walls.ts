@@ -1,3 +1,4 @@
+import { plaque } from "../../model.ts";
 import type { Brush, Role } from "../../texture.ts";
 import { mixedRole } from "../../texture.ts";
 import { runRibbon, runRibbonPlace } from "./run-ribbon.ts";
@@ -16,6 +17,7 @@ export interface Wall {
   readonly storeys: number;
   readonly storeyHeight: number;
   readonly lit: boolean;
+  readonly pending?: boolean | undefined;
   readonly lightColour: Role;
   readonly lightHigh: Role;
   readonly seed: number;
@@ -98,7 +100,7 @@ function paintWall(brush: Brush, wall: Wall, w: number, h: number): void {
   if (wall.tower > 0) tower(brush, wall, w, band);
   for (let storey = 1; storey < wall.storeys; storey += 1) {
     const y = h - (storey + 1) * wall.storeyHeight + 5;
-    if (wall.piers) lightColumns(brush, wall, y - 1, w, storey);
+    if (wall.piers) lightColumns(brush, wall, y + 1, w, storey);
     else if (wall.ribbon) ribbon(brush, wall, 4, y + 1, w - 8);
     else {
       window(brush, wall, 5, y);
@@ -118,12 +120,18 @@ function face(brush: Brush, wall: Wall, w: number, h: number, floor: number): vo
   const r = brush.rect;
   switch (wall.face) {
     case faces.door:
+      if (wall.piers) {
+        r(4, h - 21, w - 8, 1, "timberDk");
+        r(5, h - 20, w - 10, 1, "stone");
+      }
       door(brush, wall, 5, floor - doorHeight);
-      sign(brush, wall, 16, floor - doorHeight);
+      if (wall.pending) sconce(brush, plaque + 1, floor - 13);
+      else sign(brush, wall, plaque, floor - doorHeight);
       window(brush, wall, w - 10, floor - 12);
       for (let lantern = 0; lantern < wall.lanterns; lantern += 1) {
+        brush.mark("gate", 17 + lantern * 4, 2, 2, 3);
         r(17 + lantern * 4, 2, 2, 1, "ink");
-        r(17 + lantern * 4, 3, 2, 2, "lamp");
+        r(17 + lantern * 4, 3, 2, 2, "accent");
       }
       return;
     case faces.bench:
@@ -146,10 +154,19 @@ function face(brush: Brush, wall: Wall, w: number, h: number, floor: number): vo
       if (w >= 30) window(brush, wall, w - 12, floor - 12);
       return;
     case faces.storeFront:
+      if (wall.piers) {
+        r(3, 1, w - 6, h - 2, "timberDk");
+        for (const y of [floor - 1, floor - 9]) r(3, y, w - 6, 1, "woodHi");
+        for (const x of [13, 25]) {
+          r(x, 0, 3, h, "ink");
+          r(x + 1, 1, 1, h - 2, "trimLo");
+          r(x - 1, 1, 5, 1, "trim");
+        }
+      }
       for (let cell = 0; cell < 10; cell += 1) {
-        const cx = 3 + (cell % 5) * 7;
-        const cy = cell < 5 ? floor - 6 : floor - 13;
-        r(cx, cy, 6, 6, "ink");
+        const cx = wall.piers ? ([4, 8, 17, 28, 32][cell % 5] ?? 4) : 3 + (cell % 5) * 7;
+        const cy = cell < 5 ? floor - 7 : floor - 15;
+        if (!wall.piers) r(cx, cy, 6, 6, "ink");
         if (cell < wall.crates) {
           r(cx + 1, cy + 2, 4, 4, "wood");
           r(cx + 1, cy + 2, 4, 1, "woodHi");
@@ -172,6 +189,7 @@ function face(brush: Brush, wall: Wall, w: number, h: number, floor: number): vo
 }
 
 function window(brush: Brush, wall: Wall, x: number, y: number): void {
+  if (wall.lit) brush.mark("window", x, y, 7, wall.piers ? 10 : 8);
   if (wall.piers) {
     pierWindow(brush, wall, x, y);
     return;
@@ -203,6 +221,16 @@ function door(brush: Brush, wall: Wall, x: number, y: number): void {
   }
 }
 
+function sconce(brush: Brush, x: number, y: number): void {
+  brush.mark("lamp", x - 1, y - 2, 5, 9);
+  brush.rect(x - 1, y - 1, 5, 8, "ink");
+  brush.rect(x - 1, y, 5, 1, "trim");
+  brush.rect(x, y + 1, 3, 5, "glow.b");
+  brush.rect(x + 1, y + 1, 1, 4, "glow.h");
+  brush.rect(x, y + 6, 3, 1, "trimLo");
+  brush.dot(x + 1, y - 2, "trimHi");
+}
+
 function sign(brush: Brush, wall: Wall, x: number, y: number): void {
   const r = brush.rect;
   if (wall.boarded) {
@@ -220,6 +248,7 @@ function sign(brush: Brush, wall: Wall, x: number, y: number): void {
 }
 
 function bench(brush: Brush, wall: Wall, x: number, y: number): void {
+  if (wall.lit) brush.mark("window", x, y, 15, 9);
   const r = brush.rect;
   r(x, y, 15, 9, wall.frame);
   r(x + 1, y + 1, 13, 7, wall.lit ? wall.lightColour : "glass");
@@ -233,6 +262,7 @@ function bench(brush: Brush, wall: Wall, x: number, y: number): void {
   r(x + 10, y + 1, 1, 7, wall.frame);
   r(x - 1, y + 9, 17, 2, wall.sill);
   for (let note = 0; note < Math.min(3, wall.notes); note += 1) {
+    brush.mark("queued", x + 1 + note * 4, y + 11, 3, 1);
     r(x + 1 + note * 4, y + 11, 3, 1, "chalk");
   }
 }
@@ -260,6 +290,7 @@ function board(brush: Brush, wall: Wall, x: number, y: number): void {
 }
 
 function ribbon(brush: Brush, wall: Wall, x: number, y: number, w: number): void {
+  if (wall.lit) brush.mark("window", x, y, w, 6);
   const r = brush.rect;
   r(x, y, w, 6, wall.frame);
   r(x + 1, y + 1, w - 2, 4, wall.lit ? wall.lightColour : "glass");
@@ -275,12 +306,14 @@ function tower(brush: Brush, wall: Wall, w: number, band: Role): void {
     r(0, ty + 7, w, 1, band);
     for (let tx = 2; tx + 2 <= w - 2; tx += 4) {
       const on = wall.lit && ((wall.seed >> ((floor * 3 + tx) % 11)) & 1) === 1;
+      if (on) brush.mark("window", tx, ty + 1, 2, 4);
       r(tx, ty + 1, 2, 4, on ? wall.lightColour : "glass");
     }
   }
 }
 
 function garland(brush: Brush, w: number): void {
+  brush.mark("garland", 2, 1, w - 4, 2);
   const bulbs: readonly Role[] = ["gold", "hue.l", "accent"];
   for (let x = 2; x < w - 2; x += 3) brush.rect(x, 1, 1, 2, bulbs[((x - 2) / 3) % 3] ?? "gold");
 }
@@ -289,6 +322,7 @@ function banner(brush: Brush, wall: Wall, w: number, h: number): void {
   const r = brush.rect;
   const x = (w >> 1) - 1;
   const y = h - 2 * wall.storeyHeight + 3;
+  brush.mark("banner", x - 1, y - 1, 5, 10);
   const golden = wall.banner > 1;
   r(x - 1, y - 1, 5, 1, "ink");
   r(x, y, 3, 9, golden ? "gold" : "hue.b");
@@ -304,6 +338,7 @@ function ivy(brush: Brush, wall: Wall, w: number, h: number): void {
     const climb = random();
     const y = h - 3 - truncated(climb * climb * h * 0.85);
     const x = truncated(random() * Math.max(3, w * 0.5 * (1 - climb * 0.6)));
+    brush.mark("ivy", x, y, 2, 2);
     brush.rect(x, y, 2, 2, random() < 0.5 ? "leaf" : "leafHi");
   }
 }
@@ -317,33 +352,41 @@ export function columnsOf(width: number): { readonly count: number; readonly off
 function pilasters(brush: Brush, wall: Wall, w: number, h: number): void {
   const r = brush.rect;
   const columns = columnsOf(w);
-  if (wall.tower === 0) {
+  if (wall.tower === 0 && wall.face !== faces.houseFront && wall.face !== faces.door) {
     for (let pier = 0; pier < columns.count - 1; pier += 1) {
       r(columns.offset + 3 + pier * pierColumn, 2, 1, h - 4, mixedRole(wall.base, "trim", 0.4));
     }
   }
-  const face = mixedRole(wall.base, "paper", 0.16);
-  const shade = mixedRole(wall.base, "ink", 0.25);
-  r(0, 0, 3, h, face);
-  r(1, 2, 1, h - 4, shade);
-  r(w - 3, 0, 3, h, face);
-  r(w - 2, 2, 1, h - 4, shade);
-  r(0, 0, w, 1, "trim");
-  r(0, 1, 4, 1, "trim");
-  r(w - 4, 1, 4, 1, "trim");
-  r(0, h - 3, 4, 1, "trim");
-  r(w - 4, h - 3, 4, 1, "trim");
+  for (const x of [0, w - 4]) {
+    r(x, 0, 4, h, "ink");
+    r(x + 1, 0, 2, h, "trimLo");
+    r(x + 1, 0, 1, h, "trim");
+    for (const y of [0, h - 4]) {
+      r(x, y, 4, 4, "slateDk");
+      r(x, y, 4, 1, "trimHi");
+      r(x + 1, y + 1, 3, 2, "stone");
+    }
+    for (let y = h - wall.storeyHeight; y > 0; y -= wall.storeyHeight) {
+      r(0, y, w, 2, "ink");
+      r(1, y, w - 2, 1, "trimLo");
+      r(x, y - 1, 4, 1, "trim");
+    }
+  }
 }
 
-// A workshop at work lights every other column, offset storey by storey: every window lit read as
-// a wall of light.
 function lightColumns(brush: Brush, wall: Wall, y: number, w: number, storey: number): void {
   const r = brush.rect;
+  if (wall.face === faces.door || wall.face === faces.houseFront) {
+    pierWindow(brush, wall, 5, y);
+    pierWindow(brush, wall, w - 12, y);
+    return;
+  }
   const columns = columnsOf(w);
   for (let column = 0; column < columns.count; column += 1) {
     const x = columns.offset + column * pierColumn;
     const on = wall.lit && (columns.count < 2 || (column + storey) % 2 === 0);
-    r(x, y, 2, 10, on ? wall.lightColour : "glass");
+    if (on) brush.mark("window", x, y, 2, 12);
+    r(x, y, 2, 12, on ? wall.lightColour : "glass");
     if (on) r(x, y, 2, 1, wall.lightHigh);
     else r(x, y, 1, 1, "glint");
     r(x, y + 5, 2, 1, wall.base);
@@ -353,24 +396,27 @@ function lightColumns(brush: Brush, wall: Wall, y: number, w: number, storey: nu
 function pierWindow(brush: Brush, wall: Wall, x: number, y: number): void {
   const r = brush.rect;
   const glass = wall.lit ? wall.lightColour : "glass";
-  r(x, y - 1, 7, 10, wall.frame);
+  r(x - 1, y - 1, 9, 11, "ink");
+  r(x, y, 7, 8, "timber");
   r(x + 1, y, 2, 8, glass);
   r(x + 4, y, 2, 8, glass);
   if (wall.lit) {
     r(x + 1, y, 2, 1, wall.lightHigh);
     r(x + 4, y, 2, 1, wall.lightHigh);
   } else r(x + 1, y, 1, 1, "glint");
-  r(x + 1, y + 4, 5, 1, wall.frame);
+  r(x + 1, y + 3, 5, 1, "timber");
   r(x - 1, y + 9, 9, 1, wall.sill);
 }
 
 function fannedDoor(brush: Brush, wall: Wall, x: number, y: number): void {
   const r = brush.rect;
-  const fan = wall.lit ? wall.door.fanLit : wall.door.fan;
+  const fan = wall.lit ? "lamp" : "glass";
+  if (wall.lit) brush.mark("window", x, y, 9, 2);
+  r(x - 1, y + 1, 11, 12, "ink");
   r(x, y + 2, 9, 11, wall.frame);
-  r(x + 1, y + 3, 7, 10, wall.door.fill);
-  r(x + 1, y + 3, 7, 1, wall.door.light);
-  r(x + 4, y + 4, 1, 9, wall.door.shadow);
+  r(x + 1, y + 3, 7, 10, "timber");
+  r(x + 1, y + 3, 7, 1, "slateDk");
+  r(x + 4, y + 4, 1, 9, "ink");
   r(x + 3, y + 8, 1, 2, "trim");
   r(x + 5, y + 8, 1, 2, "trim");
   r(x + 3, y - 1, 3, 1, "trim");

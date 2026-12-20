@@ -28,6 +28,7 @@ export const feedTimes = {
   afterInputMs: 500,
   stoppedSettlesMs: 1_000,
   idleAskedEveryMs: 500,
+  unattendedAfterSeconds: 60,
   undoTakeInMs: 5_000,
   stepBackWithinMs: 4_000,
   // How late the system's foreground probe may report a move: it looks every five seconds.

@@ -12,6 +12,7 @@ export type LaneKind = "plank" | "stones";
 export type LaneAxis = "x" | "z";
 
 export interface HallSpec {
+  readonly flanked?: boolean;
   readonly lit: boolean;
   readonly night: boolean;
 }

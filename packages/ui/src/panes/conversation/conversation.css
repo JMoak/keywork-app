@@ -237,19 +237,7 @@
 
 .kw-talk-act {
   flex: none;
-  padding: 0.2rem 0.75rem;
-  font: inherit;
   color: var(--kw-text);
-  background: var(--kw-panel-lift);
-  border: 1px solid var(--kw-border);
-  cursor: pointer;
-}
-.kw-talk-act:hover {
-  border-color: var(--kw-accent);
-}
-.kw-talk-act:focus-visible {
-  outline: 2px solid var(--kw-border-focus);
-  outline-offset: 1px;
 }
 
 .kw-talk-band:focus {
@@ -270,15 +258,7 @@
   gap: 0.25rem 1.5ch;
   margin-right: 1ch;
 }
-.kw-talk-answer {
-  padding: 0;
-  font: inherit;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
 .kw-talk-answer kbd {
-  font: inherit;
   color: var(--kw-text-dim);
 }
 .kw-talk-answer[data-tone="grant"] {

@@ -11,10 +11,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { mixOklab } from "../../ui/src/theme/oklab.ts";
 import { keyworkDay, keyworkNight } from "../../ui/src/theme/themes.ts";
-import { atlas } from "./atlas.ts";
 import { installPreview } from "./install.ts";
 import { verifiedPair } from "./present.ts";
+import { portraits } from "./src/win32/portraits.ts";
+import { readerEntry } from "./src/win32/reader.ts";
 
 if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Windows x64 required");
 if (Bun.version !== "1.3.14") throw new Error("Use Bun 1.3.14");
@@ -34,7 +36,9 @@ try {
     "--compile",
     "--minify",
     "--target=bun",
-    "bridge.ts",
+    "--windows-title=Stead Native",
+    "--windows-description=Stead reader",
+    readerEntry,
     "--outfile",
     reader,
   ]);
@@ -46,27 +50,34 @@ try {
     copyFileSync(join(source, asset), join(output, `${base}.exe`));
   }
   verifiedPair(output);
+  const champagne = "#f3dfae";
   const swatches = [keyworkNight, keyworkDay].flatMap(({ tokens, terminal, appearance }) => [
-    tokens.background,
-    tokens.panel,
+    appearance === "light" ? tokens.background : mixOklab(tokens.background, tokens.panel, 0.56),
+    appearance === "light" ? tokens.text : keyworkDay.tokens.background,
     tokens.panelLift,
     tokens.text,
     tokens.textMid,
     tokens.border,
     tokens.accent,
-    tokens.success,
+    appearance === "light" ? terminal.brightCyan : mixOklab(terminal.cyan, terminal.green, 0.4),
     tokens.error,
     terminal.yellow,
-    terminal.brightYellow,
-    appearance === "light" ? tokens.background : terminal.black,
-    tokens.text,
+    champagne,
+    appearance === "light" ? tokens.text : terminal.black,
+    terminal.brightBlue,
   ]);
   const art = join(stage, "habitat.bin");
   const palette = swatches.flatMap((hex) => {
     if (!/^#[\da-f]{6}$/i.test(hex)) throw new Error("Unsupported theme token");
     return [...Buffer.from(hex.slice(1), "hex")];
   });
-  writeFileSync(art, Buffer.concat([Buffer.from(palette), atlas()]));
+  writeFileSync(
+    art,
+    Buffer.concat([
+      Buffer.from(palette),
+      portraits(swatches[0] ?? keyworkNight.tokens.background, keyworkDay.tokens.background),
+    ]),
+  );
   run(["cargo", "build", "--release", "--locked", "--offline", "--target-dir", stage], {
     STEAD_HABITAT: art,
     STEAD_READER_SHA256: digest.digest("hex"),

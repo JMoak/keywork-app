@@ -149,6 +149,7 @@ export function easeOf(
   readings: Readonly<Record<Slug, CreatureReading>>,
   now: number,
   leisure: Leisure = leisureMemory(),
+  lastActivity?: Readonly<Record<Slug, number>>,
 ): Ease {
   return {
     leisure,
@@ -161,7 +162,9 @@ export function easeOf(
       );
     },
     idleFor: (slug) =>
-      readings[slug]?.state === "idle" ? now - lastStirred(state, slug) : undefined,
+      readings[slug]?.state === "idle"
+        ? now - Math.max(lastStirred(state, slug), lastActivity?.[slug] ?? -Infinity)
+        : undefined,
   };
 }
 

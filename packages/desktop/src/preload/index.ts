@@ -187,14 +187,20 @@ function consoleHost() {
       const requestId = nextRequestId++;
       const queue = chunkQueue();
       streams.set(requestId, queue);
-      const head = (await ipcRenderer.invoke(hostChannels.serverFetch, {
-        requestId,
-        workspace,
-        path,
-        method: init.method ?? "GET",
-        headers: init.headers ?? {},
-        body: init.body,
-      })) as RelayHead;
+      let head: RelayHead;
+      try {
+        head = await ipcRenderer.invoke(hostChannels.serverFetch, {
+          requestId,
+          workspace,
+          path,
+          method: init.method ?? "GET",
+          headers: init.headers ?? {},
+          body: init.body,
+        });
+      } catch (cause) {
+        streams.delete(requestId);
+        throw cause;
+      }
       return {
         ...head,
         read: () => queue.read(),

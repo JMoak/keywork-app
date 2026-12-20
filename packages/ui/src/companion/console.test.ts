@@ -6,12 +6,19 @@ import type { NeedsYouItem } from "../shell/needs-you.ts";
 import { askItem } from "../shell/needs-you-testing.ts";
 import type { SessionStore } from "../shell/session-store.ts";
 import { followCompanion } from "./console.ts";
-import type { CompanionHost, CompanionSnapshot } from "./port.ts";
+import type { AnswerRequest, CompanionHost, CompanionSnapshot } from "./port.ts";
 import { frontDoorHostUnused, offPreferences } from "./testing.ts";
 
 const now = Date.parse("2026-11-06T06:23:10.000Z");
 
 describe("the companion's porch, held to the needs-you queue", () => {
+  it("refuses an answer from a feed card when the feed is gone", () => {
+    const companion = companionFixture();
+    companion.answer({ item: "old", callId: "c1", pick: "approve" });
+    expect(companion.lines).toEqual(["The request changed. No answer was sent."]);
+    companion.dispose();
+  });
+
   it("lets go of an ask answered on another surface on the next event, bubble and badge together", async () => {
     const companion = companionFixture();
     await settled();
@@ -62,6 +69,8 @@ const beaOnTheWire: CreatureSummary = {
 function companionFixture() {
   return createRoot((dispose) => {
     const published: CompanionSnapshot[] = [];
+    const lines: string[] = [];
+    let answer: ((request: AnswerRequest) => void) | undefined;
     const listeners = new Set<(batch: readonly BusEnvelope[]) => void>();
     const [rows, setRows] = createSignal<readonly SessionRow[]>([conversation]);
     const [waiting, setWaiting] = createSignal<readonly NeedsYouItem[]>([]);
@@ -76,7 +85,15 @@ function companionFixture() {
       open: async () => undefined,
     } as unknown as SessionStore;
     followCompanion({
-      host: quietHost((snapshot) => published.push(snapshot)),
+      host: {
+        ...quietHost((snapshot) => published.push(snapshot)),
+        onAnswerRequested: (listener) => {
+          answer = listener;
+          return () => {
+            answer = undefined;
+          };
+        },
+      },
       store,
       feed: {
         subscribe: (listener) => {
@@ -87,12 +104,14 @@ function companionFixture() {
       currentSession: () => undefined,
       approveKey: () => "y",
       openSession: () => undefined,
-      say: () => undefined,
+      say: (line) => lines.push(line),
       needsYou: waiting,
       creatures: async () => [beaOnTheWire],
       now: () => now,
     });
     return {
+      lines,
+      answer: (request: AnswerRequest) => answer?.(request),
       latest: (): CompanionSnapshot | undefined => published.at(-1),
       emit: (batch: readonly BusEnvelope[]) => {
         for (const listener of listeners) listener(batch);

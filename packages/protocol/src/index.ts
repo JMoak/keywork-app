@@ -433,6 +433,10 @@ export {
   type ModelAcknowledgement,
   type ModelBenchReport,
   type ModelClass,
+  type ModelConnectionRefusal,
+  type ModelConnectionReport,
+  type ModelConnectionRequest,
+  type ModelConnectionTarget,
   type ModelCostSource,
   type ModelFallback,
   type ModelHealthReading,
@@ -454,8 +458,11 @@ export {
   type ModelWaitReason,
   type ModelWaits,
   modelClasses,
+  modelConnectionRoutes,
   modelRoutes,
   type NodeModels,
+  type StartingModelAnswer,
+  type StartingModelRequest,
 } from "./models.ts";
 export {
   type Digest,

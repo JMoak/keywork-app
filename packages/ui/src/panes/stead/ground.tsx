@@ -1,17 +1,12 @@
-import { type Accessor, createEffect, createSignal, Index, on, onCleanup, Show } from "solid-js";
+import { type Accessor, createEffect, createSignal, Index, on, onCleanup } from "solid-js";
+import { KeyHint } from "../../chrome/key-act.tsx";
 import type { Rect } from "../../layout/index.ts";
 import { isElement, isPageBody } from "../../surfaces/runtime/realm.ts";
 import "./ground.css";
 
-// The town standing as the ground of the whole console: the room it has to itself beside the
-// conversation and the feed, whether the leader key is held, and the way to everything else.
 export interface TownGround {
   readonly room: Rect;
-  readonly leader: boolean;
-  more(): void;
 }
-
-export { framedIn } from "./framing.ts";
 
 export function sameRoom(one: Rect | undefined, other: Rect | undefined): boolean {
   if (one === undefined || other === undefined) return one === other;
@@ -41,6 +36,7 @@ export function createKeysHeld(
   };
   const pressedThePointer = (): void => {
     lastHand = "pointer";
+    setHeld(false);
   };
   createEffect(on(focused, (now) => setHeld(now && lastHand === "key")));
   page.addEventListener("keydown", pressedAKey, true);
@@ -61,82 +57,118 @@ export function pointsAtTheTown(room: Rect, x: number, y: number, band: number):
 export interface HandAct {
   readonly label: string;
   readonly spoken: string;
-  readonly icon?: "isometric" | "turn";
-  readonly setting?: "height" | "angle";
-  readonly key?: string | undefined;
-  readonly pressed?: boolean | undefined;
-  readonly group: "look" | "town" | "more";
+  readonly key: string;
+  readonly pressed?: boolean;
   onPress(): void;
 }
 
-export interface TownHandProps {
-  readonly room: Rect;
+interface TownHandProps {
+  readonly room: Rect | undefined;
+  readonly foot: number | undefined;
   readonly acts: readonly HandAct[];
-  readonly keysShown: boolean;
-  readonly band: number;
 }
 
-// The town's controls, standing on the town: they show while it is pointed at, while it holds
-// the keyboard by his act, or with the leader key, and never at rest.
 export function TownHand(props: TownHandProps) {
+  const position = () => {
+    const room = props.room;
+    if (!room) return;
+    return {
+      left: `${room.x}px`,
+      top: `${props.foot ?? room.y + room.height}px`,
+      width: `${room.width}px`,
+    };
+  };
   return (
     <fieldset
       class="kw-town-hand"
       aria-label="the town's controls"
       data-native-activation
-      data-keys={props.keysShown ? "" : undefined}
-      data-narrow={props.room.width < 620 ? "" : undefined}
-      style={{
-        left: `${props.room.x}px`,
-        top: `${props.room.y + props.room.height + props.band}px`,
-        width: `${props.room.width}px`,
-      }}
+      style={position()}
     >
-      <HandRow acts={props.acts.filter((act) => act.group === "look")} />
-      <HandRow acts={props.acts.filter((act) => act.group !== "look")} />
+      <div class="kw-town-hand-row">
+        <Index each={props.acts}>
+          {(act) => (
+            <button
+              type="button"
+              aria-label={act().spoken}
+              aria-keyshortcuts={shortcut(act().key)}
+              aria-pressed={act().pressed}
+              title={`${act().spoken} (${act().key})`}
+              onClick={(event) => {
+                event.stopPropagation();
+                act().onPress();
+              }}
+            >
+              <span>{act().label}</span>
+              <KeyHint>{keyChip(act().key)}</KeyHint>
+            </button>
+          )}
+        </Index>
+      </div>
     </fieldset>
   );
 }
 
-function HandRow(props: Pick<TownHandProps, "acts">) {
+interface ProjectActProps {
+  readonly room: Rect;
+  readonly building: Rect;
+  readonly chord: string;
+  onPress(): void;
+}
+
+export function ProjectAct(props: ProjectActProps) {
+  const position = () => {
+    const { room, building } = props;
+    const right = building.x + building.width / 2 < room.x + room.width / 2;
+    const x = right ? building.x + building.width + 7 : building.x - 7;
+    const y = Math.max(room.y + 4, Math.min(room.y + room.height - 32, building.y + 4));
+    return {
+      left: `${x}px`,
+      top: `${y}px`,
+      transform: `translateX(clamp(${room.x + 4 - x}px, ${right ? "0px" : "-100%"}, calc(${room.x + room.width - x - 4}px - 100%)))`,
+    };
+  };
   return (
-    <div class="kw-town-hand-row">
-      <Index each={props.acts}>
-        {(act, at) => (
-          <button
-            type="button"
-            aria-label={act().spoken}
-            aria-pressed={act().pressed}
-            title={act().key ? `${act().spoken} (${act().key})` : act().spoken}
-            data-icon={act().icon}
-            data-setting={act().setting}
-            data-starts={at > 0 && props.acts[at - 1]?.group !== act().group ? "" : undefined}
-            onClick={(event) => {
-              event.stopPropagation();
-              act().onPress();
-            }}
-          >
-            <Show when={act().icon === "isometric"}>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M10 1.5 18 6v8l-8 4.5L2 14V6zM2 6l8 4.5L18 6m-8 4.5v8" />
-              </svg>
-            </Show>
-            {act().label}
-            <Show when={act().key && act().icon !== "turn"}>
-              <kbd>{act().key}</kbd>
-            </Show>
-          </button>
-        )}
-      </Index>
-    </div>
+    <button
+      type="button"
+      class="kw-town-project"
+      data-native-activation
+      style={position()}
+      aria-label="open project"
+      aria-keyshortcuts={shortcut(props.chord)}
+      title={`open project (${props.chord})`}
+      onClick={(event) => {
+        event.stopPropagation();
+        props.onPress();
+      }}
+    >
+      open project <KeyHint>{props.chord}</KeyHint>
+    </button>
   );
+}
+
+function shortcut(chord: string): string | undefined {
+  if (!chord) return;
+  const names: Record<string, string> = {
+    left: "ArrowLeft",
+    right: "ArrowRight",
+    up: "ArrowUp",
+    down: "ArrowDown",
+    ctrl: "Control",
+    alt: "Alt",
+    shift: "Shift",
+    space: "Space",
+    enter: "Enter",
+    esc: "Escape",
+  };
+  return chord
+    .split("+")
+    .map((key) => names[key] ?? key)
+    .join("+");
+}
+
+function keyChip(chord: string): string {
+  if (chord === "left") return "←";
+  if (chord === "right") return "→";
+  return chord;
 }

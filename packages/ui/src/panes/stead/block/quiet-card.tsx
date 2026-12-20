@@ -1,6 +1,6 @@
 import type { NotificationSettings, NotificationSettingsChange } from "@keywork-app/protocol";
 import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
-import { KeyAct } from "../../../chrome/key-act.tsx";
+import { KeyAct, KeyHint } from "../../../chrome/key-act.tsx";
 import type { Rect } from "../../../layout/index.ts";
 import "./porch-cards.css";
 import type { StageSize } from "./block-world.tsx";
@@ -233,7 +233,7 @@ function TimeField(props: TimeFieldProps) {
           ▾
         </button>
       </span>
-      <kbd>{props.chord}</kbd>
+      <KeyHint>{props.chord}</KeyHint>
     </span>
   );
 }

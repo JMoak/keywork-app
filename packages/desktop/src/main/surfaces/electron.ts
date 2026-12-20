@@ -12,6 +12,7 @@ import {
 } from "electron";
 import { trustedIpc } from "../app-page.ts";
 import { displaySessionOf, floatsNatively } from "../companion/session.ts";
+import { installTextMenu } from "../text-menu.ts";
 import { type DeskDisplay, type ScreenPoint, surfaceChannels } from "./channels.ts";
 import {
   type HelperPipes,
@@ -46,6 +47,7 @@ export interface ElectronSurfaceSeams {
   waylandDisplay?: string | undefined;
   ozonePlatform?: string | undefined;
   moverPath?: string | undefined;
+  logMover?(reason: string): void;
   openMover?: ((path: string, withArguments?: readonly string[]) => HelperPipes) | undefined;
   worksBehind?: boolean | undefined;
   stance?: StanceSense | undefined;
@@ -152,17 +154,25 @@ export function placesWindows(seams: ElectronSurfaceSeams): boolean {
 // can stand in for it. One that is lost later is started again the way it was started here.
 function moverHelper(seams: ElectronSurfaceSeams): PanesHelper | undefined {
   const path = seams.moverPath;
-  if (seams.platform !== "win32" || path === undefined || !win32.isAbsolute(path)) return undefined;
+  if (seams.platform !== "win32" || path === undefined) return undefined;
+  if (!win32.isAbsolute(path)) {
+    seams.logMover?.(`not an absolute path: ${path}`);
+    return undefined;
+  }
   try {
     const open = seams.openMover ?? helperPipes;
     return panesHelper(
       open(path, plansArguments),
       process.pid,
-      (news) => console.warn(news),
+      (news, kind) => {
+        console.warn(news);
+        if (kind !== "motion") seams.logMover?.(news);
+      },
       () => open(path),
       () => open(path, plansArguments),
     );
-  } catch {
+  } catch (cause) {
+    seams.logMover?.(`could not start ${path}: ${cause}`);
     return undefined;
   }
 }
@@ -188,6 +198,7 @@ function surfaceDoor(
     adopt: (opener, child, frameName) => {
       const parent = BrowserWindow.fromWebContents(opener);
       if (parent === null) return child.destroy();
+      installTextMenu(child);
       allowOneMoreChild(opener, child);
       service.adopt(consoleLike(parent), surfaceLike(child, seams.platform), frameName);
     },

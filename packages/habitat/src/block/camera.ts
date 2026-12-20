@@ -38,6 +38,11 @@ export function atRest(camera: Camera): boolean {
   );
 }
 
+export function betweenStops(camera: Camera): boolean {
+  const eighths = camera.angle / cornerTurn;
+  return Math.abs(eighths - Math.round(eighths)) >= snap;
+}
+
 export function axesOf(camera: Camera): Axes {
   return {
     c: snapped(Math.cos(camera.angle)),

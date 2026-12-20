@@ -68,8 +68,9 @@ test("another client's seen marker keeps the file reader open but a new delivery
         options?.onOpen?.();
         await seen.promise;
         yield feedEnvelope(2, { ...first, seq: 2, seenAt: first.at });
+        yield feedEnvelope(3, { ...first, id: "new-ask", seq: 3, state: "needs-you" });
         await replace.promise;
-        yield feedEnvelope(3, { ...first, seq: 3, delivery: "replacement" });
+        yield feedEnvelope(4, { ...first, seq: 4, delivery: "replacement" });
         await finish.promise;
       },
     },
@@ -89,6 +90,7 @@ test("another client's seen marker keeps the file reader open but a new delivery
     seen.resolve();
     await Bun.sleep(0);
     expect(lines.filter((line) => line.startsWith("feed\t"))).toHaveLength(1);
+    expect(lines.find((line) => line.startsWith("requests\t1\t1\t"))).toContain("needs-you");
     channel.receive("cycle 1");
     await Bun.sleep(0);
     expect(lines.filter((line) => line.startsWith("reading\t")).at(-1)).toContain("brief.md");

@@ -4,7 +4,7 @@ import { type DrawList, drawList, viewOf, walkerAt } from "./draw-list.ts";
 import { type Aspect, aspects } from "./figure-art.ts";
 import { seenFrom } from "./figures.ts";
 import { firstKit } from "./kits/index.ts";
-import type { Part, Side } from "./model.ts";
+import { type Part, type Side, tickMs } from "./model.ts";
 import { blockScene } from "./scene.ts";
 import { noon, sketchTown, slugOf } from "./testing.ts";
 
@@ -47,30 +47,42 @@ describe("which side of a creature the eye sees", () => {
     }
     expect(world.cast.map((member) => member.slug).sort()).toEqual(Object.keys(residents).sort());
 
-    const [walker] = world.walkers;
-    if (walker === undefined) throw new Error("nobody walks");
+    const [outbound] = world.walkers;
+    if (outbound === undefined) throw new Error("nobody walks");
     const ways = new Set<Side>();
-    for (const [quarter] of fromEachRest.pz.entries()) {
-      for (let tick = 1; tick < 400; tick += 7) {
-        const before = walkerAt(walker, tick - 1);
-        const after = walkerAt(walker, tick + 1);
-        const [, , facing] =
-          travelling.find(
-            ([dx, dz]) =>
-              Math.sign(after.x - before.x) === dx && Math.sign(after.z - before.z) === dz,
-          ) ?? [];
-        if (facing === undefined) continue;
-        const seen = fromEachRest[facing][quarter] ?? "front";
-        const drawn = bodyDrawn(
-          drawList(world, restCamera(quarter, raisedEye), view, tick),
-          slugOf(2),
-        );
-        expect(
-          [0, 1].map((bob) => bodyOf(walker.parts, seen, bob)),
-          `tick ${tick}, walking toward ${facing}, quarter ${quarter}`,
-        ).toContain(drawn);
-        ways.add(facing);
+    for (const walker of [outbound, { ...outbound, path: [...outbound.path].reverse() }]) {
+      for (const [quarter] of fromEachRest.pz.entries()) {
+        for (let tick = 1; tick < 400; tick += 7) {
+          const before = walkerAt(walker, tick - 1);
+          const after = walkerAt(walker, tick + 1);
+          const [, , facing] =
+            travelling.find(
+              ([dx, dz]) =>
+                Math.sign(after.x - before.x) === dx && Math.sign(after.z - before.z) === dz,
+            ) ?? [];
+          if (facing === undefined) continue;
+          const seen = fromEachRest[facing][quarter] ?? "front";
+          const drawn = bodyDrawn(
+            drawList(
+              { ...world, walkers: [walker] },
+              restCamera(quarter, raisedEye),
+              view,
+              tick,
+              0,
+              {
+                now: walker.sent + tick * tickMs,
+              },
+            ),
+            slugOf(2),
+          );
+          expect(
+            [0, 1].map((bob) => bodyOf(walker.parts, seen, bob)),
+            `tick ${tick}, walking toward ${facing}, quarter ${quarter}`,
+          ).toContain(drawn);
+          ways.add(facing);
+        }
       }
+      expect(walkerAt(walker, 400)).toEqual(walker.path.at(-1));
     }
     expect([...ways].sort()).toEqual(["nx", "px"]);
   });

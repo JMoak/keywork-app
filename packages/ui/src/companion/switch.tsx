@@ -1,3 +1,4 @@
+import { KeyHint } from "../chrome/key-act.tsx";
 import "./switch.css";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import type { AppAction } from "../keys/actions.ts";
@@ -110,22 +111,22 @@ export function CompanionSwitchRow(props: CompanionSwitchRowProps) {
           <button
             type="button"
             role="switch"
-            class="kw-companion-switch-state"
+            class="kw-quiet-button kw-companion-switch-state"
             aria-checked={toggle().enabled() === true}
             onClick={() => void toggle().toggle()}
           >
             {toggle().line() ?? "companion"}
           </button>
           <Show when={props.chord}>
-            {(chord) => <span class="kw-companion-switch-key">{chord()}</span>}
+            {(chord) => <KeyHint class="kw-companion-switch-key">{chord()}</KeyHint>}
           </Show>
           <Show when={toggle().offering()}>
             <span class="kw-companion-offer">
               <span>your creature can also float on the desktop while you work</span>
-              <button type="button" onClick={() => void toggle().accept()}>
+              <button type="button" class="kw-quiet-button" onClick={() => void toggle().accept()}>
                 turn it on
               </button>
-              <button type="button" onClick={() => toggle().decline()}>
+              <button type="button" class="kw-quiet-button" onClick={() => toggle().decline()}>
                 not now
               </button>
             </span>

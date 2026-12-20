@@ -72,13 +72,13 @@ footer p{max-width:74ch;margin:14px 0 0}
 </section>
 <footer>
 <p id="hint"></p>
-<p>Both painters use the same offline town and animation tick. Counts cover the full town layer, including the sky. A pixel counts as changed if any RGB channel differs by more than 12 of 255. Creature counts use the selected Rust frame’s visible hit pixels. Window controls and the selection marker are excluded.</p>
+<p>Both painters use the same offline town and animation tick. Counts cover the full town layer, including the sky. The overall count uses a threshold of 12 per RGB channel. Creature pixels must match exactly. Creature counts use the selected Rust frame’s visible hit pixels. Window controls and the selection marker are excluded.</p>
 </footer>
 </main>
 <script>
 const frames = "STEAD_TOWN_FRAMES";
 const $ = id => document.getElementById(id);
-const names = {diagonal:"Isometric · night",retina:"Isometric · 2× display",street:"2D · street",reverse:"Back porches",quarter:"Mill side",side:"Garden side",turn:"Behind the roof",day:"Day · rose",lantern:"Lanterns",single:"Pip alone"};
+const names = {diagonal:"Isometric · night",retina:"Isometric · 2× display",street:"2D · street",reverse:"Back porches",quarter:"Mill side",side:"Garden side",turn:"Behind the roof",day:"Day · rose",lantern:"Lanterns",single:"Pip alone","silver-night":"Silver at night","silver-day":"Silver by day","rose-night":"Rose at night","five-plots":"Five plots",terraces:"Six plots on two streets"};
 const stills=frames.filter(f=>!f.id.startsWith("orbit"));
 const motion=frames.filter(f=>f.id.startsWith("orbit"));
 let current=stills[0], mode="rust", who="", point, timer, cursor=0;

@@ -1,5 +1,8 @@
 import type { PowerTier } from "@keywork-app/habitat";
+import { blockScene, firstKit, raisedEye, restCamera } from "@keywork-app/habitat/block";
+import { noon, sketchTown } from "@keywork-app/habitat/block/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTroupe } from "./block/troupe.ts";
 import {
   browserFieldHost,
   type FieldPicture,
@@ -30,6 +33,28 @@ describe("the stead field's tier", () => {
 });
 
 describe("the stead field's wakes", () => {
+  it("paints every step of a walk on its own 50 ms boundary", () => {
+    vi.setSystemTime(noon);
+    const { world } = blockScene(sketchTown(1), { kit: firstKit, appearance: "night", now: noon });
+    const troupe = createTroupe();
+    troupe.standing(world, restCamera(0, raisedEye), noon, false);
+    const steps = new Map<number, number>();
+    const field = steadField(browserFieldHost(), sensing({ resting: true }), (now) => {
+      const spot = troupe.standing(world, restCamera(1, raisedEye), now, false).get("c00");
+      if (!spot) throw new Error("missing walker");
+      steps.set(now - noon, spot.x);
+      const nextWakeAt = troupe.nextStepAt(now);
+      return { nextWakeAt, active: nextWakeAt !== undefined, still: nextWakeAt === undefined };
+    });
+    field.redraw();
+    expect(field.tier()).toBe("active");
+    vi.advanceTimersByTime(250);
+    expect([...steps.keys()]).toEqual([0, 50, 100, 150, 200, 250]);
+    const start = steps.get(0) ?? NaN;
+    expect([...steps.values()].map((x) => x - start)).toEqual([0, 3, 6, 9, 12, 15]);
+    field.stop();
+  });
+
   it("spaces rest wakes a second apart even when every pose asks for a change each 100 ms", () => {
     const tiers: PowerTier[] = [];
     const field = steadField(browserFieldHost(), sensing({ resting: true }), (now, tier) => {

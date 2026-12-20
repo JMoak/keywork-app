@@ -1,17 +1,36 @@
 import type { DrawUnit, Quad } from "./draw-list.ts";
 import { covers } from "./hit.ts";
-import { opaqueAt, type Role } from "./texture.ts";
+import { opaqueAt, type Role, sealTexture } from "./texture.ts";
 
-export const shownThrough: Role = "hue.b";
+export const shownThrough: Role = "coat.b";
 
 export function seenThrough(units: readonly DrawUnit[]): DrawUnit[] {
   let walls: Wall[] | undefined;
-  return units.flatMap((unit, index) => {
-    if (!isCreature(unit)) return [];
+  const through: DrawUnit[] = [];
+  const drawn = units.map((unit, index) => {
+    if (!isCreature(unit)) return unit;
     walls ??= wallsOf(units);
-    const quads = unit.quads.flatMap((quad) => hiddenHalf(quad, wallsAfter(walls ?? [], index)));
-    return quads.length === 0 ? [] : [{ cell: unit.cell, item: unit.item, quads, through: true }];
+    const later = walls.filter((wall) => wall.drawn > index);
+    if (!later.length) return unit;
+    const shown: Quad[] = [];
+    const quads = unit.quads.map((quad) => visiblePart(quad, later, shown));
+    if (shown.length)
+      through.push({ cell: unit.cell, item: unit.item, quads: shown, through: true });
+    return { ...unit, quads };
   });
+  return drawn.concat(through);
+}
+
+// A sloping wall can cover part of a source pixel. Resolve the silhouette once,
+// before either painter blends the wall's edge.
+export function paintOrder(quads: readonly Quad[]): Quad[] {
+  const scene: Quad[] = [];
+  const figures: Quad[] = [];
+  for (const quad of quads) {
+    if (!quad.figure) scene.push(quad);
+    else figures.push(quad.visible ? { ...quad, paint: { texture: quad.visible } } : quad);
+  }
+  return scene.concat(figures);
 }
 
 interface Wall {
@@ -29,48 +48,45 @@ function isCreature(unit: DrawUnit): boolean {
 
 function wallsOf(units: readonly DrawUnit[]): Wall[] {
   return units.flatMap((unit, drawn) =>
-    isCreature(unit)
-      ? []
-      : unit.quads.flatMap((quad) =>
-          quad.light === undefined ? [] : [{ quad, drawn, ...boundsOf(quad) }],
-        ),
+    isCreature(unit) ? [] : unit.quads.map((quad) => ({ quad, drawn, ...boundsOf(quad) })),
   );
 }
 
-function wallsAfter(walls: readonly Wall[], drawn: number): Wall[] {
-  return walls.filter((wall) => wall.drawn > drawn);
-}
-
-function hiddenHalf(figure: Quad, walls: readonly Wall[]): Quad[] {
-  if (!("texture" in figure.paint)) return [];
+function visiblePart(figure: Quad, walls: readonly Wall[], shown: Quad[]): Quad {
+  if (!("texture" in figure.paint)) return figure;
   const texture = figure.paint.texture;
-  const [, , , , left = 0, top = 0] = figure.matrix;
+  const [sx, , , sy, left, top] = figure.matrix;
   const near = walls.filter(
     (wall) =>
       wall.right > left &&
-      wall.left < left + texture.width &&
+      wall.left < left + sx * texture.width &&
       wall.bottom > top &&
-      wall.top < top + texture.height,
+      wall.top < top + sy * texture.height,
   );
-  if (near.length === 0) return [];
-  const shown: Quad[] = [];
+  if (near.length === 0) return figure;
+  let visible: Uint8Array | undefined;
   for (let v = 0; v < texture.height; v += 1) {
     for (let u = 0; u < texture.width; u += 1) {
-      const x = left + u;
-      const y = top + v;
-      if (((x + y) & 1) !== 0) continue;
+      const x = left + u * sx;
+      const y = top + v * sy;
       if (!opaqueAt(texture, u, v)) continue;
-      if (!near.some((wall) => covers(wall.quad, x + 0.5, y + 0.5))) continue;
+      const wall = near.findLast(({ quad }) => covers(quad, x + sx / 2, y + sy / 2));
+      if (!wall) continue;
+      visible ??= texture.indices.slice();
+      visible[v * texture.width + u] = 0;
+      if (wall.quad.light === undefined || ((u + v) & 1) !== 0) continue;
       shown.push({
         ...figure,
-        matrix: [1, 0, 0, 1, x, y],
+        matrix: [sx, 0, 0, sy, x, y],
         width: 1,
         height: 1,
         paint: { fill: shownThrough },
       });
     }
   }
-  return shown;
+  return visible
+    ? { ...figure, visible: sealTexture(texture.width, texture.height, visible, texture.roles) }
+    : figure;
 }
 
 function boundsOf(quad: Quad): Pick<Wall, "left" | "top" | "right" | "bottom"> {

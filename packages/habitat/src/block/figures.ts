@@ -1,14 +1,17 @@
+import type { PoseName } from "../pose/skin.ts";
 import { facesAway, facesLeft, facesRight } from "./facing.ts";
 import {
   aspects,
   type FigureArt,
   type FigureName,
   figureArt,
+  figureDensity,
   figureNames,
   front,
 } from "./figure-art.ts";
-import { figureTurns } from "./figure-turns.ts";
+import { figureFixed, figureTurns } from "./figure-turns.ts";
 import type { Part, Sprite } from "./model.ts";
+import { poseSprite } from "./poses.ts";
 import type { ToolTier } from "./scene.ts";
 import { mannerOf, type Temperament } from "./temperament.ts";
 import {
@@ -26,6 +29,7 @@ export { type FigureArt, type FigureName, figureNames };
 export type Doing = "work" | "porch" | "walk" | "wait" | "nap" | "idle" | "blocked" | "sit";
 
 export interface Bearing {
+  readonly pose?: PoseName | undefined;
   readonly tool?: ToolTier | undefined;
   readonly medal?: boolean | undefined;
   readonly temperament?: Temperament | undefined;
@@ -38,6 +42,7 @@ export interface Bearings {
 }
 
 export interface Critter {
+  readonly pose: PoseName | undefined;
   readonly figure: FigureArt;
   readonly doing: Doing;
   readonly order: number;
@@ -71,6 +76,7 @@ export function critterParts(
 ): Part[] {
   const critter: Critter = {
     figure,
+    pose: bearing.pose ?? poses[doing],
     doing,
     order,
     tool: bearing.tool ?? 0,
@@ -80,9 +86,19 @@ export function critterParts(
   return partsSeen({ critter, seen: new Map() }, front);
 }
 
-export function seenFrom(parts: readonly Part[], aspect: number): readonly Part[] {
+const poses: Partial<Record<Doing, PoseName>> = {
+  work: "work",
+  porch: "wait",
+  walk: "carry",
+  wait: "wait",
+  nap: "nap",
+  blocked: "blocked",
+  sit: "sit",
+};
+
+export function seenFrom(parts: readonly Part[], aspect: number, pose?: PoseName): readonly Part[] {
   const drawn = drawings.get(parts);
-  return drawn === undefined ? parts : partsSeen(drawn, aspect);
+  return drawn === undefined ? parts : partsSeen(drawn, aspect, pose);
 }
 
 export function critterOf(parts: readonly Part[]): Critter | undefined {
@@ -111,42 +127,74 @@ export const breaths = 3;
 export const quickestSpark = 6;
 export const sparks = 4;
 export const chestShare = 0.5;
-export const crateSize = 5;
-export const handsBelow = 10;
-export const heldOver = 2;
+export const crateSize = 5 * figureDensity;
+export const handsBelow = 10 * figureDensity;
+export const heldOver = 2 * figureDensity;
 
 interface Drawing {
   readonly critter: Critter;
-  readonly seen: Map<number, Part[]>;
+  readonly seen: Map<string, Part[]>;
 }
 
 const drawings = new WeakMap<readonly Part[], Drawing>();
 
-function partsSeen(drawing: Drawing, aspect: number): Part[] {
-  const known = drawing.seen.get(aspect);
+function partsSeen(drawing: Drawing, aspect: number, pose = drawing.critter.pose): Part[] {
+  const key = `${aspect}|${pose}`;
+  const known = drawing.seen.get(key);
   if (known !== undefined) return known;
   const { critter } = drawing;
-  const parts: Part[] = [{ sprite: body(critter, aspect) }];
+  const posed =
+    pose && !facesAway(aspect)
+      ? poseSprite(critter.figure.name as FigureName, pose, facesRight(aspect))
+      : undefined;
+  const sprite = posed ? worn(posed, critter, aspect) : body(critter, aspect);
+  const parts: Part[] = [{ sprite }];
   if (critter.doing === "porch" || critter.doing === "blocked") {
-    parts.push({ sprite: glyph(critter.figure, critter.doing, critter.order, aspect) });
+    const mark = glyph(critter.figure, critter.doing, critter.order, aspect);
+    parts.push({ sprite: { ...mark, top: Math.min(mark.top, sprite.top - 18) } });
   }
-  if (critter.doing === "work") {
+  if (critter.doing === "work" && (!posed || critter.tool > 0)) {
     parts.push({ sprite: tool(critter, aspect) }, { sprite: spark(critter, aspect) });
   }
-  drawing.seen.set(aspect, parts);
+  drawing.seen.set(key, parts);
   drawings.set(parts, drawing);
   return parts;
 }
 
+function worn(sprite: Sprite, { figure, medal }: Critter, aspect: number): Sprite {
+  if (!medal) return sprite;
+  return {
+    ...sprite,
+    frames: sprite.frames.map((art) =>
+      memo(`medal|${art.key}|${aspect}`, () =>
+        paintBody(
+          figure,
+          art,
+          "idle",
+          0,
+          {
+            left: -(art.width >> 1),
+            top: 1 - art.height - figure.hover * figureDensity,
+            width: art.width,
+            height: art.height,
+          },
+          aspect,
+          true,
+        ),
+      ),
+    ),
+  };
+}
+
 const figureLegend: Readonly<Record<string, string>> = {
-  o: "ink",
-  e: "ink",
-  d: "hue.d",
-  m: "hue.m",
-  b: "hue.b",
-  l: "hue.l",
-  h: "hue.h",
-  w: "paper",
+  o: "coat.o",
+  e: "coat.o",
+  d: "coat.d",
+  m: "coat.m",
+  b: "coat.b",
+  l: "coat.l",
+  h: "coat.h",
+  w: "coat.w",
   k: "wood",
   c: "slateDk",
   a: "lamp",
@@ -157,7 +205,14 @@ const memo = textureMemo(2048);
 
 function artOf(figure: FigureArt, aspect: number): IndexedTexture {
   const rows = figure.turns[aspect % aspects.length] ?? figure.rows;
-  return memo(`figure|${figure.name}|${aspect}`, () => textureFromRows(rows, figureLegend));
+  return memo(`figure|${figure.name}|${aspect}`, () => {
+    const legend = { ...figureLegend };
+    for (const role of Object.keys(figureFixed)) {
+      const [, name, glyph] = role.split(".");
+      if (name === figure.name && glyph) legend[glyph] = role;
+    }
+    return textureFromRows(rows, legend);
+  });
 }
 
 interface Frame {
@@ -171,18 +226,18 @@ function body(critter: Critter, aspect: number): Sprite {
   const { figure, doing, medal } = critter;
   const art = artOf(figure, aspect);
   const frame = frameAround(figure, art, doing, aspect);
-  const frames = [0, 1].map((bob) =>
+  const still = doing === "nap" || doing === "sit" || doing === "idle" || doing === "wait";
+  const frames = (still ? [0] : [0, 1]).map((bob) =>
     memo(`body|${figure.name}|${aspect}|${doing}|${bob}|${medal}`, () =>
       paintBody(figure, art, doing, bob, frame, aspect, medal),
     ),
   );
-  const still = doing === "nap" || doing === "sit";
   return {
     x: 0,
     y: 0,
     z: 0,
-    frames: still ? [frames[0] as IndexedTexture] : frames,
-    left: frame.left,
+    frames,
+    left: frame.left - (art.width % 2) / 2,
     top: frame.top,
     ...(still ? { sequence: [], phase: 0 } : breathing(critter)),
     rest: still ? undefined : 0,
@@ -203,15 +258,11 @@ function breathing({ doing, order, temperament }: Critter): Pick<Sprite, "sequen
 function frameAround(figure: FigureArt, art: IndexedTexture, doing: Doing, aspect: number): Frame {
   const half = art.width >> 1;
   const crate = doing === "walk" ? crateLeft(art, aspect) : 0;
-  const left = Math.min(-half, -3, crate);
-  const right = Math.max(
-    art.width - half,
-    3,
-    doing === "walk" ? crate + crateSize : 0,
-    doing === "nap" ? 9 : 0,
-  );
-  const top = -art.height - figure.hover - 1 - (doing === "nap" ? 8 : 0);
-  return { left, top, width: right - left, height: -top };
+  const left = Math.min(-half, crate);
+  const right = Math.max(art.width - half, doing === "walk" ? crate + crateSize : 0);
+  const lift = doing === "nap" ? 24 : doing === "idle" || doing === "sit" ? 0 : 1;
+  const top = 1 - art.height - figure.hover * figureDensity - lift;
+  return { left, top, width: right - left, height: 1 - top };
 }
 
 function paintBody(
@@ -223,20 +274,30 @@ function paintBody(
   aspect: number,
   medal: boolean,
 ): IndexedTexture {
-  const hover = figure.hover;
+  if (!medal && (doing === "sit" || doing === "idle")) return art;
+  const hover = figure.hover * figureDensity;
   const ox = -(art.width >> 1);
-  const oy = -art.height - hover - bob;
+  const oy = 1 - art.height - hover - bob - (doing === "nap" ? 8 : 0);
   return paintTexture(frame.width, frame.height, (brush) => {
     const put = (x: number, y: number, w: number, h: number, role: string): void =>
       brush.rect(x - frame.left, y - frame.top, w, h, role);
     const crate = (): void => {
       const cx = crateLeft(art, aspect);
-      const cy = -crateSize - 1 - hover - bob;
+      const cy = -crateSize - 2 - hover - bob;
       put(cx, cy, crateSize, crateSize, "wood");
       put(cx, cy, crateSize, 1, "woodHi");
       put(cx, cy + crateSize - 1, crateSize, 1, "woodDk");
     };
-    if (hover > 0) put(-3, -1, 6, 1, "grassLo");
+    if (doing === "nap") {
+      put(ox, -12, art.width, 6, "ink");
+      put(ox, -10, art.width, 2, "woodHi");
+      for (const x of [ox + 2, ox + art.width - 8]) {
+        put(x, -8, 6, 8, "ink");
+        put(x + 2, -8, 2, 6, "trimLo");
+        put(x, -16, 6, 4, "wood");
+        put(x, -16, 6, 2, "woodHi");
+      }
+    } else if (hover > 0) put(-6, -2, 12, 2, "grassLo");
     if (doing === "walk" && facesAway(aspect)) crate();
     for (let y = 0; y < art.height; y += 1) {
       for (let x = 0; x < art.width; x += 1) {
@@ -252,11 +313,11 @@ function paintBody(
       put(ox + chest.column + 1, oy + chest.row + 1, 1, 1, "goldDk");
     }
     if (doing === "nap") {
-      put(3, oy - 4, 3, 1, "chalk");
-      put(4, oy - 3, 1, 1, "chalk");
-      put(3, oy - 2, 3, 1, "chalk");
-      put(7, oy - 8, 2, 1, "chalk");
-      put(7, oy - 7, 2, 1, "chalk");
+      put(6, oy - 8, 6, 2, "chalk");
+      put(8, oy - 6, 2, 2, "chalk");
+      put(6, oy - 4, 6, 2, "chalk");
+      put(14, oy - 16, 4, 2, "chalk");
+      put(14, oy - 14, 4, 2, "chalk");
     }
     if (doing === "walk" && !facesAway(aspect)) crate();
   });
@@ -322,7 +383,7 @@ function fleshAt(art: IndexedTexture, column: number, row: number): boolean {
     [1, 1],
   ].every(([dx = 0, dy = 0]) => {
     const role = roleAt(art, column + dx, row + dy);
-    return role !== undefined && role !== "ink";
+    return role !== undefined && role !== "coat.o";
   });
 }
 
@@ -333,13 +394,12 @@ function glyph(
   aspect: number,
 ): Sprite {
   const art = artOf(figure, aspect);
-  const base = -art.height - figure.hover - 7;
-  const top = base - 2;
+  const top = 1 - art.height - (figure.hover + 9) * figureDensity;
   const frames = [0, 1, 2].map((lift) =>
     memo(`glyph|${doing}|${lift}`, () =>
-      paintTexture(5, 7, (brush) => {
+      paintTexture(10, 14, (brush) => {
         const put = (x: number, y: number, role: string): void =>
-          brush.rect(x + 2, y + base - lift - top, 1, 1, role);
+          brush.rect((x + 2) * 2, (y + 2 - lift) * 2, 2, 2, role);
         const marks =
           doing === "porch"
             ? [
@@ -379,7 +439,7 @@ function glyph(
     y: 0,
     z: 0,
     frames,
-    left: -2,
+    left: -5,
     top,
     sequence: Array.from({ length: cycleOf(order) }, (_, tick) => liftAt(tick + cycleOf(order))),
     phase: 0,
@@ -392,7 +452,13 @@ function tool({ figure, order, tool: tier }: Critter, aspect: number): Sprite {
   const art = toolArts[figure.name as FigureName] ?? toolArts.folio;
   const frames = ([art.raised, art.struck] as const).map((rows, swing) =>
     memo(`tool|${figure.name}|${tier}|${side}|${swing}`, () => {
-      const drawn = textureFromRows(rows, toolLegend(tier));
+      const drawn = textureFromRows(
+        rows.flatMap((row) => {
+          const wide = [...row].map((glyph) => glyph.repeat(figureDensity)).join("");
+          return [wide, wide];
+        }),
+        toolLegend(tier),
+      );
       return side < 0 ? drawn : mirrored(drawn);
     }),
   );
@@ -402,7 +468,7 @@ function tool({ figure, order, tool: tier }: Critter, aspect: number): Sprite {
     z: 0,
     frames,
     left: toolLeft(figure, aspect),
-    top: -toolHeight - 2 - figure.hover,
+    top: -(toolHeight + 2 + figure.hover) * figureDensity,
     sequence: striking(order),
     phase: 0,
     rest: 0,
@@ -413,10 +479,10 @@ function spark({ figure, order }: Critter, aspect: number): Sprite {
   const side = workSide(aspect);
   const frames = [false, true].map((on) =>
     memo(`spark|${side}|${on}`, () => {
-      const lit = paintTexture(4, 4, (brush) => {
+      const lit = paintTexture(8, 8, (brush) => {
         if (!on) return;
-        brush.rect(2, 2, 2, 2, "lampHi");
-        brush.rect(0, 0, 1, 1, "lamp");
+        brush.rect(4, 4, 4, 4, "lampHi");
+        brush.rect(0, 0, 2, 2, "lamp");
       });
       return side < 0 ? lit : mirrored(lit);
     }),
@@ -426,8 +492,8 @@ function spark({ figure, order }: Critter, aspect: number): Sprite {
     y: 0,
     z: 0,
     frames,
-    left: toolLeft(figure, aspect) + (side < 0 ? -4 : toolWidth),
-    top: -6 - figure.hover,
+    left: toolLeft(figure, aspect) + (side < 0 ? -4 : toolWidth) * figureDensity,
+    top: -(6 + figure.hover) * figureDensity,
     sequence: striking(order),
     phase: 0,
     rest: 0,
@@ -439,8 +505,11 @@ function workSide(aspect: number): number {
 }
 
 function toolLeft(figure: FigureArt, aspect: number): number {
-  const held = handsOf(artOf(figure, aspect));
-  return workSide(aspect) < 0 ? held.left - toolWidth + heldOver : held.right - heldOver;
+  const art = artOf(figure, aspect);
+  const held = handsOf(art);
+  const left =
+    workSide(aspect) < 0 ? held.left - toolWidth * figureDensity + heldOver : held.right - heldOver;
+  return left - (art.width % 2) / 2;
 }
 
 function striking(order: number): number[] {

@@ -118,7 +118,13 @@ test("an arbitrary title cannot inject another frame or disclose engine identifi
   const first = sampleSnapshot(1).items[0];
   if (!first) throw new Error();
   const line = feedFrame(1, [{ ...first, id: "private-id", title: "one\tstatus\nbad\r\x1fthing" }]);
-  expect(line.split("\t")).toHaveLength(6);
+  expect(line.split("\t")).toHaveLength(11);
+  expect(line.split("\t")[10]).toMatch(/^[0-9a-f]{64}$/);
+  expect(line.split("\t").slice(4, 7)).toEqual([
+    first.creature ?? "Activity",
+    first.state,
+    "one status bad  thing",
+  ]);
   expect(line).not.toContain("private-id");
   expect(line).not.toContain("\n");
   expect(() => verifiedPair("missing-pair")).toThrow();
@@ -164,4 +170,58 @@ test("attach probes only local workspaces and checks identity and contract befor
   if (!client) throw new Error("workspace refused");
   expect(await activeItems(client)).toHaveLength(3);
   expect(paths).toEqual(["/doc", "/doc", "/doc", "/feed"]);
+});
+
+test("a failed town still publishes the roster and answers the current draw", async () => {
+  const messages: string[] = [];
+  const channel = session(
+    "",
+    undefined,
+    (line) => messages.push(line),
+    undefined,
+    () => {
+      throw new Error("bad stage");
+    },
+  );
+  try {
+    channel.receive("refresh");
+    await Bun.sleep(0);
+    expect(messages.find((line) => line.startsWith("town\t1\t3\t"))).toContain("Pip");
+    channel.receive("blocks 1 7");
+    await Bun.sleep(0);
+    expect(messages).toContain("blocks\t1\t7\t");
+    expect(messages.some((line) => line.startsWith("unavailable"))).toBe(false);
+  } finally {
+    channel.dispose();
+  }
+});
+
+test("the contrast packet reaches the painter and an older camera still draws the town", async () => {
+  const view = [640, 480, 0, 0, 0, 0, 0, 0, 450, 640, 480, 0, 0, 0, 0, 0, 0];
+  const contrast = [...view, 1, 15, 0xffffff, 0x123456, 0x202020];
+  for (const legacy of [false, true]) {
+    const messages: string[] = [];
+    const requests: (readonly number[])[] = [];
+    const channel = session(
+      "",
+      undefined,
+      (line) => messages.push(line),
+      undefined,
+      () => async (request) => {
+        requests.push(request);
+        if (legacy && request.length > 17) throw new Error("Invalid town camera");
+        return "aabb";
+      },
+    );
+    try {
+      channel.receive("refresh");
+      await Bun.sleep(0);
+      channel.receive("blocks 1 7 " + contrast.join(" "));
+      await Bun.sleep(0);
+      expect(requests).toEqual(legacy ? [contrast, view] : [contrast]);
+      expect(messages).toContain("blocks\t1\t7\taabb");
+    } finally {
+      channel.dispose();
+    }
+  }
 });

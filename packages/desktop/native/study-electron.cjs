@@ -2,6 +2,8 @@ const { app, BrowserWindow } = require("electron");
 const { readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
 const run = process.argv[2];
+app.commandLine.appendSwitch("noerrdialogs");
+app.on("render-process-gone", (_event, _contents, details) => console.error(details));
 app.setPath("userData", path.join(run, "profile"));
 app
   .whenReady()
@@ -44,11 +46,11 @@ app
     // coverage at oblique angles, but never tolerate a missing resident.
     const failed = report.filter(
       (row) =>
-        row.figures.length !== (row.id === "single" ? 1 : 3) ||
+        row.figures.length !== row.expected ||
         row.residents !== row.figures.length ||
         (["diagonal", "retina", "day", "lantern"].includes(row.id) && row.covered > 0) ||
         row.visible > row.pixels * 0.005 ||
-        row.bodyDiff > row.body * 0.01 ||
+        row.bodyExact !== row.body ||
         row.structureDiff > row.structure * 0.03,
     );
     if (failed.length)

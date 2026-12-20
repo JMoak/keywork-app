@@ -15,6 +15,7 @@ import {
 import type {
   CreatureWorksite,
   CreatureWorksiteChange,
+  FeedItem,
   ServedRefusal,
 } from "@keywork-app/protocol";
 import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
@@ -42,6 +43,46 @@ export interface LotOrders {
 }
 
 export type ProjectSites = Readonly<Record<string, readonly ProjectSite[]>>;
+
+export function feedLights(items: () => readonly FeedItem[], sites: () => ProjectSites) {
+  const running = createMemo(
+    () => {
+      const since = new Map<string, number>();
+      const places = new Set<string>();
+      for (const item of items()) {
+        const { creature, directory, state, putAwayAt, stale, stateAt } = item;
+        if (!creature || state !== "working" || putAwayAt !== null || stale) continue;
+        const at = Date.parse(stateAt);
+        if (!Number.isFinite(at)) continue;
+        since.set(creature, Math.min(at, since.get(creature) ?? Infinity));
+        if (directory) places.add(worksiteKey({ creature, directory }));
+      }
+      return { since: Object.fromEntries(since), places };
+    },
+    undefined,
+    {
+      equals: (a, b) =>
+        sameCounts(a.since, b.since) &&
+        a.places.size === b.places.size &&
+        [...a.places].every((key) => b.places.has(key)),
+    },
+  );
+  const projects = createMemo(() => {
+    const { places } = running();
+    if (!places.size) return sites();
+    return Object.fromEntries(
+      Object.entries(sites()).map(([creature, lot]) => [
+        creature,
+        lot.map((site) =>
+          !site.lit && places.has(worksiteKey({ creature, directory: site.id }))
+            ? { ...site, lit: true }
+            : site,
+        ),
+      ]),
+    );
+  });
+  return { projects, since: () => running().since };
+}
 
 export const trackedFilesRefreshMs = 60_000;
 

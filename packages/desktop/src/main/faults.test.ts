@@ -40,5 +40,9 @@ describe("a fault in the main process", () => {
       { at: nine, message: "the engine hung up", logPath, count: 2 },
     ]);
     expect(faults.standing()).toEqual(told[1]);
+    faults.log("foreground probe", "access denied");
+    expect(written[2]?.text).toContain("access denied");
+    expect(told).toHaveLength(2);
+    expect(faults.standing()).toEqual(told[1]);
   });
 });

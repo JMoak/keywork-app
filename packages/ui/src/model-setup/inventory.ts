@@ -14,7 +14,22 @@ export interface ProjectCheck extends SelectedModel {
   readonly endpoint: string;
 }
 
+export interface ProviderModel {
+  readonly id: string;
+  readonly health: { state: string };
+  readonly ineligible?: readonly { missing: readonly string[] }[] | undefined;
+}
+
+export interface ModelProvider {
+  readonly name: string;
+  readonly connection: string | undefined;
+  readonly endpoint: string | undefined;
+  readonly health: string;
+  readonly models: readonly ProviderModel[];
+}
+
 export interface ModelInventory {
+  readonly providers: readonly ModelProvider[];
   readonly projectCheck?: ProjectCheck | undefined;
   readonly projectModel?: SelectedModel | undefined;
   readonly selected?: SelectedModel | undefined;
@@ -52,6 +67,24 @@ export function setupInventory(value: unknown, scope: ModelSetupScope = "project
     target.model === conversation.data.model &&
     loopback(target.endpoint);
   return {
+    providers: [
+      ...report.nodes.flatMap((node) =>
+        node.servers.map((server) => ({
+          name: server.connection ?? server.kind,
+          connection: server.connection ?? undefined,
+          endpoint: server.root,
+          health: server.health.state,
+          models: server.models,
+        })),
+      ),
+      ...(report.market ?? []).map((provider) => ({
+        name: provider.connection ?? provider.kind,
+        connection: provider.connection ?? provider.kind,
+        endpoint: undefined,
+        health: provider.health?.state ?? "down",
+        models: provider.models ?? [],
+      })),
+    ],
     projectCheck: checkable ? { ...target, provider: conversation.data.provider } : undefined,
     projectModel: project.success ? project.data : undefined,
     selected: selected.success ? selected.data : undefined,
@@ -96,6 +129,30 @@ export function modelDestination(
   return `Provider: ${selected.provider}.`;
 }
 
+export function safeEndpoint(text: string | undefined): string | undefined {
+  if (!text || !/^https?:\/\//i.test(text) || /[?#@\s\\]/.test(text)) return undefined;
+  try {
+    const url = new URL(text);
+    if (url.username || url.password) return undefined;
+    return url.href.replace(/\/$/, "");
+  } catch {
+    return undefined;
+  }
+}
+
+export function needsHttpConsent(endpoint: string): boolean {
+  if (!endpoint.startsWith("http://") || loopback(endpoint)) return false;
+  const host = new URL(endpoint).hostname;
+  const tailnet = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+  const second = Number(tailnet?.[1]);
+  return !(
+    host.endsWith(".localhost") ||
+    host.endsWith(".ts.net") ||
+    (second >= 64 && second <= 127) ||
+    host.startsWith("[fd7a:115c:a1e0:")
+  );
+}
+
 function loopback(root: string): boolean {
   try {
     const { protocol, hostname, username, password } = new URL(root);
@@ -125,6 +182,7 @@ const inventory = z.object({
       servers: z.array(
         z.object({
           kind: z.string(),
+          connection: z.string().nullish(),
           root: z.string(),
           health,
           models: z.array(
@@ -138,8 +196,17 @@ const inventory = z.object({
     .array(
       z.object({
         kind: z.string(),
+        connection: z.string().nullish(),
         health: health.optional(),
-        models: z.array(z.object({ id: z.string(), health })).optional(),
+        models: z
+          .array(
+            z.object({
+              id: z.string(),
+              health,
+              ineligible: z.array(z.object({ missing: z.array(z.string()) })).optional(),
+            }),
+          )
+          .optional(),
       }),
     )
     .optional(),

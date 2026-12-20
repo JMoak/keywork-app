@@ -1,7 +1,14 @@
-import type { Appearance, Kit, Land, LandMemory } from "@keywork-app/habitat/block";
+import {
+  type Appearance,
+  type Kit,
+  type Land,
+  type LandMemory,
+  withModelLenders,
+} from "@keywork-app/habitat/block";
 import { Show } from "solid-js";
 import { useProductProfile } from "../../../chrome/product.ts";
 import type { Rect } from "../../../layout/index.ts";
+import { modelsReadingOf } from "../../../shell/models.ts";
 import type { ShellSeams } from "../../registry.ts";
 import type { BlockWorldControls } from "./block-world.tsx";
 import { createLands, type KeptLands, machineSeamsOf } from "./machines.ts";
@@ -26,6 +33,7 @@ export interface SteadMapProps {
 
 export function SteadMap(props: SteadMapProps) {
   const profile = useProductProfile();
+  const models = modelsReadingOf(props.shell);
   const lands = createLands(
     machineSeamsOf(props.shell),
     { stored: () => props.stored, keep: (memory) => props.keep(memory) },
@@ -37,7 +45,7 @@ export function SteadMap(props: SteadMapProps) {
         <MapWorld
           kit={props.kit}
           light={props.light}
-          lands={lands()}
+          lands={withModelLenders(lands(), models.report())}
           look={() => town().look()}
           side={town().side()}
           focused={props.focused}

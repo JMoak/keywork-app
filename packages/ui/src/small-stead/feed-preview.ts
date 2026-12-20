@@ -12,7 +12,7 @@ import type { FeedKeys } from "../feed/actions.ts";
 import type { PressedFrom } from "../feed/acts.ts";
 import type { FeedItems, FeedView } from "../feed/index.ts";
 import { type FeedViewport, feedFoldId } from "../feed/list.tsx";
-import { feedLook, stateWords } from "../feed/look.ts";
+import { stateWords } from "../feed/look.ts";
 import { onTheFeed, openable } from "../feed/order.ts";
 import {
   feedBackToken,
@@ -113,7 +113,7 @@ export function createFeedPreview(seams: PreviewSeams) {
   const visibleHistory = createMemo<readonly FeedItem[]>(
     () => {
       if (!open() || !seams.shown() || !port.previewFeed || !port.onPreviewPress) return [];
-      return seams.feed()?.store.history().slice(0, feedLook.historyShownAtMost) ?? [];
+      return seams.feed()?.store.history() ?? [];
     },
     [],
     { equals: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]) },

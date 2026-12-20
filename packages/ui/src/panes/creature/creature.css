@@ -252,12 +252,7 @@
 }
 
 .kw-creature-card-button {
-  padding: 0.1rem 1ch;
-  font: inherit;
   color: var(--kw-text);
-  background: var(--kw-panel-lift);
-  border: none;
-  cursor: pointer;
 }
 .kw-creature-card-button[data-tone="deny"] {
   color: var(--kw-error);
@@ -460,15 +455,7 @@
   background: var(--kw-panel);
   box-shadow: inset 2px 0 0 var(--kw-accent);
 }
-.kw-ledger-answer {
-  padding: 0;
-  font: inherit;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
 .kw-ledger-answer kbd {
-  font: inherit;
   color: var(--kw-text-dim);
 }
 .kw-ledger-answer[data-tone="grant"] {

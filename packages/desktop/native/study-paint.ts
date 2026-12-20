@@ -1,5 +1,7 @@
 import {
   type Appearance,
+  deviceMatrix,
+  figurePixel,
   kits,
   type Picture,
   resolveBlockPalette,
@@ -68,12 +70,13 @@ export function measure({ picture, width, height, style, appearance, rgba, hits 
       residents.add(id);
       body++;
       if (!err) bodyExact++;
-      if (err > 12) bodyDiff++;
+      if (err) bodyDiff++;
     } else if (id) {
       structure++;
       if (err > 12) structureDiff++;
     }
-    mask.data.set(err > 12 ? [255, Math.max(85, 234 - err), 118, 255] : [18, 20, 31, 255], offset);
+    const differs = id > 100 && id <= 200 ? err > 0 : err > 12;
+    mask.data.set(differs ? [255, Math.max(85, 234 - err), 118, 255] : [18, 20, 31, 255], offset);
   }
   // The painters can agree even when the sample puts a lamp in front of
   // somebody's face. Check the opening silhouettes against the source art.
@@ -83,13 +86,22 @@ export function measure({ picture, width, height, style, appearance, rgba, hits 
     if (target?.kind !== "creature" || !("texture" in q.paint)) continue;
     const texture = q.paint.texture;
     const id = 101 + Number(target.creature.slice(1));
-    const [a, b, c, d, x, y] = q.matrix;
+    const [a, b, c, d, x, y] = deviceMatrix(q, view.scale, picture.list.atRest);
+    if (
+      a !== figurePixel(view.scale) ||
+      d !== a ||
+      b ||
+      c ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y)
+    )
+      throw new Error("Resident left the device pixel grid");
     for (let i = 0; i < texture.indices.length; i++) {
       if (!texture.indices[i]) continue;
       const u = (i % texture.width) + 0.5,
         v = Math.floor(i / texture.width) + 0.5;
-      const px = Math.floor((x + a * u + c * v) * view.scale);
-      const py = Math.floor((y + b * u + d * v) * view.scale);
+      const px = Math.floor(x + a * u + c * v);
+      const py = Math.floor(y + b * u + d * v);
       if (px < 0 || py < 0 || px >= width || py >= height || ids[py * width + px] !== id) covered++;
     }
   }

@@ -20,15 +20,25 @@ export function placeRectsOf(list: DrawList): PlaceRects {
     const key = placeKey(place);
     bounds.set(key, widened(bounds.get(key), cornersOf(quad)));
   }
-  return new Map([...bounds].map(([key, held]) => [key, rectOf(held)]));
+  const rects = new Map(list.beyond);
+  for (const [key, held] of bounds) rects.set(key, rectOf(held));
+  return rects;
 }
 
-export function figureRectsOf(list: DrawList): ReadonlyMap<string, ArtRect> {
+export function figureRectsOf(
+  list: DrawList,
+  span: "all" | "body" = "all",
+): ReadonlyMap<string, ArtRect> {
   const bounds = new Map<string, Bounds>();
   for (const quad of list.quads) {
     const target = quad.hit?.target;
     if (target?.kind !== "creature") continue;
-    bounds.set(target.creature, widened(bounds.get(target.creature), cornersOf(quad)));
+    const body = bounds.get(target.creature);
+    const full = widened(body, cornersOf(quad));
+    bounds.set(
+      target.creature,
+      span === "body" && body ? { ...full, left: body.left, right: body.right } : full,
+    );
   }
   return new Map([...bounds].map(([creature, held]) => [creature, rectOf(held)]));
 }

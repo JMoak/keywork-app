@@ -2,6 +2,7 @@ import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { Show } from "solid-js";
 import { describeFailure, type WorkspaceFailure } from "../host/port.ts";
 import "./open-failure.css";
+import "../chrome/key-act.css";
 
 export interface OpenFailureView {
   readonly path: string;
@@ -18,10 +19,7 @@ export interface OpenFailureNotice {
   dismiss(): void;
 }
 
-export const connectingPane = { kind: "terminal", mode: "bridge", verb: "connect" } as const;
-
-export const connectFix =
-  "connect a model with `keywork connect` in a terminal pane, then open it again";
+export const connectFix = "check your model connection, then open it again";
 
 export const setUpModelWord = "Set up a model";
 
@@ -103,14 +101,26 @@ export function OpenFailureCard(props: {
           <OpenFailure view={notice().view} onEnableRuntime={notice().enableRuntime} />
           <p class="kw-open-failure-keys">
             <Show when={notice().view.connectsAModel}>
-              <button type="button" class="kw-open-failure-act" onClick={() => props.onConnect()}>
+              <button
+                type="button"
+                class="kw-quiet-button kw-open-failure-act"
+                onClick={() => props.onConnect()}
+              >
                 connect a model
               </button>
             </Show>
-            <button type="button" class="kw-open-failure-act" onClick={() => notice().retry()}>
+            <button
+              type="button"
+              class="kw-quiet-button kw-open-failure-act"
+              onClick={() => notice().retry()}
+            >
               open it again
             </button>
-            <button type="button" class="kw-open-failure-act" onClick={() => notice().dismiss()}>
+            <button
+              type="button"
+              class="kw-quiet-button kw-open-failure-act"
+              onClick={() => notice().dismiss()}
+            >
               dismiss
             </button>
           </p>

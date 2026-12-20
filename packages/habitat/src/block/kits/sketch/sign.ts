@@ -1,5 +1,5 @@
 import type { Annex } from "../../kit.ts";
-import { box, filled, type Paint, sameSides } from "./shapes.ts";
+import { box, filled, type Paint, painted } from "./shapes.ts";
 
 export interface SignPlace {
   readonly left: number;
@@ -54,7 +54,13 @@ export function nameSign(name: string | undefined, place: SignPlace): Annex | un
         top,
         place.front,
         place.front + signDepth,
-        { sides: sameSides(face, `name-sign|${text}|${place.lit}|${edge}`), top: filled(edge) },
+        {
+          sides: (side, w, h) =>
+            side === "pz"
+              ? painted(`name-sign|${text}|${place.lit}|${edge}`, w, h, face)
+              : filled("timberDk"),
+          top: filled(edge),
+        },
       ),
     ],
   };

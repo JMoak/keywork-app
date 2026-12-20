@@ -14,7 +14,6 @@ import {
   feedListsAtMost,
   isServedRefusal,
 } from "@keywork-app/protocol";
-import { stateWords } from "../../ui/src/feed/look.ts";
 import {
   type FeedHeld,
   feedOrder,
@@ -185,17 +184,17 @@ function clean(value: string, limit: number) {
     .slice(0, limit)
     .join("");
 }
-export function feedFrame(revision: number, items: readonly FeedItem[]) {
+export function feedFrame(
+  revision: number,
+  items: readonly FeedItem[],
+  kind: "feed" | "requests" = "feed",
+) {
   const rows = items.slice(0, 500).flatMap((item) => {
     const key = createHash("sha256").update(item.id).digest("hex");
-    const state = stateWords[item.state];
-    const label = clean([item.creature ?? "Activity", state, item.title].join("   ·   "), 230);
+    const name = clean(item.creature ?? "Activity", 130);
+    const title = clean(item.title, 1400);
+    const question = clean(item.line?.text ?? "", 1400);
     const body = [
-      item.title,
-      "",
-      [item.creature, state, item.stale ? "No recent update" : ""].filter(Boolean).join("   ·   "),
-      "",
-      item.line?.text ?? "",
       ...item.files.slice(0, 25).map((file) => `${file.path}   +${file.added}  −${file.deleted}`),
       ...(item.state === "needs-you"
         ? ["", "Check Chat for permission requests. Other requests need the full app."]
@@ -204,10 +203,11 @@ export function feedFrame(revision: number, items: readonly FeedItem[]) {
     const detail = body
       .map((line) => clean(line, 1400))
       .join("\x1f")
-      .slice(0, 3000);
-    return [key, label, detail];
+      .slice(0, Math.max(0, 3000 - title.length - question.length));
+    const author = item.creature ? createHash("sha256").update(item.creature).digest("hex") : "";
+    return [key, name, item.state, title, question, Number(item.stale ?? false), detail, author];
   });
-  return ["feed", revision, rows.length / 3, ...rows].join("\t");
+  return [kind, revision, rows.length / 8, ...rows].join("\t");
 }
 export function textFrame(
   revision: number,

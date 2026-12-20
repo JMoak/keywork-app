@@ -31,7 +31,6 @@ export interface SketchColours {
   readonly sky: readonly string[];
   readonly orb: string | undefined;
   readonly orbSlit?: boolean;
-  readonly orbRays?: boolean;
   readonly pool: string | undefined;
   readonly haze: number;
   readonly shadow: number;
@@ -45,9 +44,20 @@ export function derived(base: SketchColours, night: boolean): KitColours {
   const roles: Record<string, string> = {
     ink,
     paper,
+    water: toward(base.leaf, paper, 0.6),
     grass: base.grass,
     grassHi: toward(base.grass, paper, 0.18),
     grassLo: toward(base.grass, ink, 0.22),
+    ashlarLight: toward(base.rock, base.stone, 0.66),
+    ashlar: toward(base.rock, base.stone, 0.39),
+    ashlarDark: toward(base.rock, base.stone, 0.19),
+    mortar: toward(base.rock, ink, 0.23),
+    keel: toward(toward(base.rock, base.slate, 0.24), ink, 0.47),
+    sunEdge: toward(base.lamp, paper, 0.76),
+    castShadow: toward(toward(base.slate, base.accent, 0.32), base.path, 0.36),
+    moonDust: toward(base.orb ?? paper, base.accent, 0.21),
+    moonStone: toward(base.orb ?? paper, base.accent, 0.4),
+    cloud: toward(paper, base.sky[0] ?? paper, 0.31),
     soil: base.soil,
     soilLo: toward(base.soil, ink, 0.2),
     rock: base.rock,
@@ -74,7 +84,7 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     accent: base.accent,
     err: base.err,
     leaf: base.leaf,
-    leafHi: toward(base.leaf, paper, 0.25),
+    leafHi: night ? toward(base.leaf, paper, 0.25) : toward(base.leaf, base.lamp, 0.4),
     leafLo: toward(base.leaf, ink, 0.22),
     chalk: base.chalk,
     smoke: base.smoke,
@@ -96,7 +106,6 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     sky: base.sky,
     orb: base.orb,
     orbSlit: base.orbSlit === true,
-    orbRays: base.orbRays === true,
     star: base.star,
     pool: base.pool,
     haze: base.haze,

@@ -10,6 +10,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import { chainEnd, chainMark } from "../keys/chain.ts";
 import { chordsOfKey, formatChord } from "../keys/chord.ts";
 import type { LiveKeys } from "../keys/live.ts";
@@ -277,15 +278,20 @@ export function Palette(props: PaletteProps) {
         <fieldset class="kw-palette-modes" aria-label="search in">
           <For each={modes}>
             {(name) => (
-              <button type="button" aria-pressed={mode() === name} onClick={() => switchMode(name)}>
+              <button
+                type="button"
+                class="kw-quiet-button"
+                aria-pressed={mode() === name}
+                onClick={() => switchMode(name)}
+              >
                 {name === "go" ? "go to" : "commands"}
-                <Show when={shortcut(name)}>{(chord) => <kbd>{chord()}</kbd>}</Show>
+                <Show when={shortcut(name)}>{(chord) => <KeyHint>{chord()}</KeyHint>}</Show>
               </button>
             )}
           </For>
           <Show when={searchTextOf(query()).length > 0}>
             <button
-              class="kw-palette-clear"
+              class="kw-quiet-button kw-palette-clear"
               type="button"
               aria-label="clear search"
               onClick={() => {
@@ -363,7 +369,7 @@ export function Palette(props: PaletteProps) {
                     />
                   </span>
                   <span class="kw-palette-description">{descriptionOf(row)}</span>
-                  <kbd class="kw-palette-shortcut">{row.command.shortcut ?? ""}</kbd>
+                  <KeyHint class="kw-palette-shortcut">{row.command.shortcut ?? ""}</KeyHint>
                 </div>
               )}
             </For>
@@ -517,7 +523,7 @@ function EscapeKey(props: EscapeKeyProps) {
       aria-label={props.label}
       onClick={() => props.onPress()}
     >
-      <kbd>esc</kbd>
+      <KeyHint>esc</KeyHint>
     </button>
   );
 }
@@ -529,7 +535,7 @@ function RowName(props: { row: Suggestion; needle: string; argument: string | un
         {(value) => (
           <>
             <span class="kw-palette-run">{value().command.name} </span>
-            <MatchedName text={value().value} query={props.argument ?? ""} />
+            <MatchedName text={value().label ?? value().value} query={props.argument ?? ""} />
           </>
         )}
       </Match>

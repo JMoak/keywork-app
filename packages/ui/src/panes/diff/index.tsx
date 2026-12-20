@@ -20,6 +20,7 @@ import {
   untrack,
 } from "solid-js";
 import { z } from "zod";
+import { KeyHint } from "../../chrome/key-act.tsx";
 import type { HostPort } from "../../host/port.ts";
 import { tierOf, type WidthTier } from "../../page/tiers.ts";
 import { observeSize } from "../../surfaces/runtime/realm.ts";
@@ -741,11 +742,20 @@ function ReviewRow(props: {
       </span>
       <span class="kw-diff-review-keys">
         <span class="kw-diff-review-marks">
-          mark <span class="kw-diff-review-key">{props.keys.chord("diff.keep")} keep</span>
-          <span class="kw-diff-review-key">{props.keys.chord("diff.drop")} drop</span>
-          <span class="kw-diff-review-key">{props.keys.chord("diff.ask")} ask</span>
+          mark{" "}
+          <span class="kw-diff-review-key">
+            <KeyHint>{props.keys.chord("diff.keep")}</KeyHint> keep
+          </span>
+          <span class="kw-diff-review-key">
+            <KeyHint>{props.keys.chord("diff.drop")}</KeyHint> drop
+          </span>
+          <span class="kw-diff-review-key">
+            <KeyHint>{props.keys.chord("diff.ask")}</KeyHint> ask
+          </span>
         </span>
-        <span class="kw-diff-review-key">{props.keys.chord("diff.talk")} talk</span>
+        <span class="kw-diff-review-key">
+          <KeyHint>{props.keys.chord("diff.talk")}</KeyHint> talk
+        </span>
       </span>
       <span class="kw-diff-review-reviewed">{props.reviewed}</span>
     </div>

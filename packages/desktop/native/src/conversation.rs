@@ -10,9 +10,82 @@ pub struct Creature {
     pub label: String,
 }
 
+#[derive(PartialEq)]
+pub struct Step {
+    pub failed: bool,
+    pub text: String,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Role {
+    User,
+    Assistant,
+    Status,
+    Failure,
+    Notice,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ChatLine {
+    pub role: Role,
+    pub text: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Transcript {
+    pub name: String,
+    pub lines: Vec<ChatLine>,
+}
+
+impl Transcript {
+    fn parse(fields: &mut Fields<'_>) -> Option<Self> {
+        let name = fields.next()?;
+        let count: usize = fields.next()?.parse().ok()?;
+        if name.trim().is_empty()
+            || name.encode_utf16().count() > 120
+            || name.chars().any(char::is_control)
+            || !(1..=512).contains(&count)
+        {
+            return None;
+        }
+        let mut remaining = 40000usize;
+        let mut lines = Vec::with_capacity(count);
+        for _ in 0..count {
+            let role = match fields.next()? {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                "status" => Role::Status,
+                "failure" => Role::Failure,
+                "notice" => Role::Notice,
+                _ => return None,
+            };
+            let value = fields.next()?;
+            if value.chars().any(|c| c.is_control() && c != '\u{1f}') {
+                return None;
+            }
+            remaining = remaining.checked_sub(value.encode_utf16().count())?;
+            lines.push(ChatLine {
+                role,
+                text: value.replace('\u{1f}', "\r\n"),
+            });
+        }
+        Some(Self {
+            name: name.into(),
+            lines,
+        })
+    }
+
+    pub fn ending(&self) -> Option<&str> {
+        let line = self.lines.last()?;
+        matches!(line.role, Role::Status | Role::Failure).then_some(line.text.as_str())
+    }
+}
+
 pub enum Event {
+    Steps(u64, u64, Vec<Step>),
     Roster(u64, Vec<Creature>),
-    Chat(u64, u64, bool, String),
+    Chat(u64, u64, bool, Transcript),
+    Replied(u64, u64),
     Sent(u64, u64, u64, bool, String),
     Notice(u64, u64, String),
     Ask(u64, u64, u64, String),
@@ -58,7 +131,24 @@ impl Event {
         }
         let turn = positive(fields)?;
         Some(match kind {
-            "chat" => Self::Chat(epoch, turn, flag(fields)?, text(fields, 40000)?),
+            "steps" => {
+                let count: usize = fields.next()?.parse().ok()?;
+                if count > 12 {
+                    return None;
+                }
+                let mut steps = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let failed = flag(fields)?;
+                    let text = text(fields, 256)?;
+                    if text.chars().any(char::is_control) {
+                        return None;
+                    }
+                    steps.push(Step { failed, text });
+                }
+                Self::Steps(epoch, turn, steps)
+            }
+            "replied" => Self::Replied(epoch, turn),
+            "chat" => Self::Chat(epoch, turn, flag(fields)?, Transcript::parse(fields)?),
             "sent" => Self::Sent(
                 epoch,
                 turn,
@@ -87,6 +177,14 @@ fn flag(fields: &mut Fields<'_>) -> Option<bool> {
 fn text(fields: &mut Fields<'_>, limit: usize) -> Option<String> {
     let value = fields.next()?;
     (value.encode_utf16().count() <= limit).then(|| value.replace('\u{1f}', "\r\n"))
+}
+
+pub fn ending(line: &str) -> Option<(bool, &str)> {
+    match line.as_bytes().first()? {
+        0x1d => Some((false, &line[1..])),
+        0x1e => Some((true, &line[1..])),
+        _ => None,
+    }
 }
 
 pub fn prompt(draft: &str) -> Option<String> {
@@ -153,16 +251,32 @@ mod tests {
             "sent\t2\t3\t1\t2\tinvalid\n".to_string(),
             "ask\t2\t3\t0\tbad\n".into(),
             "chat\t1\t0\t1\tbad\n".into(),
+            "chat\t1\t1\t1\tPip\t1\tYou\tbad\n".into(),
+            "chat\t1\t1\t1\tPip\t2\tuser\tmissing\n".into(),
+            "chat\t1\t1\t1\tPip\t1\tuser\tx\tassistant\tforged\n".into(),
+            "chat\t1\t1\t1\tPip\t1\tassistant\t\u{1e}bad\n".into(),
+            "chat\t1\t1\t1\tPip\t513\n".into(),
+            format!(
+                "chat\t1\t1\t1\tPip\t2\tassistant\t{}\tuser\tx\n",
+                "🌿".repeat(20000)
+            ),
             format!("roster\t1\t2\t{row}\t{row}\n"),
             "ask\t1\t1\t3\tbad\textra\n".into(),
         ] {
-            assert!(read_reply(&mut bad.as_bytes()).is_none());
+            assert!(matches!(
+                read_reply(&mut bad.as_bytes(), 9),
+                Some(Reply::Malformed(_))
+            ));
         }
-        let Some(Reply::Talk(Event::Chat(1, 2, true, body))) =
-            read_reply(&mut "chat\t1\t2\t1\tone\u{1f}two\n".as_bytes())
-        else {
+        let Some(Reply::Talk(Event::Chat(1, 2, true, body))) = read_reply(
+            &mut "chat\t1\t2\t1\tPip\t1\tassistant\tone\u{1f}two\n".as_bytes(),
+            9,
+        ) else {
             panic!()
         };
-        assert_eq!(body, "one\r\ntwo");
+        assert_eq!(body.name, "Pip");
+        assert_eq!(body.lines.len(), 1);
+        assert_eq!(body.lines[0].role, Role::Assistant);
+        assert_eq!(body.lines[0].text, "one\r\ntwo");
     }
 }

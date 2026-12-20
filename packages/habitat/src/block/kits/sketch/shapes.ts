@@ -163,6 +163,7 @@ function onGrid(brush: Brush, grid: Grid): Brush {
   return {
     width: brush.width * grid.x,
     height: brush.height * grid.z,
+    mark: (detail, x, y, w, h) => brush.mark(detail, across(x), deep(y), across(w), deep(h)),
     rect: (x, y, w, h, role) => brush.rect(across(x), deep(y), across(w), deep(h), role),
     dot: (x, y, role) => brush.rect(across(x), deep(y), across(topTexel), deep(topTexel), role),
     erase: (x, y, w, h) => brush.erase(across(x), deep(y), across(w), deep(h)),

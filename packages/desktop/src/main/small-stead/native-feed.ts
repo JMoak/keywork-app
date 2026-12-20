@@ -15,7 +15,10 @@ export function nativeFeedMode(packaged: boolean, env: NodeJS.ProcessEnv) {
   const mode = packaged ? undefined : env.KEYWORK_PREVIEW_FEED?.trim();
   const workspace = !mode || mode === "4";
   const explorer = workspace || mode === "3";
-  return { workspace, explorer, previewOnShow: explorer || mode === "1" };
+  // The native feed opens only when asked for from the panel menu until it looks
+  // as finished as the small panel's own feed. A development switch still opens it with the panel.
+  const asked = mode === "4" || mode === "3" || mode === "1";
+  return { workspace, explorer, previewOnShow: asked };
 }
 
 export function nativeFeedHost(

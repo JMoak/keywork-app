@@ -5,12 +5,8 @@ import { join } from "node:path";
 import { keyworkClient, type ServerTicket } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { app, BrowserWindow, clipboard, dialog, shell, type WebContents } from "electron";
-import {
-  type EditorOpened,
-  hostChannels,
-  type KeybindingsWatch,
-  type RelayRequest,
-} from "../shared/channels.ts";
+import { z } from "zod";
+import { type EditorOpened, hostChannels, type KeybindingsWatch } from "../shared/channels.ts";
 import { type AppIpc, trustedIpc } from "./app-page.ts";
 import { freePort, spawnChild } from "./child.ts";
 import { type EditorSeams, openInEditor, startDetached } from "./editor.ts";
@@ -179,12 +175,16 @@ export function registerHostHandlers(
       suspect: (workspace) => workspaces.suspect(workspace),
     });
     relays.set(sender.id, relay);
-    sender.once("destroyed", () => {
+    const release = (): void => {
+      sender.off("destroyed", release);
+      sender.off("render-process-gone", release);
       relay.abortAll();
       relays.delete(sender.id);
       homeReaders.delete(sender.id);
       reachedBeside.delete(sender.id);
-    });
+    };
+    sender.once("destroyed", release);
+    sender.once("render-process-gone", release);
     return relay;
   };
 
@@ -213,9 +213,9 @@ export function registerHostHandlers(
     relayFor(event.sender);
     return { ok: true, opened: publicView(result.opened) };
   });
-  ipc.handle(hostChannels.openWorkspace, async (event, path: string) => {
+  ipc.handle(hostChannels.openWorkspace, async (event, path: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    const result = await workspaces.open(path);
+    const result = await workspaces.open(workspacePath.parse(path));
     if (!result.ok) {
       return {
         ok: false,
@@ -226,48 +226,55 @@ export function registerHostHandlers(
     onWorkspaceOpened();
     return { ok: true, opened: publicView(result.opened) };
   });
-  ipc.handle(hostChannels.restartServer, async (_event, path: string) => {
-    const result = await workspaces.restart(path);
+  ipc.handle(hostChannels.restartServer, async (_event, path: unknown) => {
+    const result = await workspaces.restart(workspacePath.parse(path));
     return result.ok
       ? { ok: true, opened: publicView(result.opened) }
       : { ok: false, failure: publicFailure(result.failure, profile) };
   });
-  ipc.handle(hostChannels.servingOf, (_event, path: string) => workspaces.servingOf(path));
-  ipc.handle(hostChannels.stopServing, async (_event, path: string) => {
-    const result = await workspaces.stopServing(path);
+  ipc.handle(hostChannels.servingOf, (_event, path: unknown) =>
+    workspaces.servingOf(workspacePath.parse(path)),
+  );
+  ipc.handle(hostChannels.stopServing, async (_event, path: unknown) => {
+    const result = await workspaces.stopServing(workspacePath.parse(path));
     if (result.ok) onWorkspaceOpened();
     return result.ok
       ? { ok: true, opened: publicView(result.opened) }
       : { ok: false, failure: publicFailure(result.failure, profile) };
   });
-  ipc.handle(hostChannels.closeWorkspace, async (event, path: string) => {
+  ipc.handle(hostChannels.closeWorkspace, async (event, input: unknown) => {
+    const path = workspacePath.parse(input);
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window !== null && desktop.windows.workspaceOf(window.id) === path) {
       await desktop.unbindWindow(window.id);
     }
   });
-  ipc.handle(hostChannels.visitWorkspace, async (event, path: string) => {
-    const result = await workspaces.open(path);
+  ipc.handle(hostChannels.visitWorkspace, async (event, path: unknown) => {
+    const result = await workspaces.open(workspacePath.parse(path));
     if (!result.ok) return { ok: false, failure: publicFailure(result.failure, profile) };
     reachBeside(event.sender, result.opened.workspace);
     relayFor(event.sender);
     return { ok: true, opened: publicView(result.opened) };
   });
-  ipc.handle(hostChannels.leaveWorkspace, (event, path: string) => {
+  ipc.handle(hostChannels.leaveWorkspace, (event, input: unknown) => {
+    const path = workspacePath.parse(input);
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window === null || desktop.windows.workspaceOf(window.id) !== path) return;
     reachBeside(event.sender, path);
     desktop.windows.unbind(window.id);
   });
   ipc.handle(hostChannels.listOpenWorkspaces, () => desktop.windows.list());
-  ipc.handle(hostChannels.switchWorkspace, (_event, path: string) => desktop.openPath(path));
-  ipc.handle(hostChannels.setNeedsYou, (event, count: number) => {
+  ipc.handle(hostChannels.switchWorkspace, (_event, path: unknown) =>
+    desktop.openPath(workspacePath.parse(path)),
+  );
+  ipc.handle(hostChannels.setNeedsYou, (event, input: unknown) => {
+    const count = z.int().nonnegative().parse(input);
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window !== null) desktop.windows.setNeedsYou(window.id, count);
   });
   const openableRoots = (): readonly string[] => [...workspaces.openRoots(), userMemoryVault];
-  ipc.handle(hostChannels.openExternal, (_event, url: string) =>
-    openExternal(url, openableRoots()),
+  ipc.handle(hostChannels.openExternal, (_event, url: unknown) =>
+    openExternal(z.string().parse(url), openableRoots()),
   );
   ipc.handle(hostChannels.openInEditor, (_event, request: unknown) =>
     openInEditorAt(request, openableRoots()),
@@ -297,14 +304,18 @@ export function registerHostHandlers(
       writeText: (path, text) => writeFile(path, text, "utf8"),
     });
   });
-  ipc.handle(hostChannels.serverFetch, (event, request: RelayRequest) =>
-    relayFor(event.sender).start(request, {
-      chunk: (requestId, bytes) =>
-        sendUnlessGone(event.sender, hostChannels.serverChunk, requestId, bytes),
-      end: (end) => sendUnlessGone(event.sender, hostChannels.serverEnd, end),
-    }),
-  );
-  ipc.on(hostChannels.serverAbort, (event, requestId: number) =>
+  ipc.handle(hostChannels.serverFetch, (event, request: unknown) => {
+    const sender = event.sender;
+    const relay = relayFor(sender);
+    const send = (channel: string, ...payload: unknown[]): void => {
+      if (relays.get(sender.id) === relay) sendUnlessGone(sender, channel, ...payload);
+    };
+    return relay.start(request, {
+      chunk: (requestId, bytes) => send(hostChannels.serverChunk, requestId, bytes),
+      end: (end) => send(hostChannels.serverEnd, end),
+    });
+  });
+  ipc.on(hostChannels.serverAbort, (event, requestId: unknown) =>
     relays.get(event.sender.id)?.abort(requestId),
   );
   workspaces.onServerLost((loss) =>
@@ -329,6 +340,11 @@ export function registerHostHandlers(
     },
   };
 }
+
+const workspacePath = z
+  .string()
+  .min(1)
+  .refine((path) => !path.includes("\0"));
 
 async function chooseSavePath(
   window: BrowserWindow | null,

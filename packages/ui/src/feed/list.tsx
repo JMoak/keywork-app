@@ -13,6 +13,7 @@ import {
 } from "solid-js";
 import { chordsOfKey, formatChord } from "../keys/chord.ts";
 import type { Rect } from "../layout/index.ts";
+import { admitsAnswer, answersTakeKeys } from "../page/ask-card-guard.ts";
 import { askingWhy, stopAskingWhy } from "../page/ask-card-why.ts";
 import { frameTick } from "../shell/frame-tick.ts";
 import { pageOnDesk } from "../surfaces/outside/across.ts";
@@ -21,17 +22,20 @@ import { isNode, observeSize, windowOf } from "../surfaces/runtime/realm.ts";
 import { type FeedKeys, feedFocusActionId, feedNeedsActionId } from "./actions.ts";
 import type { FeedActed } from "./acts.ts";
 import type { FeedCast } from "./cast.ts";
+import { commandsFor } from "./commands.ts";
 import type { Entered, FeedView } from "./entering.ts";
 import type { FeedItems } from "./index.ts";
-import { FeedItemView } from "./item.tsx";
+import { commandFits, FeedItemView } from "./item.tsx";
 import {
   type AnswerKey,
   answeredByKey,
   answerKeysOf,
   type FeedForm,
+  feedCopy,
   feedLook,
   foldLabel,
   historyLine,
+  olderLine,
   spokenOf,
 } from "./look.ts";
 import { needsHim } from "./order.ts";
@@ -77,6 +81,7 @@ export interface FeedListProps {
 }
 
 export const feedFoldId = "kw-feed-fold";
+const feedMoreId = "kw-feed-more";
 
 export const nothingNeedsHim = "nothing on the feed needs you";
 
@@ -91,13 +96,25 @@ export function FeedList(props: FeedListProps) {
   const [clock, setClock] = createSignal(Date.now());
   const [polite, setPolite] = createSignal("");
   const [assertive, setAssertive] = createSignal("");
+  let waitAnnounced = false;
+  createEffect(() => {
+    if (!answersTakeKeys() || !waitAnnounced) return;
+    waitAnnounced = false;
+    setPolite((line) => (line === feedCopy.aMoment ? "" : line));
+  });
   const ticking = setInterval(() => setClock(Date.now()), feedLook.clockEveryMs);
   onCleanup(() => clearInterval(ticking));
 
   const fold = () => props.viewport?.fold ?? props.fold;
-  const history = () => (fold()?.open ? (props.viewport?.history ?? props.history ?? []) : []);
+  const [historyLimit, setHistoryLimit] = createSignal<number>(feedLook.historyPageSize);
+  const archive = () => (fold()?.open ? (props.viewport?.history ?? props.history ?? []) : []);
+  const history = createMemo(() =>
+    props.viewport ? archive() : archive().slice(0, historyLimit()),
+  );
+  const remaining = () => archive().length - history().length;
   const live = () => props.viewport?.live ?? props.items;
   const shown = createMemo(() => [...live(), ...history()]);
+  const commandOf = commandsFor(live, props.feed.readAsks);
   const byId = createMemo(() => new Map(shown().map((item) => [item.id, item] as const)));
   const allIds = createMemo(() => live().map((item) => item.id), [], { equals: sameIds });
   const historyIds = createMemo(() => history().map((item) => item.id), [], { equals: sameIds });
@@ -105,18 +122,17 @@ export function FeedList(props: FeedListProps) {
     ...(props.viewport?.fold?.open ? [] : allIds()),
     ...(fold() === undefined ? [] : [feedFoldId]),
     ...historyIds(),
+    ...(remaining() > 0 ? [feedMoreId] : []),
   ]);
   const active = (): boolean => props.keys?.active() === true;
   const placeOfCursor = createMemo<{ place: number } | undefined>((held) => {
     const at = walked().indexOf(cursor() ?? "");
     return at === -1 ? held : { place: at };
   });
-  const current = (): string | undefined => {
+  const current = createMemo(() => {
     const order = walked();
-    const at = cursor();
-    if (at !== undefined && order.includes(at)) return at;
     return order[Math.min(placeOfCursor()?.place ?? 0, order.length - 1)];
-  };
+  });
   const currentItem = (): FeedItem | undefined => byId().get(current() ?? "");
   createEffect(() => props.viewport?.cursor(active() ? current() : undefined));
 
@@ -197,12 +213,26 @@ export function FeedList(props: FeedListProps) {
     const from = { rect: onScreen(row), on: windowOf(row) };
     void acts.press(item, from).then(said);
   };
+  let answeredAt: { id: string; place: number } | undefined;
   const answer = (item: FeedItem, key: AnswerKey, by: "key" | "pointer"): void => {
     props.view.touched();
     if (key.gives === "back") {
       if (item.needs?.kind === "ask") stopAskingWhy(item.needs.callId);
       return;
     }
+    if (props.form === "row" && commandOf(item)) {
+      const row = rowOf(item.id);
+      if (!row?.hasAttribute("data-keys") || !commandFits(row)) return;
+    }
+    if (!admitsAnswer(by)) {
+      if (by === "key" && !waitAnnounced) {
+        waitAnnounced = true;
+        setPolite(feedCopy.aMoment);
+      }
+      return;
+    }
+    if (by === "key" && (key.gives.kind !== "ask" || key.gives.pick !== "deny" || key.gives.reason))
+      answeredAt = { id: item.id, place: live().findIndex((row) => row.id === item.id) };
     void acts.answer(item, key.gives, by).then((words) => {
       if (words !== undefined) props.say(words);
     });
@@ -219,7 +249,8 @@ export function FeedList(props: FeedListProps) {
     props.view.touched();
     void acts.undoTakeIn().then(said);
   };
-  const keysOf = (item: FeedItem): readonly AnswerKey[] => answerKeysOf(item, whyAsked(item));
+  const keysOf = (item: FeedItem): readonly AnswerKey[] =>
+    answerKeysOf(item, whyAsked(item), commandOf(item));
   const whyAsked = (item: FeedItem): boolean =>
     item.needs?.kind === "ask" && askingWhy(item.needs.callId);
   const isHistory = (id: string): boolean => historyIds().includes(id);
@@ -229,10 +260,27 @@ export function FeedList(props: FeedListProps) {
     undefined;
   const standOn = (id: string | undefined): void => {
     if (id === undefined) return;
+    answeredAt = undefined;
     setCursor(id);
-    const row = id === feedFoldId ? root?.querySelector<HTMLElement>(`#${feedFoldId}`) : rowOf(id);
+    const row =
+      id === feedFoldId || id === feedMoreId
+        ? root?.querySelector<HTMLElement>(`#${id}`)
+        : rowOf(id);
     row?.scrollIntoView?.({ block: "nearest" });
   };
+  createEffect(() => {
+    const rows = live();
+    if (!active()) {
+      answeredAt = undefined;
+      return;
+    }
+    if (!answeredAt) return;
+    const waiting = rows.filter(needsHim);
+    if (waiting.some((item) => item.id === answeredAt?.id)) return;
+    const next = waiting[Math.min(answeredAt.place, waiting.length - 1)];
+    answeredAt = undefined;
+    if (next) standOn(next.id);
+  });
   const step = (by: number): void => {
     const order = walked();
     const at = order.indexOf(current() ?? "");
@@ -253,8 +301,17 @@ export function FeedList(props: FeedListProps) {
     const by = viewport.pageSize ?? viewport.size;
     standOn(rows[Math.min(Math.max(0, at + by * direction), rows.length - 1)]);
   };
+  const showMore = (): void => {
+    const firstNew = historyIds().length;
+    setHistoryLimit((limit) => limit + feedLook.historyPageSize);
+    if (active()) standOn(historyIds()[firstNew]);
+  };
   const enter = (): void => {
     const at = current();
+    if (at === feedMoreId) {
+      showMore();
+      return;
+    }
     if (at === feedFoldId) {
       fold()?.onToggle();
       return;
@@ -304,7 +361,10 @@ export function FeedList(props: FeedListProps) {
     const item = currentItem();
     const answered =
       item === undefined || isHistory(item.id) ? undefined : answeredByKey(keysOf(item), event.key);
-    if (item !== undefined && answered !== undefined) return () => answer(item, answered, "key");
+    if (item !== undefined && answered !== undefined)
+      return () => {
+        if (!event.repeat) answer(item, answered, "key");
+      };
     return keyed[event.key];
   };
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -367,6 +427,7 @@ export function FeedList(props: FeedListProps) {
         {(held) => (
           <FeedItemView
             item={held()}
+            command={commandOf(held())}
             form={history ? "row" : props.form}
             who={props.cast.who(held().creature)}
             now={clock()}
@@ -435,15 +496,29 @@ export function FeedList(props: FeedListProps) {
               class="kw-feed-fold"
               role="option"
               aria-selected={active() && current() === feedFoldId}
-              aria-label={foldLabel(fold().count, fold().open)}
+              aria-label={foldLabel(fold().count, fold().open, remaining())}
               data-cursor={active() && current() === feedFoldId ? "" : undefined}
               onClick={() => fold().onToggle()}
             >
-              {historyLine(fold().count)}
+              {historyLine(fold().count, remaining())}
             </button>
           )}
         </Show>
         <For each={pastIds()}>{(id) => row(id, true)}</For>
+        <Show when={remaining() > 0}>
+          <button
+            type="button"
+            tabIndex={-1}
+            id={feedMoreId}
+            class="kw-feed-fold"
+            role="option"
+            aria-selected={active() && current() === feedMoreId}
+            data-cursor={active() && current() === feedMoreId ? "" : undefined}
+            onClick={showMore}
+          >
+            {olderLine(remaining())}
+          </button>
+        </Show>
       </div>
       <div ref={ghosts} class="kw-feed-ghosts" aria-hidden="true" />
       <p class="kw-feed-spoken" aria-live="polite">
@@ -457,7 +532,8 @@ export function FeedList(props: FeedListProps) {
 }
 
 export function optionIdOf(id: string): string {
-  return id === feedFoldId ? feedFoldId : `kw-feed-item-${id.replace(/[^\w-]/g, "_")}`;
+  if (id === feedFoldId || id === feedMoreId) return id;
+  return `kw-feed-item-${id.replace(/[^\w-]/g, "_")}`;
 }
 
 // Where the row rests on its page, whatever small move or give it is drawn in at this moment.

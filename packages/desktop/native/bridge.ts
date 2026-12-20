@@ -2,9 +2,10 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
 import type { FeedItem } from "@keywork-app/protocol";
+import { review } from "./asks.ts";
 import { townStage } from "./blocks.ts";
 import { presenter } from "./present.ts";
-import { sampleSnapshot } from "./sample.ts";
+import { busyCast, busySample, sampleCommand, sampleSnapshot } from "./sample.ts";
 import { feedFrame, type Snapshot, textFrame, workspaceSnapshot } from "./source.ts";
 import { makeTalk } from "./talk.ts";
 import { contactBook, townFrame } from "./town.ts";
@@ -15,6 +16,8 @@ export function session(
   folder: string | undefined,
   emit: (line: string) => void,
   attach = workspaceSnapshot,
+  makeStage = townStage,
+  busy = busySample,
 ) {
   let snapshot: Snapshot | undefined;
   let revision = 0;
@@ -31,20 +34,36 @@ export function session(
     if (!stage || rev !== String(revision) || !id || !/^\d{1,16}$/.test(id)) return;
     const paint = stage;
     let data = "";
+    const request = dimensions.map(Number);
     try {
-      data = await paint(dimensions.map(Number));
-    } catch {
-      // A rejected drawing must not disconnect the feed or the conversation.
+      data = await paint(request);
+    } catch (error) {
+      // A reader with the 17-field camera rejects the optional system palette.
+      if (
+        request.length === 22 &&
+        request[17] === 1 &&
+        request.slice(18).every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffffff) &&
+        error instanceof Error &&
+        error.message === "Invalid town camera"
+      )
+        data = await paint(request.slice(0, 17)).catch(() => "");
     }
     if (!disposed && stage === paint && rev === String(revision))
       emit(["blocks", rev, id, data].join("\t"));
   }
-  async function publishTown(current: number, items: readonly FeedItem[]) {
+  async function publishTown(current: number, items: readonly FeedItem[], refreshRoster = false) {
     stage = undefined;
-    const people = book ? await book.read().catch(() => []) : [];
+    const people = book ? await book.read(refreshRoster).catch(() => []) : [];
     if (!disposed && snapshot && current === revision) {
-      stage = townStage(people, snapshot);
-      emit(townFrame(current, people, items));
+      let roster = ["town", current, 0].join("\t");
+      try {
+        roster = townFrame(current, people, items);
+        stage = makeStage(people, snapshot);
+      } catch {
+        stage = async () => "";
+        emit("status\tTown unavailable   ·   F5 to retry");
+      }
+      emit(roster);
     }
   }
   function detach() {
@@ -69,6 +88,14 @@ export function session(
   function changed(next: Snapshot) {
     if (disposed || !snapshot) return;
     const old = snapshot.items;
+    if (active !== undefined) {
+      const requests = (items: readonly FeedItem[]) =>
+        items.slice(0, 500).filter((item) => item.state === "needs-you");
+      const before = requests(waiting?.items ?? old);
+      const after = requests(next.items);
+      if (before.length !== after.length || !after.every((item, i) => sameResult(item, before[i])))
+        emit(feedFrame(revision, after, "requests"));
+    }
     if (
       Math.min(old.length, 500) === Math.min(next.items.length, 500) &&
       next.items.slice(0, 500).every((entry, i) => sameResult(entry, old[i]))
@@ -99,13 +126,37 @@ export function session(
     const request = ++revision;
     detach();
     try {
-      const next = folder ? await attach(folder) : sampleSnapshot(request);
+      const next = folder ? await attach(folder) : sampleSnapshot(request, busy);
       if (disposed || request !== revision) return;
       const frame = feedFrame(request, next.items);
       snapshot = next;
       if (!folder || next.talk) {
-        book = contactBook(next.talk);
-        talk = makeTalk(next.talk, emit, book);
+        if (busy && !folder) {
+          const cast = busyCast();
+          const first = cast[0];
+          const pending = next.items.find((item) => item.needs?.kind === "ask");
+          if (!first || !pending) throw new Error("Missing sample request");
+          const sheet = review({
+            sessionId: first.conversation,
+            callId: "garden-check",
+            tool: "bash",
+            arguments: { command: sampleCommand },
+            askedAt: pending.at,
+          });
+          if (!sheet) throw new Error("Invalid sample request");
+          book = { read: async () => cast };
+          talk = makeTalk(undefined, emit, book, {
+            conversation: first.conversation,
+            sheet: `${sheet}\x1fOffline sample. No command will run.`,
+            settle() {
+              if (snapshot !== next || disposed) return;
+              changed({ ...next, items: next.items.filter((item) => item !== pending) });
+            },
+          });
+        } else {
+          book = contactBook(next.talk);
+          talk = makeTalk(next.talk, emit, book);
+        }
       }
       emit(frame);
       void publishTown(request, next.items);
@@ -113,10 +164,14 @@ export function session(
         "status\t" +
           (folder
             ? "Feed is read-only   ·   Ctrl+T opens Chat"
-            : "Offline sample   ·   F5 changes the invitation") +
+            : busy
+              ? "Offline sample   ·   F5 resets the day"
+              : "Offline sample   ·   F5 changes the invitation") +
           (next.items.length > 500 ? "   ·   First 500 items" : ""),
       );
-      stop = watch(next, changed, lost);
+      stop = watch(next, changed, lost, (roster) => {
+        if (snapshot) void publishTown(revision, snapshot.items, roster);
+      });
     } catch {
       if (disposed || request !== revision) return;
       lost();

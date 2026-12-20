@@ -55,14 +55,14 @@ describe("a creature turns the stead to what it shows", () => {
       steadPlaces: board,
     };
     const { container, act } = mountPane(steadPane.component, { kind: "stead" }, shell);
-    const side = (): string | null | undefined =>
-      container.querySelector(".kw-stead-side")?.textContent;
+    const side = () => container.querySelector<HTMLElement>(".kw-stead-block")?.dataset.side;
     const line = (): string | null | undefined =>
       container.querySelector(".kw-stead > .kw-ov-line")?.textContent;
     const later = (ms: number): void => void vi.setSystemTime(Date.now() + ms);
     await waitFor(() => expect(counted).toHaveLength(lot.length));
     later(keeperHoldMs);
     const front = side();
+    expect(front).toBe("front");
 
     expect(board.face(workshop, "wren")).toBeUndefined();
     expect(board.face(barn, "wren")).toBeDefined();

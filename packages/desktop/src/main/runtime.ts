@@ -92,11 +92,17 @@ export function startDesktop(profile: ProductProfile): void {
       sessionType: process.env.XDG_SESSION_TYPE,
       backdrop: keyworkNight.tokens.background,
       moverPath: moverPathFor({
+        packaged: app.isPackaged,
         platform: process.platform,
         resourcesPath: process.resourcesPath,
         said: process.env.KEYWORK_PANES_MOVER,
-        exists: existsSync,
+        exists: (path) => {
+          const found = existsSync(path);
+          if (!found && process.arch === "x64") faults.log("panes mover", `missing: ${path}`);
+          return found;
+        },
       }),
+      logMover: (reason) => faults.log("panes mover", reason),
       worksBehind: profile.worksBehind,
       stance: profile.worksBehind
         ? {
@@ -138,6 +144,7 @@ export function startDesktop(profile: ProductProfile): void {
       const userData = app.getPath("userData");
       const desktop = desktopShell({
         profile,
+        faults,
         workspaces,
         states: windowStateBook(
           join(userData, "windows.json"),
@@ -168,7 +175,9 @@ export function startDesktop(profile: ProductProfile): void {
         key.review();
       }
       const tray = trayMark(process.platform);
-      const foreground = startForegroundFeed(process.platform);
+      const foreground = startForegroundFeed(process.platform, (reason) =>
+        faults.log("foreground probe", reason),
+      );
       const signaling = {
         nodeFile: () => fileSeams.readText(join(homedir(), ".keywork", "node.json")),
         houseFile: () =>
@@ -189,6 +198,7 @@ export function startDesktop(profile: ProductProfile): void {
         inbound: inboundSignaling(signaling),
         onSharingChanged: sharingChanged,
         inputHelper: inputHelperPathFor({
+          packaged: app.isPackaged,
           platform: process.platform,
           resourcesPath: process.resourcesPath,
           said: process.env.KEYWORK_INPUT_HELPER,

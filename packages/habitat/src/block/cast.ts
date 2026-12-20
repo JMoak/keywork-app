@@ -1,4 +1,5 @@
 import { type Axes, axesOf, type Camera, cornerTurn, levelEye, raisedEye } from "./camera.ts";
+import { deliveryTick } from "./delivery.ts";
 import {
   type DrawUnit,
   depthOf,
@@ -8,6 +9,7 @@ import {
   type View,
 } from "./draw-list.ts";
 import { aspectSeen, type Heading, headingAlong, headingOf } from "./facing.ts";
+import { figureDensity, figurePixel } from "./figure-art.ts";
 import { critterOf, seenFrom } from "./figures.ts";
 import { middleOf, roadBetween, seatPoint } from "./green.ts";
 import {
@@ -27,6 +29,7 @@ import {
   type Stand,
   type Standing,
   sideAfter,
+  tickMs,
   type Walker,
 } from "./model.ts";
 import { type IndexedTexture, opaqueAt } from "./texture.ts";
@@ -44,15 +47,16 @@ export const spotStep = 2;
 export const inTheOpen = 0.9;
 export const tooTallToStandIn = 6;
 
-export function standingFor(world: BlockWorld, camera: Camera): Standing {
+export function standingFor(world: BlockWorld, camera: Camera, scale = figureDensity): Standing {
   if (world.cast.length === 0) return nobody;
   const rest = restNearest(camera);
-  const key = `${((Math.round(rest.angle / cornerTurn) % 8) + 8) % 8}|${rest.eye}`;
+  const step = figurePixel(scale) / scale;
+  const key = `${((Math.round(rest.angle / cornerTurn) % 8) + 8) % 8}|${rest.eye}|${step}`;
   const solved = solutions.get(world) ?? new Map<string, Standing>();
   solutions.set(world, solved);
   const known = solved.get(key);
-  if (known !== undefined) return known;
-  const fresh = standingSpots(world, rest);
+  if (known) return known;
+  const fresh = standingSpots(world, rest, step);
   solved.set(key, fresh);
   return fresh;
 }
@@ -64,11 +68,12 @@ export function restNearest(camera: Camera): Camera {
   };
 }
 
-export function standingSpots(world: BlockWorld, rest: Camera): Standing {
+export function standingSpots(world: BlockWorld, rest: Camera, step = 1 / figureDensity): Standing {
   const axes = axesOf(rest);
   const view = artView(world, axes);
   const town: BlockWorld = { ...world, walkers: [], cast: [] };
   const stage: Stage = {
+    step,
     axes,
     view,
     units: drawUnits(town, rest, view),
@@ -77,15 +82,21 @@ export function standingSpots(world: BlockWorld, rest: Camera): Standing {
     taken: new Uint8Array(view.width * view.height),
   };
   stage.units.forEach((unit, index) => {
-    for (const quad of unit.quads) if (quad.light !== undefined) stamp(stage, quad, index);
+    for (const quad of unit.quads)
+      if (quad.light !== undefined || unit.item !== undefined) stamp(stage, quad, index);
   });
   const spots = new Map<string, Stand>();
   const land = landOf(world);
-  for (const member of nearestFirst(world.cast, axes)) {
+  const members = nearestFirst(world.cast, axes);
+  if (world.street && !axes.k) {
+    const visiting = (m: CastMember) => Number(!samePlot(m.stands, m.home));
+    members.sort((a, b) => visiting(a) - visiting(b));
+  }
+  for (const member of members) {
     const spot = ontoTheLand(
       land,
       member,
-      axes,
+      stage,
       member.seat === undefined
         ? bestSpot(stage, world, member, land)
         : seatPoint(member.seat, axes),
@@ -107,6 +118,7 @@ export function shownShare(
   const view = artView(world, axes);
   const units = drawUnits({ ...world, walkers: [], cast: [] }, rest, view);
   const layer = (): Stage => ({
+    step: 1 / figureDensity,
     axes,
     view,
     units,
@@ -138,20 +150,37 @@ export function castItems(
   world: BlockWorld,
   standing: ReadonlyMap<string, FacedStand>,
   eye: Eye = squareOn,
+  now?: number,
+  tick = 0,
 ): Item[] {
   return world.cast.flatMap((member) => {
     const stand = standing.get(member.slug);
     if (stand === undefined) return [];
     const heading = stand.heading ?? headingAtRest(member, stand);
+    const cue = member.cue;
+    const pose =
+      stand.stride !== undefined
+        ? "walk-left"
+        : now !== undefined && cue && cue.from <= now && now < cue.until
+          ? cue.pose
+          : now !== undefined && cue?.putDown !== undefined && cue.putDown <= now && now < cue.from
+            ? "deliver"
+            : undefined;
     return [
       {
         what: "creature",
         x: stand.x,
         z: stand.z,
-        parts: seenFrom(member.parts, aspectSeen(heading, eye)).map((part, index) => {
+        parts: seenFrom(member.parts, aspectSeen(heading, eye), pose).map((part) => {
           if (!("sprite" in part)) return part;
-          const sprite = index === 0 ? stepping(part.sprite, stand.stride) : part.sprite;
-          return { sprite: { ...sprite, x: sprite.x + stand.x, z: sprite.z + stand.z } };
+          const sprite = part.sprite;
+          const phase =
+            pose === "deliver" && cue?.putDown !== undefined && now !== undefined
+              ? Math.floor((now - cue.putDown) / tickMs) + 8 - tick
+              : cue && pose === cue.pose && now !== undefined
+                ? Math.floor((now - cue.from) / tickMs) - tick
+                : sprite.phase;
+          return { sprite: { ...sprite, phase, x: sprite.x + stand.x, z: sprite.z + stand.z } };
         }),
         ramp: member.ramp,
         target: { kind: "creature", creature: member.slug },
@@ -184,7 +213,8 @@ export function aspectShown(
   const walker = world.walkers.find(
     ({ target }) => target?.kind === "creature" && target.creature === creature,
   );
-  const heading = walker === undefined ? undefined : walkerHeading(walker, tick);
+  const heading =
+    walker === undefined ? undefined : walkerHeading(walker, deliveryTick(walker, tick * tickMs));
   return heading === undefined ? undefined : aspectSeen(heading, eye);
 }
 
@@ -196,10 +226,7 @@ export function walkerParts(walker: Walker, eye: Eye, tick: number): readonly Pa
 export function walkerHeading(walker: Walker, tick: number): Heading | undefined {
   const total = pathLength(walker.path);
   if (total === 0) return undefined;
-  const lap = (tick * walker.pace + walker.phase) % (2 * total);
-  const homeward = lap > total;
-  const heading = headingOnPath(walker.path, homeward ? 2 * total - lap : lap);
-  return heading === undefined || !homeward ? heading : heading + Math.PI;
+  return headingOnPath(walker.path, Math.min(total, tick * walker.pace));
 }
 
 export function headingOnPath(path: readonly Point[], travelled: number): Heading | undefined {
@@ -286,6 +313,7 @@ export function pointAlong(path: readonly Point[], travelled: number): Point {
 }
 
 interface Stage {
+  readonly step: number;
   readonly axes: Axes;
   readonly view: View;
   readonly units: readonly DrawUnit[];
@@ -313,8 +341,8 @@ function artView(world: BlockWorld, axes: Axes): View {
   const room = 4 * halfCell;
   return {
     scale: 1,
-    width: Math.ceil(across + deep + room),
-    height: Math.ceil(height + slab + (across + deep) * axes.k + room),
+    width: Math.ceil(Math.max(across + deep, world.street?.width ?? 0) + room),
+    height: Math.ceil(height + slab + (across + deep) * axes.k + room + (world.street?.rise ?? 0)),
     depth: Math.max(across, deep),
     slab,
   };
@@ -332,16 +360,18 @@ function bestSpot(
   member: CastMember,
   land: ReadonlySet<string>,
 ): Point {
-  const spots = candidates(world, member, stage.axes, land);
-  let best = spots[0] ?? preferred(member, nearSides(stage.axes));
+  let best = preferred(member, nearSides(stage.axes));
   let most = -1;
-  for (const spot of spots) {
-    const share = shownAt(stage, member, spot);
-    if (share >= inTheOpen) return spot;
-    if (share > most) {
-      most = share;
-      best = spot;
+  for (const further of [false, true]) {
+    for (const spot of candidates(world, member, stage, land, further)) {
+      const share = shownAt(stage, member, spot);
+      if (share === 1) return spot;
+      if (share > most) {
+        most = share;
+        best = spot;
+      }
     }
+    if (most >= inTheOpen) break;
   }
   return best;
 }
@@ -349,29 +379,49 @@ function bestSpot(
 function candidates(
   world: BlockWorld,
   member: CastMember,
-  axes: Axes,
+  stage: Stage,
   land: ReadonlySet<string>,
+  further: boolean,
 ): Point[] {
+  const { axes } = stage;
   const sides = nearSides(axes);
   const { cell, ground } = member.stands;
   const centre = cellCenter(cell.cx, cell.cz);
-  const reach = halfCell;
+  const width = (bodyOf(member, axes, centre)?.texture.width ?? 0) * stage.step;
+  const extra = Math.max(0, Math.min(12, halfCell - Math.ceil(width / 2)));
+  const reach = further ? halfCell + extra : halfCell;
   const first = preferred(member, sides);
-  const spots: Point[] = [first];
+  const spots: Point[] = further ? [] : [first];
+  const near = [standOut, plotMargin, standOut + 5, standOut + 10];
+  const farSide = [
+    standOut + 12,
+    standOut + 16,
+    standOut + 20,
+    standOut + 24,
+    standOut + 28,
+    standOut + 32,
+    standOut + 36,
+  ];
   for (const side of sides) {
     for (let offset = -reach; offset <= reach; offset += spotStep) {
-      spots.push(
-        side === "pz" || side === "nz"
-          ? { x: centre.x + offset, z: along(ground, side, 0, standOut).z }
-          : { x: along(ground, side, 0, standOut).x, z: centre.z + offset },
-      );
+      const distances = further
+        ? Math.abs(offset) > halfCell
+          ? [...near, ...farSide]
+          : farSide
+        : near;
+      for (const distance of distances)
+        spots.push(
+          side === "pz" || side === "nz"
+            ? { x: centre.x + offset, z: along(ground, side, 0, distance).z }
+            : { x: along(ground, side, 0, distance).x, z: centre.z + offset },
+        );
     }
   }
   const blocked = builtOn(world, member);
   const far = (spot: Point): number => Math.abs(spot.x - first.x) + Math.abs(spot.z - first.z);
   return spots
     .filter((spot) => !blocked.some((built) => within(built, spot)))
-    .filter((spot) => drawnOnTheLand(land, member, spot, axes))
+    .filter((spot) => drawnOnTheLand(land, member, spot, stage))
     .sort((a, b) => far(a) - far(b));
 }
 
@@ -382,13 +432,14 @@ function landOf(world: BlockWorld): ReadonlySet<string> {
 function ontoTheLand(
   land: ReadonlySet<string>,
   member: CastMember,
-  axes: Axes,
+  stage: Stage,
   spot: Point,
 ): Point {
+  const { axes } = stage;
   for (let shift = 0; shift <= halfCell; shift += 1) {
     for (const way of shift === 0 ? [0] : [shift, -shift]) {
       const moved = { x: Math.round(spot.x + way * axes.c), z: Math.round(spot.z - way * axes.s) };
-      if (drawnOnTheLand(land, member, moved, axes)) return moved;
+      if (drawnOnTheLand(land, member, moved, stage)) return moved;
     }
   }
   return spot;
@@ -398,10 +449,14 @@ function drawnOnTheLand(
   land: ReadonlySet<string>,
   member: CastMember,
   spot: Point,
-  axes: Axes,
+  stage: Stage,
 ): boolean {
-  const { left, right } = breadthOf(member, spot, axes);
-  for (let column = left; column < right; column += 1) {
+  const { axes, step } = stage;
+  const span = breadthOf(member, spot, axes);
+  const left = Math.floor(span.left * step);
+  const right = Math.ceil(span.right * step);
+  const overhang = axes.k === 0 ? 0 : 3;
+  for (let column = left + overhang; column < right - overhang; column += 1) {
     const across = column + 0.5;
     const under = cellAt(spot.x + across * axes.c, spot.z - across * axes.s);
     if (!land.has(`${under.cx},${under.cz}`)) return false;
@@ -506,17 +561,17 @@ function eachTexel(
   spot: Point,
   visit: (at: number) => void,
 ): void {
-  const body = bodyOf(member, stage.axes);
+  const body = bodyOf(member, stage.axes, spot);
   if (body === undefined) return;
   const [x, y] = stage.point(spot.x, 0, spot.z);
-  const left = Math.round(x) + body.sprite.left;
-  const top = Math.round(y) + body.sprite.top;
+  const left = Math.round(x);
+  const top = Math.round(y);
   const { width, height } = stage.view;
   for (let v = 0; v < body.texture.height; v += 1) {
     for (let u = 0; u < body.texture.width; u += 1) {
       if (!opaqueAt(body.texture, u, v)) continue;
-      const px = left + u;
-      const py = top + v;
+      const px = left + Math.floor((body.sprite.left + u + 0.5) * stage.step);
+      const py = top + Math.floor((body.sprite.top + v + 0.5) * stage.step);
       visit(px < 0 || py < 0 || px >= width || py >= height ? -1 : py * width + px);
     }
   }
@@ -525,8 +580,9 @@ function eachTexel(
 function bodyOf(
   member: CastMember,
   eye: Eye,
+  spot: Point,
 ): { readonly sprite: Sprite; readonly texture: IndexedTexture } | undefined {
-  const [first] = seenFrom(member.parts, aspectSeen(headingAtRest(member), eye));
+  const [first] = seenFrom(member.parts, aspectSeen(headingAtRest(member, spot), eye));
   if (first === undefined || !("sprite" in first)) return undefined;
   const texture = first.sprite.frames[0];
   return texture === undefined ? undefined : { sprite: first.sprite, texture };
@@ -555,14 +611,6 @@ function stamp(stage: Stage, quad: DrawUnit["quads"][number], index: number): vo
       stage.cover[py * width + px] = index;
     }
   }
-}
-
-function stepping(sprite: Sprite, stride: number | undefined): Sprite {
-  if (stride === undefined || sprite.frames.length < 2) return sprite;
-  const frame = sprite.frames[Math.abs(Math.floor(stride)) % sprite.frames.length];
-  return frame === undefined
-    ? sprite
-    : { ...sprite, frames: [frame], sequence: [], rest: undefined };
 }
 
 function ringAround(home: Footprint): Ring {

@@ -2,10 +2,10 @@ import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useProductProfile } from "../chrome/product.ts";
 import { themeName } from "../chrome/root-attributes.ts";
-import { createTileFillStep, stampGlyph } from "../chrome/stamp.ts";
 import { relativeAge } from "../chrome/telemetry.ts";
 import { describeFailure, type HostPort, type WorkspaceFailure } from "../host/port.ts";
 import { ModelSetup } from "../model-setup/index.tsx";
+import { OpeningNote } from "../page/opening-note.tsx";
 import {
   notOpenedLine,
   OpenFailure,
@@ -185,7 +185,9 @@ export function OpenScreen(props: OpenScreenProps) {
             )}
           </Show>
         </Show>
-        <Show when={props.opening}>{(path) => <OpeningNote path={path()} />}</Show>
+        <Show when={props.opening}>
+          {(path) => <OpeningNote line={startingLine(path(), profile)} />}
+        </Show>
         <Show when={!setup() && props.failure}>
           {(failure) => (
             <section class="kw-open-workspaces" aria-label={notOpenedLine(failure().path)}>
@@ -229,31 +231,4 @@ function TypedWorkspace(props: { onOpen: (path: string) => void }) {
       />
     </form>
   );
-}
-
-function OpeningNote(props: { path: string }) {
-  const profile = useProductProfile();
-  const step = createTileFillStep(() => true);
-  const waited = createWaitedSeconds();
-  return (
-    <p class="kw-open-note">
-      <span class="kw-open-stamp" aria-hidden="true">
-        {stampGlyph("working", step())}
-      </span>
-      {startingLine(props.path, profile)}
-      <Show when={waited() >= patientAfterSeconds}>
-        <span class="kw-open-waited">· {waited()}s</span>
-      </Show>
-    </p>
-  );
-}
-
-const patientAfterSeconds = 3;
-
-function createWaitedSeconds(): () => number {
-  const started = Date.now();
-  const [seconds, setSeconds] = createSignal(0);
-  const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
-  onCleanup(() => clearInterval(timer));
-  return seconds;
 }

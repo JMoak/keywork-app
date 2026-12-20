@@ -1,3 +1,12 @@
+.kw-workspace[data-front="ground"]:has(.kw-hatch) .kw-slot:not([data-seat="ground"]),
+.kw-workspace[data-front="ground"]:has(.kw-hatch) .kw-hub-tabs,
+.kw-workspace[data-front="ground"]:has(.kw-hatch) .kw-feed-column,
+.kw-workspace[data-front="ground"]:has(.kw-hatch) .kw-ground-rows,
+.kw-stead[data-ground]:has(> .kw-hatch) > .kw-ov-line,
+.kw-stead:has(> .kw-hatch) > .kw-town-hand {
+  display: none;
+}
+
 .kw-stead:has(> .kw-hatch) {
   position: relative;
   overflow: hidden;
@@ -189,6 +198,26 @@ p.kw-hatch-name {
   color: var(--kw-error);
 }
 
+.kw-hatch-words:has(.kw-hatch-details) {
+  bottom: 0.5rem;
+  align-content: start;
+  overflow-y: auto;
+}
+
+.kw-hatch-details {
+  max-width: min(100%, 80ch);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.kw-hatch-details summary {
+  cursor: pointer;
+}
+
+.kw-hatch-details summary:focus-visible {
+  outline: 1px solid var(--kw-border-focus);
+}
+
 .kw-hatch-line[data-tone="made"] {
   color: var(--kw-text);
 }
@@ -310,7 +339,7 @@ p.kw-hatch-name {
   margin-top: 0.15rem;
 }
 
-.kw-hatch-keys .kw-key-act:focus {
+.kw-hatch-keys .kw-key-act[tabindex="-1"]:focus {
   outline: none;
 }
 

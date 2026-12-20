@@ -443,7 +443,7 @@ export interface FakeHelperPipes extends HelperPipes {
 
 export function fakeHelperPipes(): FakeHelperPipes {
   const hearing: Array<(line: string) => void> = [];
-  const watchingForTheEnd: Array<() => void> = [];
+  const watchingForTheEnd: Array<(reason: string) => void> = [];
   const pipes: FakeHelperPipes = {
     written: [],
     killed: false,
@@ -461,7 +461,7 @@ export function fakeHelperPipes(): FakeHelperPipes {
       for (const listener of [...hearing]) listener(line);
     },
     ends: () => {
-      for (const listener of [...watchingForTheEnd]) listener();
+      for (const listener of [...watchingForTheEnd]) listener("its process ended");
     },
   };
   return pipes;

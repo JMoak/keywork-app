@@ -114,7 +114,7 @@ export function nativeFeedFrame(
     const archived = fold?.open === true;
     const controls = !archived && !needsHim(item);
     const undo = controls && undoable === item.id;
-    const width = undo ? 298 : controls ? 380 : 532;
+    const width = undo ? 278 : controls ? 360 : 532;
     drawRow(
       picture,
       item,
@@ -268,7 +268,7 @@ function exploreKeys(
       : "F6  Focus feed    ↑ ↓  Move    /  Find";
   const hint = [explorer.workspace && hasResult(current) ? "Enter  Preview" : "Enter  Inspect"];
   if (!fold?.open && !needsHim(current)) {
-    hint.push(current.quietedAt ? "Q  Unquiet" : "Q  Quiet", "X  File");
+    hint.push(current.quietedAt ? "Q  Unquiet" : "Q  Quiet", "X  Put away");
     if (undoable === current.id) hint.push("U  Undo");
   }
   return hint.join("    ");
@@ -418,10 +418,10 @@ function drawTools(
     hit(x, top, width, 37, token);
     tools.set(token, { id: item.id, action });
   };
-  if (undo) button(316, 77, 13, "undoTakeIn", "U  Undo");
-  if (item.quietedAt === null) button(397, 81, 7 + index, "quiet", "Quiet");
-  else button(397, 81, 7 + index, "unquiet", "Unquiet");
-  button(482, 58, 10 + index, "putAway", "File");
+  if (undo) button(296, 77, 13, "undoTakeIn", "U  Undo");
+  if (item.quietedAt === null) button(377, 81, 7 + index, "quiet", "Quiet");
+  else button(377, 81, 7 + index, "unquiet", "Unquiet");
+  button(462, 78, 10 + index, "putAway", "Put away");
 }
 
 function actionOf(item: FeedItem, selected: boolean, archived: boolean): string {
@@ -449,7 +449,7 @@ function keysFor(
       keys.push(thingsOut(current) ? "Enter  Toggle" : "Enter  Open");
     if (!fold?.open) {
       keys.push(current.quietedAt === null ? "Q  Quiet" : "Q  Unquiet");
-      keys.push("X  File");
+      keys.push("X  Put away");
       if (current.id === undoable) keys.push("U  Undo");
     }
   }

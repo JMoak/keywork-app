@@ -1,6 +1,7 @@
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { For } from "solid-js";
 import { chordLabel } from "../keys/chord.ts";
+import { KeyHint } from "./key-act.tsx";
 import { useProductProfile } from "./product.ts";
 import "./first-run.css";
 
@@ -33,7 +34,9 @@ export function FirstRun(props: { keys: KeyChords }) {
       <For each={firstRunLessons(props.keys, profile)}>
         {(lesson) => (
           <div class="kw-first-run-row">
-            <dt class="kw-first-run-chord">{lesson.chord}</dt>
+            <dt class="kw-first-run-chord">
+              <KeyHint>{lesson.chord}</KeyHint>
+            </dt>
             <dd class="kw-first-run-does">{lesson.does}</dd>
           </div>
         )}

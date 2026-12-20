@@ -1,5 +1,13 @@
-import { type Axes, axesOf, type Camera } from "./camera.ts";
+import { type Axes, axesOf, betweenStops, type Camera } from "./camera.ts";
+import { carriersAt } from "./carrier.ts";
 import { castItems, standingFor, walkerParts } from "./cast.ts";
+import { deliveriesAt, deliveryTick } from "./delivery.ts";
+import { figureMatrix, figurePixel } from "./figure-art.ts";
+import { gridOffset, panToFocus, rasterView, sideMargin, townFit, wholeScale } from "./grid.ts";
+import { crossingMs } from "./handoffs.ts";
+import { elevation, stagger, streetOf } from "./kits/sketch/street.ts";
+import { machinePoint } from "./map/front.ts";
+import { type Caption, captionQuads, type Detail, islandLine } from "./meanings.ts";
 import {
   type BlockWorld,
   type Box,
@@ -7,11 +15,13 @@ import {
   type CrownPart,
   cellAt,
   cellKey,
+  cellPitch,
   type FaceKey,
   type FacePaint,
   frontOnGrid,
   type Grid,
   type Item,
+  movedPart,
   type Part,
   type Point,
   type QuadPaint,
@@ -24,7 +34,12 @@ import {
   type Walker,
   type WorldBounds,
 } from "./model.ts";
+import type { PlaceRects } from "./places.ts";
 import { seenThrough } from "./seen-through.ts";
+import { streetProjectors } from "./street-cast.ts";
+import { type IndexedTexture, paintTexture, textureMemo } from "./texture.ts";
+
+const windDuringActivity = true;
 
 export type Affine = readonly [number, number, number, number, number, number];
 
@@ -35,6 +50,11 @@ export interface Hit {
 }
 
 export interface Quad {
+  caption?: Caption;
+  readonly detail?: Detail;
+  readonly figure?: true;
+  readonly visible?: IndexedTexture;
+  readonly halo?: number;
   readonly matrix: Affine;
   readonly width: number;
   readonly height: number;
@@ -47,6 +67,8 @@ export interface Quad {
 }
 
 export interface View {
+  readonly step?: number | undefined;
+  readonly pan?: ArtOffset | undefined;
   readonly scale: number;
   readonly width: number;
   readonly height: number;
@@ -64,6 +86,9 @@ export interface ArtOffset {
 }
 
 export interface Framing {
+  readonly step?: number | undefined;
+  readonly pan?: ArtOffset | undefined;
+  readonly orbit?: boolean;
   readonly tight?: number | undefined;
   readonly slab?: number | undefined;
   readonly corners?: boolean | undefined;
@@ -72,7 +97,7 @@ export interface Framing {
   readonly offset?: ArtOffset | undefined;
 }
 
-export const townMargin = 10;
+export const townMargin = 6;
 
 export interface Pivot {
   readonly x: number;
@@ -81,6 +106,7 @@ export interface Pivot {
 }
 
 export interface DrawList {
+  readonly beyond?: PlaceRects;
   readonly view: View;
   readonly pivot: Pivot;
   readonly quads: readonly Quad[];
@@ -105,15 +131,31 @@ export function viewOf(
   eye: number,
   framing: Framing = {},
 ): View {
-  const { width, height, depth, slab } = townExtent(world, eye, framing);
-  const fits = Math.floor(Math.min(deviceWidth / width, deviceHeight / height));
-  const scale = Math.max(1, framing.scale ?? fits);
-  const corners = framing.corners === true;
-  const offset = framing.offset;
-  return { scale, width: deviceWidth, height: deviceHeight, depth, slab, corners, offset };
+  const extent = townExtent(world, eye, framing);
+  const { depth, slab } = extent;
+  const { scale, pan } =
+    framing.scale === undefined
+      ? townFit(extent, deviceWidth, deviceHeight)
+      : { scale: wholeScale(framing.scale, extent.hasFigures), pan: framing.pan };
+  const corners = framing.orbit || framing.corners === true;
+  const offset = framing.offset && gridOffset(framing.offset, scale);
+  return {
+    scale,
+    width: deviceWidth,
+    height: deviceHeight,
+    depth,
+    slab,
+    corners,
+    offset,
+    pan,
+    step: framing.step,
+  };
 }
 
 export interface TownExtent {
+  readonly hasFigures?: boolean;
+  readonly sideMargin?: number;
+  readonly street?: boolean;
   readonly width: number;
   readonly height: number;
   readonly depth: number;
@@ -124,17 +166,45 @@ export interface TownExtent {
 // The device pixels the whole town takes at one pixel per art unit, its margins included, and how
 // tall it stands from its highest point to the foot of its slab.
 export function townExtent(world: BlockWorld, eye: number, framing: Framing = {}): TownExtent {
+  const hasFigures = world.cast.length > 0 || world.walkers.length > 0;
+  if (world.mapFront) {
+    const { width, above, below } = world.mapFront;
+    return {
+      hasFigures,
+      width,
+      height: above + below,
+      depth: width,
+      slab: below,
+      tall: above + below,
+      sideMargin: 0,
+    };
+  }
   const { minX, maxX, minZ, maxZ, slab } = world.bounds;
   const across = maxX - minX;
   const deep = maxZ - minZ;
   const tight = framing.tight;
-  const wide = tight === undefined ? Math.max(across, deep) : tight % 2 === 0 ? across : deep;
-  const depth = tight === undefined ? Math.max(across, deep) : tight % 2 === 0 ? deep : across;
-  const floor = framing.slab ?? slab;
-  const corners = framing.corners === true;
-  const tall = riseOf(world.bounds, depth, eye, corners) + floor + (depth / 2) * eye;
+  const street = eye === 0 ? world.street : undefined;
+  const diameter = street?.width ?? Math.hypot(across, deep);
+  const face = tight === undefined ? Math.max(across, deep) : tight % 2 === 0 ? across : deep;
+  const side = tight === undefined ? Math.max(across, deep) : tight % 2 === 0 ? deep : across;
+  const wide = framing.orbit || street ? diameter : face;
+  const depth = framing.orbit ? diameter : side;
+  const floor = framing.slab ?? street?.depth ?? slab;
+  const corners = framing.orbit || framing.corners === true;
+  const tall =
+    (street?.rise ?? 0) + riseOf(world.bounds, depth, eye, corners) + floor + (depth / 2) * eye;
   const margin = framing.margin ?? townMargin;
-  return { width: wide + 12, height: tall + margin, depth, slab: floor, tall };
+  const sides = framing.orbit ? sideMargin : 2 * sideMargin;
+  return {
+    hasFigures,
+    street: !!street,
+    width: wide + sides,
+    sideMargin: sides,
+    height: tall + margin,
+    depth,
+    slab: floor,
+    tall,
+  };
 }
 
 export function riseOf(bounds: WorldBounds, depth: number, eye: number, corners = false): number {
@@ -147,13 +217,27 @@ export function riseOf(bounds: WorldBounds, depth: number, eye: number, corners 
 }
 
 export function pivotOf(world: BlockWorld, camera: Camera, view: View): Pivot {
+  if (world.mapFront) {
+    const { above, below } = world.mapFront;
+    return {
+      x: Math.round(view.width / view.scale / 2 + (view.offset?.x ?? 0)),
+      y: Math.round(view.height / view.scale / 2 + (above - below) / 2 + (view.offset?.y ?? 0)),
+      rest: true,
+    };
+  }
   const { c, s, k } = axesOf(camera);
   const rest = (c === 0 || s === 0) && (k === 0 || k === 0.5);
-  const top = -riseOf(world.bounds, view.depth, k, view.corners);
+  const top =
+    -riseOf(world.bounds, view.depth, k, view.corners) - (k === 0 ? (world.street?.rise ?? 0) : 0);
   const bottom = view.slab + (view.depth / 2) * k;
   const x = view.width / view.scale / 2 + (view.offset?.x ?? 0);
   const y = view.height / view.scale / 2 - (top + bottom) / 2 + (view.offset?.y ?? 0);
-  return rest ? { x: Math.round(x), y: Math.round(y), rest } : { x, y, rest };
+  const snap = rest || (k === 0 && world.street !== undefined);
+  if (!snap) return { x, y, rest };
+  const origin = view.offset
+    ? gridOffset({ x, y }, view.scale)
+    : { x: Math.round(x), y: Math.round(y) };
+  return { ...origin, rest };
 }
 
 export function drawList(
@@ -164,8 +248,25 @@ export function drawList(
   haze = 0,
   staging: Staging = {},
 ): DrawList {
-  const pivot = pivotOf(world, camera, view);
-  const quads = drawUnits(world, camera, view, tick, haze, staging).flatMap((unit) => unit.quads);
+  world = deliveriesAt(world, staging.now);
+  const raster = rasterView(view);
+  const pivot = pivotOf(world, camera, raster);
+  const units = drawUnits(world, camera, raster, tick, haze, staging);
+  const quads = units.flatMap((unit) => unit.quads);
+  const list = panToFocus(
+    listOf(quads, raster, pivot),
+    staging.focus,
+    units,
+    world.street && !betweenStops(camera)
+      ? camera.eye === 0
+        ? world.street.width
+        : raster.depth
+      : undefined,
+  );
+  return raster === view ? list : { ...list, view };
+}
+
+export function listOf(quads: Quad[], view: View, pivot: Pivot): DrawList {
   return { view, pivot, quads, atRest: pivot.rest };
 }
 
@@ -177,46 +278,159 @@ export function drawUnits(
   haze = 0,
   staging: Staging = {},
 ): DrawUnit[] {
+  if (world.mapFront)
+    return mapUnits(world.mapFront, pivotOf(world, camera, view), view, tick, haze);
   const axes = axesOf(camera);
   const point = projectorOf(world, camera, view);
   const cells = cellOrder(world.cells, axes);
-  const standing = staging.standing ?? standingFor(world, camera);
+  const windTick = windDuringActivity && tick && moves(world, staging.now) ? tick : 0;
+  const pivot = pivotOf(world, camera, view);
+  const street = streetOf(world, pivot, axes, view.slab);
+  const standing = staging.standing ?? standingFor(world, camera, view.scale);
   const moving = byCell(world, [
-    ...walkersNow(world, axes, tick),
-    ...castItems(world, standing, axes).map((item) => ({
+    ...walkersNow(world, axes, staging.now ?? 0),
+    ...castItems(world, standing, axes, staging.now, tick).map((item) => ({
       item,
       tries: [item, ...beside(item, axes)],
     })),
   ]);
+  const places = streetProjectors(world, moving, standing, point, pivot, view, street?.width);
   const farthest = Math.max(...cells.map((cell) => cellDepth(cell, axes)));
+  const turning = betweenStops(camera);
+  const kerb = (farthest + 1) * cellPitch;
   const units = cells.flatMap((cell): DrawUnit[] => {
-    const hazed = Math.min(1, (farthest - cellDepth(cell, axes)) / hazeReach) * haze;
+    const share = Math.min(1, (farthest - cellDepth(cell, axes)) / hazeReach);
+    const hazed = (turning ? Math.round(share * 16) / 16 : share) * haze * (street ? 0.36 : 1);
     const ground: Quad[] = [];
-    for (const box of cell.ground) {
-      pushBox(ground, point, axes, box, cell.fog, hazed, undefined, undefined);
+    if (street && cell === cells[0]) ground.push(street);
+    for (const box of street ? [] : cell.ground) {
+      pushBox(
+        ground,
+        point,
+        axes,
+        world.illumination?.surfaces.get(box) ?? box,
+        cell.fog,
+        hazed,
+        undefined,
+        undefined,
+      );
     }
+    captionQuads(ground, world.words, cell);
     const items = itemOrder([...cell.items, ...(moving.get(cell) ?? [])], axes);
+    if (world.illumination?.night === false) {
+      for (const item of items) {
+        const shadow = castShadow(item, places.get(item) ?? point, axes, !!street, view.scale);
+        if (shadow) ground.push(shadow);
+      }
+    }
     return [
-      { cell, item: undefined, quads: ground },
+      {
+        cell:
+          street && cell === cells[0] ? { ...cell, ground: cells.flatMap((c) => c.ground) } : cell,
+        item: undefined,
+        quads: ground,
+      },
       ...items.map((item) => {
         const quads: Quad[] = [];
+        const drop = street ? lane(item) : 0;
+        const project = places.get(item) ?? point;
+        const here: Projector = drop ? (x, y, z) => project(x, y - drop, z) : project;
         for (const part of item.parts) {
-          pushPart(quads, point, axes, part, item, cell.fog, hazed, tick);
+          const lit = "box" in part && world.illumination?.surfaces.get(part.box);
+          pushPart(
+            quads,
+            here,
+            axes,
+            lit ? { box: lit } : part,
+            item,
+            cell.fog,
+            hazed,
+            tick,
+            view.scale,
+            windTick,
+          );
         }
         for (const crowned of crownOrder(item.crown ?? [], axes)) {
-          pushPart(quads, point, axes, crowned.part, item, cell.fog, hazed, tick);
+          pushPart(
+            quads,
+            here,
+            axes,
+            crowned.part,
+            item,
+            cell.fog,
+            hazed,
+            tick,
+            view.scale,
+            windTick,
+          );
         }
-        return { cell, item, quads };
+        captionQuads(quads, world.words, cell, item);
+        if (!drop) return { cell, item, quads };
+        const advance = kerb + drop - depthOf(item, axes);
+        const parts = item.parts.map((part) =>
+          movedPart(part, advance * axes.s, advance * axes.c, -drop),
+        );
+        return { cell, item: { ...item, parts }, quads };
       }),
     ];
   });
+  if (street) units.sort((a, b) => lane(a.item) - lane(b.item));
+  if (staging.now !== undefined && world.transfers?.length && cells[0]) {
+    const quads = carriersAt(world, staging.now, point, street ? pivot.x : undefined, view.scale);
+    if (quads.length) units.push({ cell: cells[0], item: undefined, quads });
+  }
   const lifted = staging.lifts === undefined ? units : raised(units, staging.lifts);
-  return [...lifted, ...seenThrough(lifted)];
+  return seenThrough(lifted);
+}
+
+function mapUnits(
+  map: NonNullable<BlockWorld["mapFront"]>,
+  pivot: Pivot,
+  view: View,
+  tick: number,
+  haze: number,
+): DrawUnit[] {
+  const front = { angle: 0, eye: 0 };
+  const axes = axesOf(front);
+  const islands = map.islands.map(({ x, y, parts, cell, land }) => {
+    const quads: Quad[] = [];
+    const item = { what: "island", x: 0, z: 0, parts };
+    const point: Projector = (u, v) => [pivot.x + x + u, pivot.y + y - v];
+    for (const part of parts) {
+      const start = quads.length;
+      pushPart(quads, point, axes, part, item, cell.fog, 0, tick, view.scale);
+      for (const quad of quads.slice(start))
+        quad.caption = { line: islandLine(land, part === parts[0]) };
+    }
+    return { cell, item, quads };
+  });
+  const home = deliveriesAt(map.home);
+  const homeView = { ...view, slab: home.street?.depth ?? home.bounds.slab };
+  const origin = pivotOf(home, front, homeView);
+  const offset = { x: view.offset?.x ?? 0, y: (view.offset?.y ?? 0) + pivot.y - origin.y };
+  const town = drawUnits(home, front, { ...homeView, offset }, tick, haze).filter(
+    (u) => !u.item?.what.endsWith("sign"),
+  );
+  if (map.local) {
+    const line = islandLine(map.local, false);
+    for (const unit of town) {
+      if (unit.item) continue;
+      for (const quad of unit.quads) if (quad.caption) quad.caption = { ...quad.caption, line };
+    }
+  }
+  return [...islands, ...town];
 }
 
 export function projectorOf(world: BlockWorld, camera: Camera, view: View): Projector {
   const axes = axesOf(camera);
   const pivot = pivotOf(world, camera, view);
+  if (world.mapFront) {
+    const map = world.mapFront;
+    return (x, y, z) => {
+      const island = machinePoint(map, x, z);
+      return [pivot.x + (island?.x ?? 0), pivot.y + (island?.y ?? 0) - y];
+    };
+  }
   const center = {
     x: (world.bounds.minX + world.bounds.maxX) / 2,
     z: (world.bounds.minZ + world.bounds.maxZ) / 2,
@@ -225,8 +439,11 @@ export function projectorOf(world: BlockWorld, camera: Camera, view: View): Proj
     const dx = x - center.x;
     const dz = z - center.z;
     return [
-      pivot.x + dx * axes.c - dz * axes.s,
-      pivot.y - y + (dx * axes.s + dz * axes.c) * axes.k,
+      pivot.x + dx * axes.c - dz * axes.s + (world.street ? stagger(world.street, x, z, axes) : 0),
+      pivot.y -
+        y -
+        (world.street && !axes.k ? elevation(world.street, z) : 0) +
+        (dx * axes.s + dz * axes.c) * axes.k,
     ];
   };
 }
@@ -252,8 +469,7 @@ export function walkerAt(walker: Walker, tick: number): Point {
   });
   const total = legs.reduce((sum, leg) => sum + leg, 0);
   if (total === 0) return walker.path[0] ?? { x: 0, z: 0 };
-  let travelled = (tick * walker.pace + walker.phase) % (2 * total);
-  if (travelled > total) travelled = 2 * total - travelled;
+  let travelled = Math.max(0, Math.min(total, tick * walker.pace));
   let leg = 0;
   while (leg < legs.length - 1 && travelled > (legs[leg] ?? 0)) {
     travelled -= legs[leg] ?? 0;
@@ -276,17 +492,97 @@ export function frameIndex(sprite: Sprite, tick: number): number {
   return sprite.sequence[(((tick + sprite.phase) % length) + length) % length] ?? 0;
 }
 
-export function moves(world: BlockWorld): boolean {
-  if (world.walkers.length > 0) return true;
-  const animated = (part: Part): boolean => "sprite" in part && part.sprite.sequence.length > 1;
-  return (
-    world.cast.some((member) => member.parts.some(animated)) ||
-    world.cells.some((cell) =>
-      cell.items.some((item) =>
-        [...item.parts, ...(item.crown ?? []).map((crowned) => crowned.part)].some(animated),
-      ),
+export function moves(world: BlockWorld, now?: number): boolean {
+  if (now !== undefined && world.transfers?.some((t) => t.sent <= now && now < t.sent + crossingMs))
+    return true;
+  world = deliveriesAt(world, now);
+  if (world.walkers.length > 0 && !world.mapFront) return true;
+  const animated = (part: Part): boolean => "sprite" in part && part.sprite.ambient === true;
+  if (world.mapFront)
+    return moves(world.mapFront.home) || world.mapFront.islands.some((i) => i.parts.some(animated));
+  const stirring = (part: Part): boolean => "sprite" in part && part.sprite.sequence.length > 1;
+  if (
+    world.cast.some(
+      ({ parts, cue }) =>
+        parts.some(stirring) ||
+        (cue && now !== undefined && (cue.putDown ?? cue.from) <= now && now < cue.until),
     )
+  )
+    return true;
+  return world.cells.some((cell) =>
+    cell.items.some(
+      (item) => item.parts.some(animated) || item.crown?.some((c) => animated(c.part)),
+    ),
   );
+}
+
+const shadows = textureMemo(128);
+
+function castShadow(
+  item: Item,
+  point: Projector,
+  axes: Axes,
+  street: boolean,
+  scale: number,
+): Quad | undefined {
+  const kind = item.what;
+  const lamp = kind === "road-lamp",
+    creature = kind === "creature",
+    tree = kind === "tree";
+  const foundations = item.parts.flatMap((part) =>
+    "box" in part && part.box.y0 === 0 ? [part.box] : [],
+  );
+  if (!lamp && !creature && !tree && !foundations.length) return;
+  const [x, y] = point(item.x, 0, item.z);
+  const width = lamp
+    ? 4
+    : tree
+      ? 12
+      : creature
+        ? Math.max(
+            8,
+            ...item.parts.map((part) =>
+              "sprite" in part
+                ? (((part.sprite.frames[0]?.width ?? 0) * figurePixel(scale)) / scale) * 0.69
+                : 0,
+            ),
+          )
+        : Math.max(
+            ...foundations.map(
+              (box) => Math.abs(axes.c) * (box.x1 - box.x0) + Math.abs(axes.s) * (box.z1 - box.z0),
+            ),
+          );
+  const w = Math.round(width);
+  const h = creature ? 2 : lamp ? 3 : 4;
+  const drift = lamp ? 3 : creature ? 2 : tree ? 2 : 3;
+  const texture = shadows(`${w}:${h}:${drift}`, () =>
+    paintTexture(w + h * drift, h, (b) => {
+      for (let v = 0; v < h; v++) {
+        const inset = v === h - 1 ? 1 : 0;
+        b.rect(v * drift + inset, v, w - 2 * inset, 1, "castShadow");
+      }
+    }),
+  );
+  const foot = street
+    ? lane(item)
+    : axes.k * Math.max(0, ...foundations.map((box) => (box.z1 - box.z0) * 0.4));
+  return {
+    matrix: [1, 0, 0, 1, Math.round(x - width / 2 + 1), Math.round(y + foot)],
+    width: texture.width,
+    height: h,
+    paint: { texture },
+    ramp: undefined,
+    light: undefined,
+    fog: 0,
+    haze: 0,
+    hit: undefined,
+  };
+}
+
+function lane(item: Item | undefined): number {
+  if (item?.what === "creature") return 5;
+  if (item?.what === "road-lamp") return 2;
+  return 0;
 }
 
 const edge = 1e-4;
@@ -304,8 +600,9 @@ interface Placed {
   readonly tries: readonly Point[];
 }
 
-function walkersNow(world: BlockWorld, axes: Axes, tick: number): Placed[] {
+function walkersNow(world: BlockWorld, axes: Axes, now: number): Placed[] {
   return world.walkers.map((walker) => {
+    const tick = deliveryTick(walker, now);
     const at = walkerAt(walker, tick);
     const item: Item = {
       what: walker.what,
@@ -365,17 +662,29 @@ function pushPart(
   fog: number,
   haze: number,
   tick: number,
+  scale: number,
+  windTick = 0,
 ): void {
   if ("box" in part) {
     pushBox(quads, point, axes, part.box, fog, haze, part.box.ramp ?? item.ramp, item.target);
     return;
   }
   const sprite = part.sprite;
-  const texture = sprite.frames[frameIndex(sprite, tick)];
+  const texture =
+    sprite.frames[
+      frameIndex(
+        sprite,
+        sprite.wind ? windTick : sprite.ambient || item.what === "creature" ? tick : 0,
+      )
+    ];
   if (texture === undefined) return;
   const [x, y] = point(sprite.x, sprite.y, sprite.z);
   quads.push({
-    matrix: [1, 0, 0, 1, Math.round(x) + sprite.left, Math.round(y) + sprite.top],
+    ...(item.what === "creature" ? { figure: true as const } : {}),
+    matrix:
+      item.what === "creature"
+        ? figureMatrix(x, y, sprite.left, sprite.top, scale)
+        : [1, 0, 0, 1, Math.round(x) + sprite.left, Math.round(y) + sprite.top],
     width: texture.width,
     height: texture.height,
     paint: { texture },
@@ -383,6 +692,8 @@ function pushPart(
     light: undefined,
     fog,
     haze: 0,
+    ...(sprite.halo ? { halo: sprite.halo } : {}),
+    ...(sprite.detail ? { detail: sprite.detail } : sprite.wind ? { detail: "flag" as const } : {}),
     hit: spriteHit(item.target, sprite.meaning),
   });
 }

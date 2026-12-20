@@ -3,7 +3,8 @@ import { overChannel } from "./colour.ts";
 import type { Affine, DrawList, Quad } from "./draw-list.ts";
 import { onTheRim, outlined } from "./forced.ts";
 import type { BlockPalette } from "./palette.ts";
-import type { Backdrop, Light } from "./sky.ts";
+import { paintOrder } from "./seen-through.ts";
+import { type Backdrop, type Light, skyPixel } from "./sky.ts";
 
 export interface Picture {
   readonly list: DrawList;
@@ -17,6 +18,20 @@ export function deviceMatrix(quad: Quad, scale: number, atRest: boolean): Affine
   const [a, b, c, d, e, f] = quad.matrix;
   const x = e * scale;
   const y = f * scale;
+  if (quad.figure) {
+    const pixel = Math.round(a * scale);
+    return [pixel, 0, 0, pixel, Math.round(x), Math.round(y)];
+  }
+  if (atRest && !Number.isInteger(scale)) {
+    const edge = (start: number, by: number, size: number) =>
+      (Math.round(start + by * size * scale) - Math.round(start)) / size;
+    const sx = edge(x, a, quad.width);
+    const sy = edge(y, d, quad.height);
+    // Break nearest-neighbour ties the same way in Skia and the f32 rasteriser.
+    const align = (start: number, rate: number) =>
+      Math.round(start) + (Number.isInteger(rate) ? 0 : 1 / 512);
+    return [sx, edge(y, b, quad.width), edge(x, c, quad.height), sy, align(x, sx), align(y, sy)];
+  }
   return [
     a * scale,
     b * scale,
@@ -36,11 +51,12 @@ export function rasterizePicture(picture: Picture, palette: BlockPalette): Raste
   const ground = parse(palette.background);
   for (let offset = 0; offset < rgba.length; offset += 4) rgba.set(ground, offset);
   for (const rect of picture.backdrop) {
+    if (palette.edge && rect.alpha !== undefined) continue;
     const colour = palette.colourOf(rect.role, undefined);
     if (colour === undefined) continue;
-    paintRect(rgba, width, height, rect, parse(colour), view.scale);
+    paintRect(rgba, width, height, rect, parse(colour), skyPixel(view));
   }
-  for (const quad of picture.list.quads) {
+  for (const quad of paintOrder(picture.list.quads)) {
     blit(
       rgba,
       width,
@@ -51,10 +67,10 @@ export function rasterizePicture(picture: Picture, palette: BlockPalette): Raste
       parse,
     );
   }
-  for (const light of picture.lights) {
+  for (const light of palette.edge ? [] : picture.lights) {
     const colour = palette.colourOf(light.role, undefined);
     if (colour === undefined) continue;
-    blend(rgba, width, height, light, parse(colour), view.scale);
+    blend(rgba, width, height, light, parse(colour), skyPixel(view));
   }
   return { width, height, rgba };
 }

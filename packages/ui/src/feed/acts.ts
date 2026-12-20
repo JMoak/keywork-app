@@ -23,6 +23,7 @@ import type {
   SetTakenIn,
 } from "../shell/pressed-sets.ts";
 import type { SessionStore } from "../shell/session-store.ts";
+import { feedCopy } from "./look.ts";
 import { needsHim, openable, thingsOut } from "./order.ts";
 import { type FeedPicks, feedTimes } from "./picks.ts";
 import { browserClock, type FeedClock, type FeedStore } from "./store.ts";
@@ -32,16 +33,18 @@ export type FeedActed = { readonly ok: true } | { readonly ok: false; readonly s
 export type FeedAnswer =
   | {
       readonly kind: "ask";
+      readonly callId: string;
       readonly pick: AskPick;
       readonly reason?: DenyReason | undefined;
       readonly note?: string | undefined;
     }
   | {
       readonly kind: "choice";
+      readonly questionId: string;
       readonly choice: PromiseChoiceId;
       readonly model?: ModelCandidate | undefined;
     }
-  | { readonly kind: "accept" };
+  | { readonly kind: "accept"; readonly routineId: string };
 
 // The surface he pressed on: a window of the console's page (the console itself, or a panel in a
 // window of its own), or the companion, which is a page apart.
@@ -133,6 +136,8 @@ export const feedWords = {
   projectOutOfReach: "Its project could not be reached. Open the project and press again.",
   nothingOut: "None of its windows are out.",
   nothingWaits: "Nothing waits for an answer here.",
+  requestChanged: feedCopy.requestChanged,
+  answerItFirst: "Answer it first, or open it.",
   answeredInItsWindow: "This is answered in its window. Press it to open.",
   answersWithItsKeys: "This one takes the answer it asks for.",
   tooLateToUndo: "Too late to undo that.",
@@ -381,8 +386,10 @@ function feedActsIn(seams: FeedActSeams, dispose: () => void): FeedActs & { disp
     return { ok: true };
   };
 
-  const putAway = (target: FeedItem | string): Promise<FeedActed> => {
+  const putAway = async (target: FeedItem | string): Promise<FeedActed> => {
     const item = itemOf(target);
+    if (item !== undefined && needsHim(item) && item.needs?.kind === "ask")
+      return refused(feedWords.answerItFirst);
     if (item !== undefined) store.noteHisAct(item.id);
     return itemAct(target, (id) => store.client.putAwayFeedItem(id));
   };
@@ -392,35 +399,35 @@ function feedActsIn(seams: FeedActSeams, dispose: () => void): FeedActs & { disp
     given: FeedAnswer,
     by: AnswerBy,
   ): Promise<string | undefined> => {
-    const item = itemOf(target);
-    const needs = item?.state === "needs-you" ? item.needs : null;
-    if (item === undefined || needs === null) return feedWords.nothingWaits;
-    switch (needs.kind) {
+    const item = store.item(typeof target === "string" ? target : target.id);
+    if (!item || !needsHim(item)) return feedWords.requestChanged;
+    const needs = item.needs;
+    switch (given.kind) {
       case "ask":
-        return given.kind === "ask"
-          ? answerTheAsk(item, needs.callId, given, by)
-          : feedWords.answersWithItsKeys;
-      case "question":
-        return given.kind === "choice" && item.creature !== null
-          ? seams.answering.answerQuestion(
+        if (needs?.kind !== "ask" || needs.callId !== given.callId) return feedWords.requestChanged;
+        return answerTheAsk(item, given, by);
+      case "choice":
+        if (needs?.kind !== "question" || needs.questionId !== given.questionId)
+          return feedWords.requestChanged;
+        return item.creature === null
+          ? feedWords.answersWithItsKeys
+          : seams.answering.answerQuestion(
               item.creature,
-              needs.questionId,
+              given.questionId,
               given.choice,
               given.model,
-            )
-          : feedWords.answersWithItsKeys;
-      case "grants":
-        return given.kind === "accept" && item.creature !== null
-          ? seams.answering.acceptGrants(item.creature, needs.routineId)
-          : feedWords.answersWithItsKeys;
-      default:
-        return feedWords.answeredInItsWindow;
+            );
+      case "accept":
+        if (needs?.kind !== "grants" || needs.routineId !== given.routineId)
+          return feedWords.requestChanged;
+        return item.creature === null
+          ? feedWords.answersWithItsKeys
+          : seams.answering.acceptGrants(item.creature, given.routineId);
     }
   };
 
   const answerTheAsk = async (
     item: FeedItem,
-    callId: string,
     given: Extract<FeedAnswer, { kind: "ask" }>,
     by: AnswerBy,
   ): Promise<string | undefined> => {
@@ -430,7 +437,17 @@ function feedActsIn(seams: FeedActSeams, dispose: () => void): FeedActs & { disp
     if (asked === undefined) return feedWords.projectOutOfReach;
     if (sessionId !== undefined) await asked.open(sessionId).catch(() => undefined);
     const answering = { store: asked, approveKey: seams.answering.approveKey() };
-    const held = { sessionId, callId };
+    const current = store.item(item.id);
+    if (
+      !current ||
+      !needsHim(current) ||
+      current.session !== item.session ||
+      current.project !== item.project ||
+      current.needs?.kind !== "ask" ||
+      current.needs.callId !== given.callId
+    )
+      return feedWords.requestChanged;
+    const held = { sessionId, callId: given.callId };
     return answerHeldAsk(answering, held, given.pick, by, given.reason, given.note);
   };
 

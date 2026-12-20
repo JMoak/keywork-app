@@ -1,5 +1,5 @@
 import type { Camera } from "../camera.ts";
-import { type DrawList, drawUnits, pivotOf, type Quad, type View } from "../draw-list.ts";
+import { type DrawList, drawUnits, listOf, pivotOf, type Quad, type View } from "../draw-list.ts";
 import { covers } from "../hit.ts";
 import { type BlockWorld, cellKey, type Staging } from "../model.ts";
 import type { ArtRect } from "../places.ts";
@@ -28,7 +28,7 @@ export function drawnLands(
       held.push(owner);
     }
   }
-  return { list: { view, pivot, quads, atRest: pivot.rest }, owners: held };
+  return { list: listOf(quads, view, pivot), owners: held };
 }
 
 export function shiftedList(list: DrawList, dx: number, dy: number): DrawList {

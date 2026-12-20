@@ -72,6 +72,8 @@ describe("Composer", () => {
         onQueue={(text) => actions.push(text)}
       />
     ));
+    const stop = container.querySelector(".kw-composer-stop");
+    expect(stop?.nextElementSibling).toBe(container.querySelector(".kw-composer-commands"));
     const field = container.querySelector("textarea") as HTMLTextAreaElement;
     const click = (name: string) =>
       fireEvent.click(container.querySelector(`[aria-label="${name}"]`) as HTMLButtonElement);
@@ -90,6 +92,28 @@ describe("Composer", () => {
     expect(field.value).toBe("");
     expect(actions).toEqual(["palette", "for later", "style"]);
   });
+  it("offers stop alongside queue only during work and keeps the draft", () => {
+    const [busy, setBusy] = createSignal(true);
+    const actions: string[] = [];
+    const view = render(() => (
+      <Composer
+        busy={busy()}
+        queue={[]}
+        onSteer={() => actions.push("steer")}
+        onQueue={() => actions.push("queue")}
+        onInterrupt={() => actions.push("stop")}
+      />
+    ));
+    const input = view.container.querySelector("textarea") as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: "still typing" } });
+    expect(view.container.querySelector('[aria-label="queue message"]')).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "stop" }));
+    setBusy(false);
+    expect(view.queryByRole("button", { name: "stop" })).toBeNull();
+    expect(actions).toEqual(["stop"]);
+    expect(input.value).toBe("still typing");
+  });
+
   it("queues on enter and clears, ignoring an empty draft", () => {
     const composer = mount();
     fireEvent.keyDown(composer.input, { key: "Enter" });

@@ -1,18 +1,52 @@
-.kw-key-act {
-  margin: 0;
-  padding: 0;
-  font: inherit;
+.kw-key-hint:not(:empty) {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4em;
+  height: 1.4em;
+  padding-inline: 0.2em;
+  white-space: nowrap;
+  font: 500 0.75rem / 1 var(--kw-font-mono);
+  border: 1px solid var(--kw-border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--kw-text) 6%, transparent);
+}
+
+:where(.kw-quiet-button) {
   color: inherit;
   background: none;
-  border: none;
+}
+
+button.kw-quiet-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  min-width: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0 0.575em;
+  border: 1px solid var(--kw-button-edge, var(--kw-border));
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.25;
   cursor: pointer;
   transition: color var(--kw-tempo-quick, 0s);
 }
 
+.kw-quiet-button:hover {
+  background: color-mix(in srgb, var(--kw-button-edge, var(--kw-text)) 12%, transparent);
+}
+
+.kw-quiet-button:focus-visible {
+  outline: 2px solid var(--kw-border-focus);
+  outline-offset: 1px;
+}
+
 .kw-key-act kbd {
-  font: inherit;
   color: var(--kw-text-dim);
-  transition: color var(--kw-tempo-quick, 0s);
 }
 
 .kw-key-act:hover,
@@ -24,13 +58,9 @@
   color: var(--kw-accent);
 }
 
-.kw-key-act:focus-visible {
-  outline: 1px solid var(--kw-border-focus);
-  outline-offset: 2px;
-}
-
 @media (forced-colors: active) {
-  .kw-key-act {
+  button.kw-quiet-button {
+    border-color: ButtonText;
     text-decoration: underline;
   }
 }

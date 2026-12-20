@@ -39,7 +39,6 @@
 
 .kw-top-bar-chord {
   flex: none;
-  font: inherit;
   color: var(--kw-text-dim);
 }
 

@@ -1,4 +1,4 @@
-import { raisedEye } from "@keywork-app/habitat/block";
+import { levelEye } from "@keywork-app/habitat/block";
 import { feedLook } from "../feed/look.ts";
 
 // Choices the keeper has not ruled on, each with its alternatives, as the drawn study of
@@ -27,6 +27,7 @@ export const behindWays = ["two-sizes-of-one-thing", "one-chosen-in-settings"] a
 export type BehindWay = (typeof behindWays)[number];
 
 export interface SmallSteadPicks {
+  readonly marks: "pixels" | "smooth" | "none";
   readonly showing: SmallSteadShowing;
   readonly size: SmallSteadSize;
   readonly behind: BehindWay;
@@ -36,12 +37,13 @@ export interface SmallSteadPicks {
 }
 
 export const smallSteadPicks: SmallSteadPicks = {
+  marks: "pixels",
   showing: "when-behind",
   size: "middle",
   behind: "two-sizes-of-one-thing",
   largerBy: 4 / 3,
   dimWash: 0.4,
-  eye: raisedEye,
+  eye: levelEye,
 };
 
 export const smallSteadTimes = {
@@ -74,7 +76,7 @@ export const smallSteadRows = {
 // and how close to the band's edge a place may stand, in the app's units, before the view moves
 // to show it.
 export const smallSteadView = {
-  slabShown: 4,
+  slabShown: 10,
   roomBelow: 8,
   glideMs: 400,
   walkGlideMs: 160,

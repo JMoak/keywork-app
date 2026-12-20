@@ -481,6 +481,21 @@ describe("the native pane uses the small stead’s existing feed", () => {
       draft.remove();
     }
   });
+  it("pages beyond the first sixty retained updates in the small stead", async () => {
+    const r = await replay();
+    for (let seq = 8; seq <= 68; seq++) {
+      const item = inState(feedItem(`past-${seq}`, seq), "delivered", seq);
+      r.update({ ...item, putAwayAt: item.stateAt });
+    }
+    await settle();
+    r.preview.enter();
+    expect(r.scene()).toContain("History · 61");
+    r.act(6);
+    expect(r.scene()).toContain("1–3 of 61");
+    r.key("End");
+    expect(r.selected()).toBe("past-8");
+    expect(r.scene()).toContain("61 of 61");
+  });
   it("reopens history, protects filed rows and returns to the same active item", async () => {
     const r = await replay();
     r.preview.enter();

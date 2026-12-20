@@ -1,5 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import { glossOf, type NeedsYouItem, needsYouGlyph, needYouCount } from "../shell/needs-you.ts";
+import { KeyHint } from "./key-act.tsx";
 import "./needs-you-strip.css";
 
 export interface StripLine {
@@ -51,7 +52,7 @@ export function NeedsYouStrip(props: NeedsYouStripProps) {
                 <>
                   <span class="kw-needs-you-gloss">{next().gloss}</span>
                   <span class="kw-needs-you-where">({next().where})</span>
-                  <kbd class="kw-needs-you-hint">{next().hint}</kbd>
+                  <KeyHint class="kw-needs-you-hint">{next().hint}</KeyHint>
                 </>
               )}
             </Show>

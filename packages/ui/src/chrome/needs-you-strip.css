@@ -43,6 +43,7 @@
   flex: 0 2 auto;
   min-width: 0;
   margin-left: 1ch;
+  margin-right: 3ch;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--kw-text-dim);
@@ -51,7 +52,5 @@
 .kw-needs-you-hint {
   flex: none;
   margin-left: auto;
-  padding-left: 3ch;
-  font: inherit;
   color: var(--kw-text-dim);
 }

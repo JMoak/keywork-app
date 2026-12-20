@@ -18,9 +18,28 @@ export type TalkClient = Pick<
   "creatures" | "creature" | "events" | "session" | "prompt" | "asks" | "answerAsk"
 >;
 type Emit = (line: string) => void;
+const streamPaintMs = 100;
 const uncertain = "Delivery unconfirmed. Check the conversation before sending again.";
 
-export function makeTalk(client: TalkClient | undefined, emit: Emit, book = contactBook(client)) {
+export type ChatLine = {
+  role: "user" | "assistant" | "status" | "failure" | "notice";
+  text: string;
+};
+
+type Example = NonNullable<Contact["example"]> & { history?: ChatLine[] };
+
+export interface Practice {
+  conversation: string;
+  sheet: string;
+  settle(): void;
+}
+
+export function makeTalk(
+  client: TalkClient | undefined,
+  emit: Emit,
+  book = contactBook(client),
+  practice?: Practice,
+) {
   let epoch = 0;
   let opened = false;
   let turn = 0;
@@ -37,7 +56,7 @@ export function makeTalk(client: TalkClient | undefined, emit: Emit, book = cont
     try {
       rows = await book.read(true);
     } catch {
-      error = "Could not list conversations. Reopen Chat to try again.";
+      error = "Could not list conversations. Try again (F5).";
     }
     if (!opened || request !== epoch) return;
     contacts = rows;
@@ -82,7 +101,7 @@ export function makeTalk(client: TalkClient | undefined, emit: Emit, book = cont
       if (!contact) return;
       selected?.dispose();
       turn = Number(requestedTurn);
-      selected = conversation(client, contact, epoch, turn, emit);
+      selected = conversation(client, contact, epoch, turn, emit, practice);
       return;
     }
     if (!selected || requestedTurn !== String(turn) || !positive(id) || args.length !== 2) return;
@@ -114,10 +133,13 @@ function conversation(
   epoch: number,
   turn: number,
   emit: Emit,
+  practice?: Practice,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
-  const { conversation: id, name, slug, example } = contact;
+  const { conversation: id, name, slug } = contact;
+  const example: Example | undefined = contact.example;
+  if (example) example.history ??= [{ role: "assistant", text: example.body }];
   const asks = client && makeAsks(client, id, epoch, turn, emit);
   let last = 0;
   let pending: number | undefined;
@@ -126,15 +148,18 @@ function conversation(
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let state = emptyProjection;
   let cursor = 0;
-  const chat = (body: string) =>
-    emit(["chat", epoch, turn, ready ? 1 : 0, display(body)].join("\t"));
+  function chat(lines: ChatLine[]) {
+    const fields = lines.flatMap(({ role, text }) => [role, text.replaceAll("\n", "\x1f")]);
+    emit(["chat", epoch, turn, ready ? 1 : 0, clean(name), lines.length, ...fields].join("\t"));
+  }
   const sent = (serial: number, ok: boolean, text: string) =>
     emit(["sent", epoch, turn, serial, ok ? 1 : 0, text].join("\t"));
 
   function paint() {
     clearTimeout(redraw);
     redraw = undefined;
-    if (!signal.aborted) chat(example?.body ?? transcript(state, name));
+    if (!signal.aborted)
+      chat(example?.history ? recent(example.history, name) : transcript(state, name));
   }
 
   function dispose() {
@@ -148,7 +173,7 @@ function conversation(
   function unavailable() {
     if (signal.aborted) return;
     dispose();
-    chat("Conversation unavailable. Reopen Chat to reconnect.");
+    chat([{ role: "notice", text: "Conversation unavailable. Try again (F5)." }]);
     if (pending !== undefined) sent(pending, false, uncertain);
   }
 
@@ -158,6 +183,19 @@ function conversation(
   }
 
   async function answer(seq: number, choice: "allow" | "deny") {
+    if (
+      !client &&
+      ready &&
+      example &&
+      practice?.conversation === id &&
+      practice.sheet &&
+      seq === 1
+    ) {
+      practice.sheet = "";
+      emit(["ask", epoch, turn, 2, ""].join("\t"));
+      practice.settle();
+      return;
+    }
     if (!client || !ready) return;
     try {
       if (!(await matches(client))) return unavailable();
@@ -224,13 +262,25 @@ function conversation(
       if (event.type === "gate.ask" || event.type === "gate.permission") void asks?.refresh();
       if (closesTurn(event) || event.type === "session.tree" || event.type === "engine.error") {
         await reconcile();
+        if (
+          !signal.aborted &&
+          event.type === "turn.completed" &&
+          event.payload.message.role === "assistant"
+        )
+          emit(["replied", epoch, turn].join("\t"));
         void asks?.refresh();
         continue;
       }
       if (event.type !== "turn.started" && event.type !== "turn.delta") continue;
       if (event.type === "turn.delta" && event.payload.delta.type !== "text") continue;
       state = project(state, event);
-      redraw ??= setTimeout(paint, 32);
+      redraw ??= setTimeout(() => {
+        try {
+          paint();
+        } catch {
+          unavailable();
+        }
+      }, streamPaintMs);
     }
     unavailable();
   }
@@ -262,7 +312,7 @@ function conversation(
         sent(
           serial,
           false,
-          error instanceof PromptRefusal ? "Keywork declined this message. Draft kept." : uncertain,
+          error instanceof PromptRefusal ? "Stead declined this message. Draft kept." : uncertain,
         );
     } finally {
       pending = undefined;
@@ -278,10 +328,12 @@ function conversation(
     }
     if (client) {
       void submit(serial, text, client);
-    } else if (example) {
-      example.body = `${example.body}\n\nYou\n${text}\n\n${name}\n${example.answer}`.slice(-30000);
+    } else if (example?.history) {
+      example.history.push({ role: "user", text }, { role: "assistant", text: example.answer });
+      example.history = recent(example.history, name);
       sent(serial, true, "Offline sample · No message left this window.");
       paint();
+      emit(["replied", epoch, turn].join("\t"));
     }
   }
 
@@ -289,27 +341,53 @@ function conversation(
   else {
     ready = true;
     paint();
+    if (example && practice?.conversation === id && practice.sheet)
+      emit(["ask", epoch, turn, 1, practice.sheet].join("\t"));
   }
 
   return { send, answer, dispose };
 }
 
-function transcript(state: SessionProjection, name: string) {
-  let body = "";
-  for (let i = state.entries.length - 1; i >= 0 && body.length < 30000; i--) {
+export function transcript(state: SessionProjection, speaker: string): ChatLine[] {
+  const lines: ChatLine[] = [];
+  for (let i = state.entries.length - 1; i >= 0 && lines.length < 512; i--) {
     const entry = state.entries[i];
-    if (entry?.kind === "user" || entry?.kind === "assistant") {
-      body = `${entry.kind === "user" ? "You" : name}\n${entry.text.slice(-30000)}\n\n${body}`;
-    } else if (entry?.kind === "ending") {
-      body = `Turn ${entry.outcome}\n\n${body}`;
+    if (!entry) continue;
+    if (entry.kind === "user" || entry.kind === "assistant") {
+      lines.push({ role: entry.kind, text: entry.text });
+    } else if (entry.kind === "ending") {
+      lines.push({
+        role: entry.outcome === "failed" ? "failure" : "status",
+        text: clean(entry.text.slice(-30000)),
+      });
     }
   }
-  if (state.turn && state.streaming === undefined) body += `${name} is working…`;
-  return body.trimEnd() || `Start a conversation with ${name}.`;
+  lines.reverse();
+  if (state.turn && state.streaming === undefined)
+    lines.push({ role: "notice", text: `${speaker} is working…` });
+  if (!lines.length) lines.push({ role: "notice", text: `Start a conversation with ${speaker}.` });
+  return recent(lines, speaker);
+}
+
+function recent(lines: ChatLine[], name: string) {
+  const result: ChatLine[] = [];
+  let remaining = 30000;
+  for (let i = lines.length - 1; i >= 0 && result.length < 512; i--) {
+    const line = lines[i];
+    if (!line) break;
+    const { role, text } = line;
+    remaining -= 2 + (role === "assistant" ? name.length + 1 : role === "user" ? 4 : 0);
+    if (remaining <= 0) break;
+    let start = Math.max(0, text.length - remaining);
+    if (start && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start++;
+    result.push({ role, text: display(text.slice(start)) });
+    remaining -= text.length;
+  }
+  return result.reverse();
 }
 
 function display(value: string) {
-  return value.slice(-30000).replace(/\r\n?/g, "\n").split("\n").map(clean).join("\x1f");
+  return value.slice(-30000).replace(/\r\n?/g, "\n").split("\n").map(clean).join("\n");
 }
 
 function positive(value: string | undefined) {

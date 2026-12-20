@@ -1,8 +1,10 @@
 import type { PowerTier } from "@keywork-app/habitat";
+import { reportRendererFault } from "../../chrome/app-fault.tsx";
 import { type SchedulerHost, tierScheduler } from "../../companion/tier-scheduler.ts";
 import { requestFrame } from "../../surfaces/runtime/realm.ts";
 
 export interface FieldSense {
+  stage?(): HTMLElement | undefined;
   hidden(): boolean;
   resting(): boolean;
   lastInputAt(): number;
@@ -11,6 +13,7 @@ export interface FieldSense {
 export interface FieldPicture {
   readonly nextWakeAt: number | undefined;
   readonly still: boolean;
+  readonly active?: boolean;
 }
 
 export type DrawField = (now: number, tier: PowerTier) => FieldPicture;
@@ -32,26 +35,49 @@ export function tierAt(
   lastInputAt: number,
   hidden: boolean,
   resting: boolean,
+  active = false,
 ): PowerTier {
   if (hidden) return "hidden";
   if (now - lastInputAt < interactHoldMs) return "interact";
+  if (active) return "active";
   return resting ? "rest" : "ambient";
 }
 
 export function steadField(host: SchedulerHost, sense: FieldSense, drawAt: DrawField): SteadField {
   let still = true;
+  let active = false;
+  let stale = false;
   let wakes = 0;
   let frames = 0;
   let queued = false;
   let retiering = false;
 
   const tierNow = (now: number): PowerTier =>
-    tierAt(now, sense.lastInputAt(), sense.hidden(), sense.resting() && still);
+    tierAt(
+      now,
+      active ? sense.lastInputAt() : Number.NEGATIVE_INFINITY,
+      sense.hidden(),
+      sense.resting() && still,
+      active,
+    );
 
   const draw = (now: number): number | undefined => {
     wakes += 1;
-    const picture = drawAt(now, tierNow(now));
+    let picture: FieldPicture;
+    try {
+      picture = drawAt(now, tierNow(now));
+      if (stale) sense.stage?.()?.removeAttribute("data-stale");
+      stale = false;
+    } catch (cause) {
+      if (!stale) {
+        stale = true;
+        sense.stage?.()?.setAttribute("data-stale", "");
+        reportRendererFault(cause);
+      }
+      picture = { still: true, nextWakeAt: now + 1000 };
+    }
     still = picture.still;
+    active = picture.active === true;
     if (!retiering && tierNow(now) !== scheduler.tier()) request();
     return picture.nextWakeAt;
   };

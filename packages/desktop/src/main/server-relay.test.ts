@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RelayEnd, RelayRequest } from "../shared/channels.ts";
 import { relayRefusedStatus, serverRelay } from "./server-relay.ts";
 
@@ -37,6 +37,44 @@ function sink() {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe("serverRelay", () => {
+  it("refuses paths that could change the server without blaming the server", async () => {
+    const fetch = vi.fn();
+    const suspect = vi.fn();
+    const relay = serverRelay({ ticketFor: () => ticket, fetch, suspect });
+    for (const path of [
+      "@example.com/x",
+      "//example.com/x",
+      "//127.0.0.1:4770/x",
+      "/\\example.com/x",
+      "/\t/example.com/x",
+      "0/x",
+      "sessions",
+    ]) {
+      const out = sink();
+      const head = await relay.start(request({ path }), out.sink);
+      expect(head.status).toBe(relayRefusedStatus);
+      expect(out.ends).toEqual([{ requestId: 1 }]);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(suspect).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed IPC requests before looking up a ticket", async () => {
+    const ticketFor = vi.fn();
+    const relay = serverRelay({ ticketFor, fetch: vi.fn() });
+    for (const field of [
+      { requestId: 1.5 },
+      { workspace: [] },
+      { path: ["/events"] },
+      { method: 1 },
+      { headers: { accept: false } },
+      { body: {} },
+    ]) {
+      await expect(relay.start({ ...request(), ...field }, sink().sink)).rejects.toThrow();
+    }
+    expect(ticketFor).not.toHaveBeenCalled();
+  });
+
   it("adds the bearer token in main, forwards the path, and streams the body back in chunks", async () => {
     const seen: Array<{ url: string; init: RequestInit }> = [];
     const relay = serverRelay({
@@ -82,6 +120,8 @@ describe("serverRelay", () => {
     await relay.start(request({ headers: { authorization: "Bearer forged" } }), sink().sink);
     const headers = (sent?.headers ?? {}) as Record<string, string>;
     expect(headers.authorization).toBe("Bearer secret");
+    await relay.start(request({ headers: { Authorization: "Bearer forged" } }), sink().sink);
+    expect(sent?.headers).toEqual({ authorization: "Bearer secret" });
   });
 
   it("refuses a workspace with no open server and reports an unreachable server", async () => {

@@ -1,10 +1,12 @@
 import type { FeedItem, FeedState } from "@keywork-app/protocol";
 import { type Accessor, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { AnswerPick, CompanionItem } from "../companion/port.ts";
-import { saidOnce } from "../feed/look.ts";
+import { asksToRun } from "../feed/commands.ts";
+import { feedCopy, saidOnce } from "../feed/look.ts";
 import { needsHim } from "../feed/order.ts";
 
 export interface ItemFacts {
+  command?: string | null | undefined;
   nameOf(creature: string): string;
   answersFor(session: string, callId: string): readonly AnswerPick[];
 }
@@ -56,17 +58,18 @@ export function companionItemOf(item: FeedItem, facts: ItemFacts): CompanionItem
   const once = saidOnce(item.title, item.line?.text);
   const name = facts.nameOf(creature);
   const said = once.line ? item.line?.text : undefined;
+  const command = facts.command === null ? feedCopy.commandMissing : facts.command;
   const state = stateWords[item.state];
+  const canAnswer = needs?.kind === "ask" && (!asksToRun(item) || !!facts.command);
   return {
     id: item.id,
     creature,
     arrival: `${item.id} ${item.stateAt} ${item.line?.since ?? ""}`,
     title: once.title ? `${name} · ${item.title}` : name,
-    line: said === undefined ? state : needs === null ? `${state} · ${said}` : said,
+    line: command ?? (said === undefined ? state : needs === null ? `${state} · ${said}` : said),
     needsYou: needsHim(item),
-    callId: needs?.kind === "ask" ? needs.callId : undefined,
-    answers:
-      needs?.kind === "ask" ? facts.answersFor(item.session ?? "", needs.callId) : ([] as const),
+    callId: canAnswer ? needs.callId : undefined,
+    answers: canAnswer ? facts.answersFor(item.session ?? "", needs.callId) : ([] as const),
     ...(needs?.kind === "grants" && {
       accept: { creature, routineId: needs.routineId, digest: "" },
     }),

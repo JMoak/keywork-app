@@ -1,4 +1,5 @@
 import { createSignal, Match, Show, Switch } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
 import {
   reopeningNotice,
   staleServeNotice,
@@ -40,13 +41,17 @@ export function TrustCard(props: TrustCardProps) {
             <p class="kw-trust-keys">
               <button
                 type="button"
-                class="kw-trust-accept"
+                class="kw-quiet-button kw-trust-accept"
                 onClick={() => void props.trust.accept()}
               >
                 trust this folder
               </button>
-              <kbd>{props.chord}</kbd>
-              <button type="button" class="kw-trust-later" onClick={() => setSetAside(true)}>
+              <KeyHint>{props.chord}</KeyHint>
+              <button
+                type="button"
+                class="kw-quiet-button kw-trust-later"
+                onClick={() => setSetAside(true)}
+              >
                 {notNowWord}
               </button>
             </p>
@@ -62,12 +67,12 @@ export function TrustCard(props: TrustCardProps) {
             <p class="kw-trust-keys">
               <button
                 type="button"
-                class="kw-trust-accept"
+                class="kw-quiet-button kw-trust-accept"
                 onClick={() => void props.trust.accept()}
               >
                 check again
               </button>
-              <kbd>{props.chord}</kbd>
+              <KeyHint>{props.chord}</KeyHint>
             </p>
           </Match>
         </Switch>

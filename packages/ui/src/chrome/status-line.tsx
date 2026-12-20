@@ -1,6 +1,7 @@
 import type { SessionProjection } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { For, Match, Show, Switch } from "solid-js";
+import { KeyHint } from "./key-act.tsx";
 import { useProductProfile } from "./product.ts";
 import type { TopBarPreference } from "./top-bar-mode.ts";
 import { TopBarSwitch } from "./top-bar-switch.tsx";
@@ -67,10 +68,10 @@ export function StatusLine(props: StatusLineProps) {
       <span class="kw-status-moment" role="status">
         <Switch>
           <Match when={props.chain}>
-            {(hint) => <span class="kw-status-chain">{hint()}</span>}
+            {(hint) => <KeyHint class="kw-status-chain">{hint()}</KeyHint>}
           </Match>
           <Match when={props.leader}>
-            {(leader) => <kbd class="kw-status-leader">{leader()} …</kbd>}
+            {(leader) => <KeyHint class="kw-status-leader">{leader()} …</KeyHint>}
           </Match>
         </Switch>
         <Show when={props.notice}>
@@ -122,7 +123,7 @@ function UpdateNotice(props: { offer: UpdateOffer }) {
           <Show when={update().reviewRequired !== true && !props.offer.accepted()}>
             <button
               type="button"
-              class="kw-status-update-accept"
+              class="kw-quiet-button kw-status-update-accept"
               onClick={() => props.offer.accept()}
             >
               {acceptLabel}

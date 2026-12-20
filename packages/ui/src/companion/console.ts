@@ -11,7 +11,9 @@ import {
   onCleanup,
   untrack,
 } from "solid-js";
+import { commandsFor } from "../feed/commands.ts";
 import type { Entered, FeedItems } from "../feed/index.ts";
+import { feedCopy } from "../feed/look.ts";
 import { needsHim, openable } from "../feed/order.ts";
 import { askOffers } from "../page/ask-card.tsx";
 import {
@@ -200,17 +202,28 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
       },
     ),
   );
+  const shownItem = createMemo(() =>
+    companionItemAmong(seams.items?.()?.store.items() ?? [], arrived()?.item, heldItem()),
+  );
+  const commandOf = commandsFor(
+    () => {
+      const shown = shownItem();
+      return shown ? [shown] : [];
+    },
+    async (project) => seams.items?.()?.readAsks(project) ?? [],
+  );
   const itemNow = (): CompanionItem | null | undefined => {
     const items = seams.items?.();
     if (items === undefined) return undefined;
     const last = arrived();
-    const shown = companionItemAmong(items.store.items(), last?.item, heldItem());
+    const shown = shownItem();
     const unsaid = notSent();
     if (unsaid !== undefined && (shown === undefined || !needsHim(shown))) return unsaid;
     if (shown === undefined) return null;
     const more = moreNeedingHim(needing(), shown);
     const item = {
       ...companionItemOf(shown, {
+        command: commandOf(shown),
         nameOf: (slug) => world().creatures[slug]?.name ?? slug,
         answersFor,
       }),
@@ -316,11 +329,12 @@ export function followCompanion(seams: CompanionConsoleSeams): void {
         if (line !== undefined) seams.say(line);
       };
       const acts = seams.items?.()?.acts;
-      if (item !== undefined && acts !== undefined) {
+      if (item !== undefined) {
+        if (acts === undefined) return said(feedCopy.requestChanged);
         const given =
           accept !== undefined
-            ? { kind: "accept" as const }
-            : { kind: "ask" as const, pick, reason, note };
+            ? { kind: "accept" as const, routineId: accept.routineId }
+            : { kind: "ask" as const, callId, pick, reason, note };
         void acts.answer(item, given, "relayed").then(said);
         return;
       }

@@ -33,6 +33,9 @@ import {
   type MeshRevocation,
   type ModelAcknowledgement,
   type ModelBenchReport,
+  type ModelConnectionRefusal,
+  type ModelConnectionReport,
+  type ModelConnectionRequest,
   type ModelLicenseRequest,
   type ModelProbeReport,
   type ModelProbeRequest,
@@ -53,6 +56,8 @@ import {
   type RunRow,
   type ScreenAuditRecord,
   type ServedRefusal,
+  type StartingModelAnswer,
+  type StartingModelRequest,
   servedRefusalKindOf,
   type Temperament,
   type WorkshopDetail,
@@ -103,6 +108,10 @@ export interface RanchClient {
   ): Promise<readonly RunRow[] | ServedRefusal>;
   models(node?: string): Promise<ModelsReport | ServedRefusal>;
   refreshModels(): Promise<ModelsReport | ServedRefusal>;
+  connectModel(
+    request: ModelConnectionRequest,
+  ): Promise<ModelConnectionReport | ModelConnectionRefusal | ServedRefusal>;
+  chooseStartingModel(request: StartingModelRequest): Promise<StartingModelAnswer | ServedRefusal>;
   probeModels(request: ModelProbeRequest): Promise<ModelProbeReport | ServedRefusal>;
   acknowledgeModelLicense(
     request: ModelLicenseRequest,
@@ -209,6 +218,8 @@ export const ranchOperations = {
   routineRuns: "listRoutineRuns",
   models: "listModels",
   refreshModels: "refreshModels",
+  connectModel: "connectModel",
+  chooseStartingModel: "chooseStartingModel",
   probeModels: "probeModels",
   acknowledgeModelLicense: "acknowledgeModelLicense",
   benchModel: "benchModel",
@@ -356,6 +367,37 @@ export function ranchRoutes(request: RanchRequest): RanchClient {
       ),
     probeModels: async (probe) => answered(await request("POST", "/models/probe", probe)),
     refreshModels: async () => answered(await request("POST", "/models/refresh")),
+    connectModel: async (draft) => {
+      try {
+        const response = await request("POST", "/models/connections", draft);
+        if (response.status === 422) {
+          const { refused, error, field } = (await response.json()) as ModelConnectionRefusal;
+          return {
+            refused,
+            error: draft.key ? error.replaceAll(draft.key, "…") : error,
+            ...((field === "name" || field === "endpoint" || field === "key") && { field }),
+          };
+        }
+        if (!response.ok)
+          return {
+            refused: servedRefusalKindOf(response.status) ?? "failed",
+            detail: `the server answered ${response.status}`,
+          };
+        return (await response.json()) as ModelConnectionReport;
+      } catch {
+        return { refused: "failed", detail: "could not confirm the connection" };
+      }
+    },
+    chooseStartingModel: async (choice) => {
+      try {
+        const response = await request("PUT", "/models/starting", choice);
+        if (response.status === 409 || response.status === 422)
+          return (await response.json()) as StartingModelAnswer;
+        return await answered<StartingModelAnswer>(response);
+      } catch {
+        return { refused: "failed", detail: "could not confirm the starting model" };
+      }
+    },
     acknowledgeModelLicense: async (acknowledgement) =>
       answered(await request("POST", "/models/acknowledgements", acknowledgement)),
     benchModel: async (target) => answered(await request("POST", "/models/bench", target)),

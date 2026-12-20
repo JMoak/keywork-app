@@ -1,6 +1,17 @@
+import type { Detail } from "./meanings.ts";
+
+export interface Mark {
+  readonly detail: Detail;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export type Role = string;
 
 export interface IndexedTexture {
+  readonly marks?: readonly Mark[];
   readonly key: string;
   readonly width: number;
   readonly height: number;
@@ -11,6 +22,7 @@ export interface IndexedTexture {
 export interface Brush {
   readonly width: number;
   readonly height: number;
+  mark(detail: Detail, x: number, y: number, width: number, height: number): void;
   rect(x: number, y: number, width: number, height: number, role: Role): void;
   dot(x: number, y: number, role: Role): void;
   erase(x: number, y: number, width: number, height: number): void;
@@ -27,6 +39,7 @@ export function paintTexture(
 ): IndexedTexture {
   const indices = new Uint8Array(Math.max(0, width * height));
   const roles: Role[] = [];
+  const marks: Mark[] = [];
   const indexOf = (role: Role): number => {
     const known = roles.indexOf(role);
     if (known >= 0) return known + 1;
@@ -40,12 +53,21 @@ export function paintTexture(
     const top = Math.max(0, Math.round(y));
     const right = Math.min(width, Math.round(x + w));
     const bottom = Math.min(height, Math.round(y + h));
+    if (right <= left) return;
     for (let row = top; row < bottom; row += 1)
       indices.fill(index, row * width + left, row * width + right);
   };
   paint({
     width,
     height,
+    mark: (detail, x, y, w, h) => {
+      const left = Math.max(0, Math.round(x));
+      const top = Math.max(0, Math.round(y));
+      const right = Math.min(width, Math.round(x + w));
+      const bottom = Math.min(height, Math.round(y + h));
+      if (right > left && bottom > top)
+        marks.push({ detail, x: left, y: top, width: right - left, height: bottom - top });
+    },
     rect: (x, y, w, h, role) => {
       if (w > 0 && h > 0) cover(x, y, w, h, indexOf(role));
     },
@@ -73,7 +95,7 @@ export function paintTexture(
       }
     },
   });
-  return sealTexture(width, height, indices, roles);
+  return sealTexture(width, height, indices, roles, marks);
 }
 
 export function textureFromRows(
@@ -106,8 +128,10 @@ export function sealTexture(
   height: number,
   indices: Uint8Array,
   roles: readonly Role[],
+  marks?: readonly Mark[],
 ): IndexedTexture {
   return {
+    ...(marks?.length ? { marks } : {}),
     key: `${width}x${height}|${roles.join(",")}|${digest(indices)}`,
     width,
     height,
@@ -136,7 +160,8 @@ export function mirrored(texture: IndexedTexture): IndexedTexture {
         texture.indices[y * texture.width + texture.width - 1 - x] ?? clear;
     }
   }
-  return sealTexture(texture.width, texture.height, indices, texture.roles);
+  const marks = texture.marks?.map((m) => ({ ...m, x: texture.width - m.x - m.width }));
+  return sealTexture(texture.width, texture.height, indices, texture.roles, marks);
 }
 
 export function textureMemo(

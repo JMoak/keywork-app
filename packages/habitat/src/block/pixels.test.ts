@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { atRest, levelEye, quarterTurn, raisedEye, restCamera } from "./camera.ts";
 import { drawList, viewOf } from "./draw-list.ts";
-import { kits } from "./kits/index.ts";
+import { firstKit, kits } from "./kits/index.ts";
 import { deviceMatrix } from "./raster.ts";
 import { blockScene } from "./scene.ts";
 import { noon, sketchPartnerships, sketchTown } from "./testing.ts";
@@ -29,9 +29,13 @@ describe("whole pixels at rest", () => {
               const off = list.quads.filter(
                 (quad) => !deviceMatrix(quad, view.scale, true).every(Number.isInteger),
               );
-              const stretched = list.quads.filter(
-                (quad) => !quad.matrix.slice(0, 4).every(Number.isInteger),
-              );
+              const stretched = list.quads.filter((quad) => {
+                if (!quad.figure) return !quad.matrix.slice(0, 4).every(Number.isInteger);
+                const [a, b, c, d] = deviceMatrix(quad, view.scale, true);
+                return (
+                  a !== Math.max(1, Math.floor(view.scale / 2)) || a !== d || b !== 0 || c !== 0
+                );
+              });
               expect(off.length + stretched.length, `${kit.id} ${count} q${quarter} k${eye}`).toBe(
                 0,
               );
@@ -41,6 +45,38 @@ describe("whole pixels at rest", () => {
       }
     }
   }, 60_000);
+
+  it("snaps requested zooms and offsets to device pixels and keeps every source pixel square", () => {
+    const world = blockScene(sketchTown(3), {
+      kit: firstKit,
+      appearance: "night",
+      now: noon,
+    }).world;
+    for (const requested of [0.77, 1.5, 2.99, 3, 3.776, 4.99, 5]) {
+      const view = viewOf(world, 1440, 900, raisedEye, {
+        scale: requested,
+        orbit: true,
+        offset: { x: -17.93, y: 15.73 },
+      });
+      const { scale } = view;
+      expect(scale).toBe(Math.max(2, Math.floor(requested)));
+      expect((view.offset?.x ?? NaN) * scale).toBeCloseTo(Math.round(-17.93 * scale));
+      expect((view.offset?.y ?? NaN) * scale).toBeCloseTo(Math.round(15.73 * scale));
+      const list = drawList(world, { angle: quarterTurn / 3, eye: raisedEye }, view);
+      const bodies = list.quads.filter(
+        (q) => q.hit?.target.kind === "creature" && "texture" in q.paint,
+      );
+      expect(bodies.length).toBeGreaterThanOrEqual(3);
+      for (const q of bodies) {
+        const [a, b, c, d, x, y] = deviceMatrix(q, scale, list.atRest);
+        const pixel = Math.max(1, Math.floor(scale / 2));
+        expect([a, b, c, d]).toEqual([pixel, 0, 0, pixel]);
+        expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true);
+        expect(q.matrix[0] * scale).toBeCloseTo(pixel);
+        expect(q.matrix[3] * scale).toBeCloseTo(pixel);
+      }
+    }
+  });
 
   it("knows a camera between rest positions, or resting on a corner, is not at rest", () => {
     expect(atRest({ angle: quarterTurn * 0.5, eye: raisedEye })).toBe(false);

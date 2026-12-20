@@ -32,11 +32,11 @@ export function chevronPaint(plain = false): Paint {
     r(0, 0, width, 1, "trim");
     const band = height - 2;
     for (let x = 0; x < width && !plain; x += 1) {
-      const turn = x % 4;
-      const y = band >= 3 ? (turn === 0 ? 3 : turn === 2 ? 1 : 2) : band === 2 ? 1 + (x & 1) : 1;
-      if (band > 1 || !(x & 1)) r(x, y, 1, 1, "trimLo");
+      const turn = Math.abs((x % 6) - 3);
+      const y = band >= 3 ? Math.min(3, 1 + turn) : band === 2 ? 1 + (x & 1) : 1;
+      if (band > 1 || !(x & 1)) r(x, y, 1, 1, "trim");
     }
-    r(0, height - 1, width, 1, "trimLo");
+    r(0, height - 1, width, 1, "ink");
   };
 }
 
@@ -58,7 +58,10 @@ export function setbackPaint(attic: boolean | undefined, light: Role): Paint {
     r(0, 1, 1, height - 1, "trimLo");
     r(width - 1, 1, 1, height - 1, "trimLo");
     if (attic === undefined) return;
-    for (let x = 2; x + 2 <= width - 2; x += 4) r(x, 2, 2, height - 3, attic ? light : "glass");
+    for (let x = 2; x + 2 <= width - 2; x += 4) {
+      if (attic) brush.mark("loft", x, 2, 2, height - 3);
+      r(x, 2, 2, height - 3, attic ? light : "glass");
+    }
   };
 }
 
@@ -133,25 +136,31 @@ export function sunburst(
 }
 
 export function finial(order: number): SpriteArt {
-  const frames = [0, 1].flatMap((wave) =>
-    (["lamp", "lampHi"] as const).map((tip) =>
-      anchored(`finial|${wave}|${tip}`, -2, -16, 7, 16, (put) => {
-        put(-2, -1, 5, 1, "trim");
-        put(-1, -3, 3, 2, "trimLo");
-        put(0, -14, 1, 11, "trim");
-        put(1, -12 + wave, 3, 2, "hue.b");
-        put(4, -11 - wave, 1, 2, "hue.b");
-        put(1, -12 + wave, 3, 1, "hue.l");
-        put(-1, -16, 3, 2, tip);
-      }),
-    ),
+  const frames = [0, 1, 2, 3].map((wave) =>
+    anchored(`finial|${wave}`, -2, -18, 18, 18, (put) => {
+      put(-2, -1, 5, 1, "trim");
+      put(-1, -3, 3, 2, "trimLo");
+      put(-1, -17, 2, 14, "ink");
+      put(0, -17, 1, 14, "trim");
+      put(-1, -18, 2, 1, "trimHi");
+      for (let x = 1; x < 16; x++) {
+        const y =
+          -17 +
+          Math.round(x * 0.17 + Math.sin(x * 0.55 - (wave * Math.PI) / 2) * Math.min(1, x / 6));
+        const h = Math.min(5, Math.ceil((16 - x) / 2));
+        put(x, y, 1, h, x < 6 ? "hue.b" : "hue.m");
+        put(x, y, 1, 1, "hue.l");
+        if (h > 2) put(x, y + h - 1, 1, 1, "hue.d");
+      }
+    }),
   );
-  const cycle = Array.from({ length: 8 }, (_, tick) => {
-    const wave = ((tick >> 1) + order) % 2;
-    const tip = ((tick >> 2) + order) % 2;
-    return wave * 2 + tip;
-  });
-  return spriteOf(frames, cycle);
+  return {
+    wind: true,
+    ...spriteOf(
+      frames,
+      Array.from({ length: 12 }, (_, i) => (Math.floor(i / 3) + order) % 4),
+    ),
+  };
 }
 
 export function bladeSign(footprint: Footprint, door: Side, height: number, lit: boolean): Annex {
@@ -164,6 +173,7 @@ export function bladeSign(footprint: Footprint, door: Side, height: number, lit:
   const paint: Paint = (brush, width, tall) => {
     brush.rect(0, 0, width, tall, "trim");
     if (width < 3) return;
+    if (lit) brush.mark("litSign", 1, 1, width - 2, tall - 2);
     brush.rect(1, 1, width - 2, tall - 2, lit ? "hue.b" : "hue.d");
     for (let y = 2; y < tall - 2; y += 3) brush.rect(1, y, width - 2, 1, lit ? "hue.h" : "hue.m");
   };

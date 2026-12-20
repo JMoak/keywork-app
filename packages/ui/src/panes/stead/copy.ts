@@ -49,7 +49,7 @@ export function headLine(facts: {
   creatures: number;
   needYou: number;
   working: number;
-  phase: SkyPhase;
+  phase: SkyPhase | undefined;
   clock: string;
   floating?: string | undefined;
 }): string {
@@ -58,7 +58,7 @@ export function headLine(facts: {
     facts.needYou > 0 ? needYouCount(facts.needYou) : undefined,
     facts.working > 0 ? `${facts.working} working` : undefined,
     facts.floating === undefined || facts.creatures < 2 ? undefined : `${facts.floating} floats`,
-    `${skyWords[facts.phase]} ${facts.clock}`,
+    facts.phase === undefined ? facts.clock : `${skyWords[facts.phase]} ${facts.clock}`,
   ];
   return parts.filter((part) => part !== undefined).join(" · ");
 }

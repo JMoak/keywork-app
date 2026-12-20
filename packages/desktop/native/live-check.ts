@@ -75,14 +75,14 @@ async function check(binary: string) {
     const initial = await feed.next("initial snapshot");
     assert.ok(!initial.item);
     assert.equal(await client.prompt(pip.conversation, prompt, "queue"), "started");
-    const working = await feed.next("working", (frame) => frame.item?.label.includes("working"));
+    const working = await feed.next("working", (frame) => frame.item?.state === "working");
     assert.ok(working.item && working.revision > initial.revision);
     await bounded(fixture.requested, "loopback prompt");
     fixture.release();
-    const ready = await feed.next("replied", (frame) => frame.item?.label.includes("replied"));
+    const ready = await feed.next("replied", (frame) => frame.item?.state === "replied");
     assert.ok(ready.item && ready.revision > working.revision);
     assert.equal(ready.item.id, working.item.id);
-    assert.ok(ready.item.detail.includes(reply));
+    assert.ok(ready.item.line.includes(reply));
     console.log("Live update passed");
 
     await stop(child);
@@ -231,14 +231,16 @@ function frames(child: ChildProcessWithoutNullStreams) {
       const [kind, revision, count, ...fields] = line.value.split("\t");
       if (kind === "unavailable") return;
       if (kind !== "feed") continue;
-      assert.equal(fields.length, 3 * Number(count));
-      let item: { id: string; label: string; detail: string } | undefined;
-      for (let index = 0; index < fields.length; index += 3) {
-        const [id, label, detail] = fields.slice(index, index + 3);
-        assert.ok(id && label && detail !== undefined);
-        if (!label.includes(prompt)) continue;
+      assert.equal(fields.length, 8 * Number(count));
+      let item: { id: string; state: string; line: string; fields: string[] } | undefined;
+      for (let index = 0; index < fields.length; index += 8) {
+        const row = fields.slice(index, index + 8);
+        const [id, name, state, title, line, stale, detail, author] = row;
+        assert.ok(id && name && state && title !== undefined && line !== undefined);
+        assert.ok((stale === "0" || stale === "1") && detail !== undefined && author !== undefined);
+        if (title !== prompt) continue;
         assert.ok(!item, "Duplicate prompt");
-        item = { id, label, detail };
+        item = { id, state, line, fields: row };
       }
       return { revision: Number(revision), item };
     }
@@ -282,6 +284,15 @@ function frames(child: ChildProcessWithoutNullStreams) {
   };
 }
 
+function assistantSays(fields: string[], text: string) {
+  return (
+    fields[0] === "chat" &&
+    fields
+      .slice(6)
+      .some((role, i) => i % 2 === 0 && role === "assistant" && fields[i + 7]?.includes(text))
+  );
+}
+
 async function checkConversation(
   bridge: ChildProcessWithoutNullStreams,
   feed: ReturnType<typeof frames>,
@@ -298,7 +309,7 @@ async function checkConversation(
     "conversation stream",
     ([kind, , , ready]) => kind === "chat" && ready === "1",
   );
-  assert.ok(chat[4]?.includes(reply), "Restored transcript missing reply");
+  assert.ok(assistantSays(chat, reply), "Restored transcript missing reply");
   console.log("Restored native conversation passed");
   let serial = 0;
   for (const choice of ["deny", "allow"] as const) {
@@ -306,22 +317,23 @@ async function checkConversation(
     const message = `Please write ${name} for this test.`;
     send(`talk-send 1 1 ${++serial} ${Buffer.from(message).toString("hex")}`);
     const ask = await feed.wait(`review ${name}`, ([kind, , , , text]) => kind === "ask" && !!text);
-    assert.ok(ask[4]?.includes(name) && ask[4]?.includes("Tool   write"), "Unexpected operation");
+    const action = ask[4]?.split("\x1f", 1)[0];
+    assert.ok(
+      action?.startsWith("asks to write ") && action.endsWith(name),
+      "Unexpected operation",
+    );
     assert.ok(!existsSync(join(cwd, name)));
     send(`talk-answer 1 1 ${ask[3]} ${choice}`);
     if (choice === "allow") {
-      const partial = await feed.wait(
-        "streamed text before completion",
-        ([kind, , , , text]) =>
-          kind === "chat" && !!text?.includes("Finished checking garden-allow"),
+      const partial = await feed.wait("streamed text before completion", (fields) =>
+        assistantSays(fields, "Finished checking garden-allow"),
       );
-      assert.ok(!partial[4]?.includes("Finished checking garden-allow.txt."));
+      assert.ok(!assistantSays(partial, "Finished checking garden-allow.txt."));
       finishReply();
       console.log("Live partial reply passed");
     }
-    await feed.wait(
-      `${choice} complete`,
-      ([kind, , , , text]) => kind === "chat" && !!text?.includes(`Finished checking ${name}.`),
+    await feed.wait(`${choice} complete`, (fields) =>
+      assistantSays(fields, `Finished checking ${name}.`),
     );
     if (choice === "deny") assert.ok(!existsSync(join(cwd, name)));
     else assert.equal(readFileSync(join(cwd, name), "utf8"), "Garden test");

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ConsoleClient } from "@keywork-app/client";
 import { type FeedItem, isServedRefusal } from "@keywork-app/protocol";
+import { firstKit, identityCount, identityIndex } from "../../habitat/src/block/index.ts";
 import { creatureIds, resolveSkinId } from "../../habitat/src/skins/index.ts";
 import { stateWords } from "../../ui/src/feed/look.ts";
 import { newestFirst } from "../../ui/src/feed/order.ts";
@@ -14,6 +15,7 @@ export type Contact = {
   key: string;
   skin: number;
   seed?: number | undefined;
+  created?: string | undefined;
   example?: { body: string; answer: string };
 };
 
@@ -51,9 +53,10 @@ export function townFrame(
   for (const item of newestFirst(visible)) {
     if (item.creature && !latest.has(item.creature)) latest.set(item.creature, item);
   }
-  const rows = people.flatMap(({ key, name, slug, skin, example }) => {
+  const rows = people.flatMap(({ key, name, slug, skin, seed, example }, index) => {
+    const coat = identityIndex(seed ?? index, identityCount(firstKit));
     const item = latest.get(example ? name : slug);
-    if (!item) return [key, name, "At home", "", -1, skin];
+    if (!item) return [key, name, "At home", "", -1, skin, coat];
     const state = stateWords[item.state];
     const title = example ? (item.title.split("   ·   ")[0] ?? item.title) : item.title;
     return [
@@ -63,6 +66,7 @@ export function townFrame(
       clean(title.slice(0, 230)),
       visible.indexOf(item),
       skin,
+      coat,
     ];
   });
   return ["town", revision, people.length, ...rows].join("\t");
@@ -84,7 +88,7 @@ async function residents(client: Pick<ConsoleClient, "creatures">) {
     }
   }
   const people: Contact[] = [];
-  for (const { name, slug, conversation, skin, seed } of listed) {
+  for (const { name, slug, conversation, skin, seed, created } of listed) {
     if (
       !identifier(conversation) ||
       !identifier(slug) ||
@@ -101,6 +105,7 @@ async function residents(client: Pick<ConsoleClient, "creatures">) {
         conversation,
         key: identity(slug, conversation),
         seed,
+        created: Number.isFinite(Date.parse(created)) ? created : undefined,
         skin: skins.indexOf(resolveSkinId(skin, seed)),
       });
     if (people.length === 100) break;

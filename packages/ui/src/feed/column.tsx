@@ -1,6 +1,8 @@
 import type { TickScheduler } from "@keywork-app/client";
 import type { CreatureSummary, FeedItem, ServedRefusal } from "@keywork-app/protocol";
-import { type Accessor, createMemo, createSignal, type JSX, onCleanup, Show } from "solid-js";
+import { type Accessor, createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
+import { DrawBoundary } from "../chrome/draw-boundary.tsx";
+import { KeyHint } from "../chrome/key-act.tsx";
 import type { HostPort } from "../host/port.ts";
 import type { Rect } from "../layout/index.ts";
 import type { SteadPlaceBoard } from "../panes/stead/block/board.ts";
@@ -38,6 +40,14 @@ export interface FeedColumnProps {
 // away below a fold. It stands wherever a surface gives it a column's room; given a seat, it
 // stands there over the ground with no heading, and names its keys only while they are asked for.
 export function FeedColumn(props: FeedColumnProps) {
+  return (
+    <DrawBoundary part="The feed" fallbackClass="kw-feed-column" seat={seated(props.seat)}>
+      <Column {...props} />
+    </DrawBoundary>
+  );
+}
+
+function Column(props: FeedColumnProps) {
   const view = props.feed.view();
   const cast = createFeedCast({
     creatures: () => props.creatures(),
@@ -45,14 +55,9 @@ export function FeedColumn(props: FeedColumnProps) {
   });
   const consoleOnDesk = followConsole(props.host?.surfaces);
   const [historyOpen, setHistoryOpen] = createSignal(false);
-  const history = createMemo(() =>
-    props.feed.store.history().slice(0, feedLook.historyShownAtMost),
+  const counted = createMemo(() =>
+    Object.values(props.feed.store.folded()).reduce((sum, count) => sum + count, 0),
   );
-  const older = createMemo(() => {
-    const beyond = props.feed.store.history().length - history().length;
-    const counted = Object.values(props.feed.store.folded()).reduce((sum, count) => sum + count, 0);
-    return beyond + counted;
-  });
   const needing = createMemo(() => view.items().filter(needsHim).length);
   const goToNeedingHim = (): void => {
     view.touched();
@@ -70,7 +75,7 @@ export function FeedColumn(props: FeedColumnProps) {
       ? undefined
       : { x: workshop.x + workshop.width / 2, y: workshop.y + workshop.height / 2 };
   };
-  const footLine = (): string =>
+  const footLine = () =>
     props.keys.active()
       ? feedCopy.walkHint
       : idleHint(props.chordsOf(feedFocusActionId)[0], props.chordsOf(feedNeedsActionId)[0]);
@@ -105,7 +110,7 @@ export function FeedColumn(props: FeedColumnProps) {
           feed={props.feed}
           view={view}
           items={view.items()}
-          history={history()}
+          history={props.feed.store.history()}
           fold={
             props.feed.store.history().length === 0
               ? undefined
@@ -132,12 +137,27 @@ export function FeedColumn(props: FeedColumnProps) {
         <Show when={view.items().length === 0 && props.feed.store.history().length === 0}>
           <p class="kw-feed-empty">{feedCopy.empty}</p>
         </Show>
-        <Show when={historyOpen() && older() > 0}>
-          <p class="kw-feed-older">{foldedLine(older())}</p>
+        <Show when={historyOpen() && counted() > 0}>
+          <p class="kw-feed-older">{foldedLine(counted())}</p>
         </Show>
       </div>
       <Show when={footShown()}>
-        <p class="kw-feed-foot">{footLine()}</p>
+        <p class="kw-feed-foot">
+          <For each={footLine()}>
+            {([word, ...keys]) => (
+              <span>
+                <For each={keys}>
+                  {(key) => (
+                    <>
+                      <KeyHint>{key}</KeyHint>{" "}
+                    </>
+                  )}
+                </For>
+                {word}
+              </span>
+            )}
+          </For>
+        </p>
       </Show>
     </aside>
   );
@@ -153,11 +173,11 @@ function seated(seat: Rect | undefined): JSX.CSSProperties {
   };
 }
 
-function idleHint(focus: string | undefined, needs: string | undefined): string {
+function idleHint(focus: string | undefined, needs: string | undefined) {
   return [
-    ...(focus === undefined ? [] : [`${focus} keys`]),
-    ...(needs === undefined ? [] : [`${needs} what needs you`]),
-  ].join(" · ");
+    ...(focus === undefined ? [] : [["keys", focus] as const]),
+    ...(needs === undefined ? [] : [["what needs you", needs] as const]),
+  ];
 }
 
 function followConsole(surfaces: SurfacesPort | undefined): Accessor<ScreenRect | undefined> {

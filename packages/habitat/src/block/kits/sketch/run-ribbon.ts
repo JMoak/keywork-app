@@ -23,6 +23,7 @@ export function runRibbonPlace(
 export function runRibbon(brush: Brush, tier: number, at: RibbonPlace): void {
   const cloth = cloths[tier - 1];
   if (cloth === undefined) return;
+  brush.mark("ribbon", at.x, at.y, ribbonWidth, 5);
   brush.rect(at.x, at.y, ribbonWidth, 3, cloth.rosette);
   brush.dot(at.x + 1, at.y + 1, cloth.heart);
   brush.rect(at.x, at.y + 3, ribbonWidth, 1, cloth.tails);

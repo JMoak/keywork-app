@@ -22,8 +22,12 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let check = args.first().is_some_and(|arg| arg == "--check");
     let args = if check { &args[1..] } else { &args[..] };
+    let sample_request =
+        matches!(args,[sample,request] if sample=="--sample" && request=="--request");
+    let busy = matches!(args,[sample,flag] if sample=="--sample" && flag=="--busy");
     let folder = match args {
         [] => None,
+        _ if sample_request || busy => None,
         [sample] if sample == "--sample" => None,
         [flag, path] if flag == "--workspace" && std::path::Path::new(path).is_absolute() => {
             Some(path.as_os_str())
@@ -35,8 +39,10 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(message) = win32::run(folder, check) {
-        if !check {
+    if let Err(message) = win32::run(folder, check, sample_request, busy) {
+        if check {
+            eprintln!("{message}");
+        } else {
             win32::error(message);
         }
         std::process::exit(1);

@@ -1,3 +1,4 @@
+import { oklabOf } from "../theme/oklab.ts";
 import type { Verb } from "./onboarding.ts";
 
 export const stageName = "a new creature";
@@ -7,6 +8,18 @@ export const eggName = "an egg";
 export const nameField = "name";
 export const nameRefused = "a name is one to sixty-four characters";
 export const nameTaken = "that name is taken on this computer";
+export const detailsLabel = "details";
+export const homeFailedLine = "your creature’s home did not open";
+export const backgroundWorkLine = "Your creatures need the engine running to have a home.";
+export const enableBackgroundWork = "Enable background work";
+export const readFailedLine = "the stead could not be read";
+export const noAnswerLine = "the stead did not answer";
+export const setupFailedLine = "it was made, but setup did not finish";
+export const threadFailedLine = "its first conversation did not open";
+
+export function workshopFailedLine(name: string): string {
+  return `${name}'s workshop could not be built`;
+}
 
 export const previousLook = "who: the one before";
 export const nextLook = "who: the next one";
@@ -73,8 +86,19 @@ export const eggKeys = keysLine(eggActs);
 export const meetKeys = keysLine(meetActs);
 export const retryKeys = keysLine(retryActs);
 
-export function coatName(coat: number, coats: number): string {
-  return `colour ${coat} of ${coats}`;
+export function coatName(ink: string): string {
+  const [, a, b] = oklabOf(ink);
+  if (Math.hypot(a, b) < 0.02) return "grey";
+  const hue = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
+  if (hue < 8 || hue >= 325) return "pink";
+  if (hue < 40) return "red";
+  if (hue < 75) return "orange";
+  if (hue < 115) return "yellow";
+  if (hue < 160) return "green";
+  if (hue < 200) return "teal";
+  if (hue < 240) return "cyan";
+  if (hue < 280) return "blue";
+  return "violet";
 }
 
 const lookLines: Readonly<Record<string, string>> = {
@@ -176,7 +200,7 @@ export function noModelMatches(typed: string): string {
 }
 
 export function threadRefusedLine(detail: string): string {
-  return `its first conversation did not open: ${detail}`;
+  return `${threadFailedLine}: ${detail}`;
 }
 
 export const connectKeys = keysLine(connectActs);

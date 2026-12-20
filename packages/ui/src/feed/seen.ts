@@ -1,7 +1,9 @@
 import type { FeedItem } from "@keywork-app/protocol";
-import { onCleanup } from "solid-js";
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
+import type { PausesPort } from "../host/port.ts";
 import { type Realm, windowOf } from "../surfaces/runtime/realm.ts";
 import { feedLook } from "./look.ts";
+import { feedTimes } from "./picks.ts";
 
 export interface SeenSeams {
   looked(): boolean;
@@ -13,6 +15,32 @@ export interface SeenSeams {
 export interface SeenWatch {
   watch(id: string, element: HTMLElement): () => void;
   settle(): void;
+}
+
+export function lookingAtFeed(
+  inFront: Accessor<boolean>,
+  pauses?: Pick<PausesPort, "idleSeconds">,
+) {
+  if (!pauses) return inFront;
+  const [recent, setRecent] = createSignal(false);
+  createEffect(() => {
+    if (!inFront()) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      const seconds = await pauses.idleSeconds().catch(() => Number.POSITIVE_INFINITY);
+      if (stopped) return;
+      setRecent(seconds < feedTimes.unattendedAfterSeconds);
+      timer = setTimeout(check, feedTimes.idleAskedEveryMs);
+    };
+    void check();
+    onCleanup(() => {
+      stopped = true;
+      clearTimeout(timer);
+      setRecent(false);
+    });
+  });
+  return () => inFront() && recent();
 }
 
 // An item is seen once it has stood in view for a moment while the feed was being looked at. A

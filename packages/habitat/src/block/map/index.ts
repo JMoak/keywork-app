@@ -22,6 +22,7 @@ export {
   type MachineReading,
   noLands,
   sameLandMemory,
+  withModelLenders,
 } from "./lands.ts";
 export { cellsOf, type HomeRect, homeRectOf, type LandPlace, landPlace } from "./layout.ts";
 export {

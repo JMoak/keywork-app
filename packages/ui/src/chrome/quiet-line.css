@@ -29,10 +29,7 @@
 
 .kw-quiet-key {
   flex: none;
-  padding: 0 0.5ch;
-  font: inherit;
-  color: var(--kw-background);
-  background: var(--kw-accent);
+  color: var(--kw-accent);
 }
 
 .kw-quiet-legend {
@@ -42,7 +39,6 @@
   color: var(--kw-text-dim);
 }
 .kw-quiet-legend kbd {
-  font: inherit;
   color: var(--kw-text);
 }
 
@@ -61,13 +57,8 @@
   pointer-events: auto;
 }
 .kw-quiet-update > button {
-  margin: 0 0 0 1ch;
-  padding: 0;
-  border: 0;
-  font: inherit;
+  margin-left: 1ch;
   color: var(--kw-text-mid);
-  background: none;
-  cursor: pointer;
 }
 .kw-quiet-update > button:hover,
 .kw-quiet-update > button:focus-visible {

@@ -1,6 +1,9 @@
 import type { FeedItem } from "@keywork-app/protocol";
-import { createMemo, For, type JSX, Show } from "solid-js";
-import { isElement } from "../surfaces/runtime/realm.ts";
+import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
+import { KeyHint } from "../chrome/key-act.tsx";
+import { waitWhenItAppears } from "../page/ask-card-answers.tsx";
+import { admitsAnswer, answersTakeKeys, answersTakePresses } from "../page/ask-card-guard.ts";
+import { isElement, observeSize } from "../surfaces/runtime/realm.ts";
 import type { FeedWho } from "./cast.ts";
 import {
   type AnswerKey,
@@ -20,6 +23,7 @@ import { needsHim } from "./order.ts";
 
 export interface FeedItemProps {
   item: FeedItem;
+  command?: string | null | undefined;
   form: FeedForm;
   who: FeedWho | undefined;
   now: number;
@@ -44,7 +48,23 @@ export interface FeedItemProps {
 // row has no room for the title beside its line, so until there is a line the title stands there.
 export function FeedItemView(props: FeedItemProps) {
   let root: HTMLDivElement | undefined;
-  const keys = createMemo(() => answerKeysOf(props.item, props.askingWhy));
+  const keys = createMemo(() => answerKeysOf(props.item, props.askingWhy, props.command));
+  const [fits, setFits] = createSignal(false);
+  const compactCommand = () => props.form === "row" && !!props.command;
+  const opensOnly = () => compactCommand() && !fits();
+  const watchCommand = () => {
+    if (!root || !compactCommand()) return;
+    const row = root;
+    const measure = () => setFits(commandFits(row));
+    measure();
+    const parts = row.querySelectorAll(".kw-feed-command, .kw-feed-command > span, .kw-feed-keys");
+    for (const part of parts) onCleanup(observeSize(part, measure));
+  };
+  waitWhenItAppears(() =>
+    keys().length && !opensOnly()
+      ? JSON.stringify([props.item.needs, props.cursor, props.askingWhy])
+      : undefined,
+  );
   const chip = createMemo(() =>
     setChipOf(props.item, props.shortChip || props.form === "row", props.standsOut),
   );
@@ -67,9 +87,11 @@ export function FeedItemView(props: FeedItemProps) {
       >
         <QuietMark />
       </ToolButton>
-      <ToolButton label={feedCopy.putAway} hint="x" onPress={() => props.onPutAway()}>
-        <PutAwayMark />
-      </ToolButton>
+      <Show when={!needsHim(props.item) || props.item.needs?.kind !== "ask"}>
+        <ToolButton label={feedCopy.putAway} hint="x" onPress={() => props.onPutAway()}>
+          <PutAwayMark />
+        </ToolButton>
+      </Show>
     </span>
   );
   const undo = (
@@ -94,6 +116,29 @@ export function FeedItemView(props: FeedItemProps) {
     </Show>
   );
   const once = createMemo(() => saidOnce(props.item.title, props.item.line?.text));
+  const placeBesideTitle = () => {
+    const place = placeOf(props.item);
+    return place && props.item.title.split(" · ").includes(place) ? undefined : place;
+  };
+  const missing = () => (
+    <span class="kw-feed-line kw-feed-missing" title={feedCopy.commandMissing}>
+      {props.form === "row" ? feedCopy.openForCommand : feedCopy.commandMissing}
+    </span>
+  );
+  const command = (
+    <code class="kw-feed-line kw-feed-command" title={props.command ?? undefined}>
+      <Show
+        when={compactCommand()}
+        fallback={
+          <For each={props.command?.match(/\s+|[^\s/\\]+[/\\]?|[/\\]/gu)}>
+            {(part) => (/^\s/u.test(part) ? part : <span class="kw-feed-part">{part}</span>)}
+          </For>
+        }
+      >
+        <span>{props.command?.replace(/[\r\n][\s\S]*/, "…")}</span>
+      </Show>
+    </code>
+  );
   const line = (
     <span class="kw-feed-line" data-by={props.item.line?.by} title={props.item.line?.text}>
       {props.item.line?.text}
@@ -120,6 +165,15 @@ export function FeedItemView(props: FeedItemProps) {
   );
   const row = (shown: string): string | undefined => (props.form === "row" ? shown : undefined);
   const chips = [undo, set];
+  const name = (
+    <Show when={props.who}>
+      {(who) => (
+        <span class="kw-feed-name" title={who().name}>
+          {who().name}
+        </span>
+      )}
+    </Show>
+  );
   const mark = (
     <StateMark state={props.item.state} stale={stale()} word={stateWords[props.item.state]} />
   );
@@ -138,14 +192,14 @@ export function FeedItemView(props: FeedItemProps) {
       role="option"
       tabIndex={-1}
       aria-selected={props.cursor}
-      aria-label={labelOf(props.item, props.who)}
+      aria-label={labelOf(props.item, props.who, props.command)}
       data-form={props.form}
       data-item={props.item.id}
       data-state={props.item.state}
       data-cursor={props.cursor ? "" : undefined}
       data-quieted={quieted() ? "" : undefined}
       data-stale={stale() ? "" : undefined}
-      data-keys={keys().length > 0 ? "" : undefined}
+      data-keys={keys().length > 0 && !opensOnly() ? "" : undefined}
       data-history={props.history === true ? "" : undefined}
       data-plate={feedLook.plates}
       data-when={whenStands(props.item.changedAt, props.now)}
@@ -166,13 +220,27 @@ export function FeedItemView(props: FeedItemProps) {
         fallback={
           <div class="kw-feed-body">
             <span class="kw-feed-dot" aria-hidden="true" />
-            <Show when={props.who}>{(who) => <span class="kw-feed-name">{who().name}</span>}</Show>
+            {name}
             {mark}
-            {lineOrTitle}
+            <Show when={props.command} fallback={props.command === null ? missing() : lineOrTitle}>
+              {command}
+            </Show>
             {tools}
             {undo}
             <Show when={keys().length > 0} fallback={set}>
-              <AnswerKeys keys={keys()} letters onAnswer={props.onAnswer} />
+              <span class="kw-feed-row-actions" ref={() => createEffect(watchCommand)}>
+                <AnswerKeys
+                  keys={keys()}
+                  numbersOnly={props.item.needs?.kind === "question"}
+                  hidden={opensOnly()}
+                  onAnswer={props.onAnswer}
+                />
+                <Show when={opensOnly()}>
+                  <span class="kw-feed-open">
+                    <KeyHint>enter</KeyHint> opens
+                  </span>
+                </Show>
+              </span>
             </Show>
           </div>
         }
@@ -180,7 +248,7 @@ export function FeedItemView(props: FeedItemProps) {
         <div class="kw-feed-body">
           <span class="kw-feed-dot" aria-hidden="true" />
           <div class="kw-feed-head">
-            <Show when={props.who}>{(who) => <span class="kw-feed-name">{who().name}</span>}</Show>
+            {name}
             <Show
               when={once().title}
               fallback={
@@ -191,7 +259,7 @@ export function FeedItemView(props: FeedItemProps) {
             >
               <span class="kw-feed-title" title={props.item.title}>
                 {props.item.title}
-                <Show when={placeOf(props.item)}>
+                <Show when={placeBesideTitle()}>
                   {(place) => <span class="kw-feed-place"> · {place()}</span>}
                 </Show>
               </span>
@@ -217,9 +285,12 @@ export function FeedItemView(props: FeedItemProps) {
                 {feedCopy.stale}
               </span>
             </Show>
-            {lineOnce}
+            <Show when={props.command} fallback={lineOnce}>
+              {command}
+            </Show>
             {feedLook.chipsStand === "by-the-line" && chips}
           </div>
+          <Show when={props.command === null}>{missing()}</Show>
           <Show when={keys().length > 0}>
             <AnswerKeys keys={keys()} why={props.askingWhy} onAnswer={props.onAnswer} />
           </Show>
@@ -229,14 +300,30 @@ export function FeedItemView(props: FeedItemProps) {
   );
 }
 
+export function commandFits(row: HTMLElement): boolean {
+  const code = row.querySelector<HTMLElement>(".kw-feed-command");
+  const text = code?.firstElementChild;
+  const keys = row.querySelector<HTMLElement>(".kw-feed-keys");
+  const actions = keys?.parentElement;
+  if (!code || !text || !keys || !actions || /[\r\n]/.test(code.title)) return false;
+  const width = (element: Element) => element.getBoundingClientRect().width;
+  const commandWidth = width(text);
+  const keyWidth = width(keys);
+  return (
+    commandWidth > 0 && keyWidth > 0 && commandWidth + keyWidth <= width(code) + width(actions)
+  );
+}
+
 function AnswerKeys(props: {
   keys: readonly AnswerKey[];
-  letters?: boolean;
+  numbersOnly?: boolean;
+  hidden?: boolean;
   why?: boolean;
   onAnswer(key: AnswerKey): void;
 }) {
+  let pressedReady = true;
   return (
-    <span class="kw-feed-keys">
+    <span class="kw-feed-keys" inert={props.hidden} aria-hidden={props.hidden}>
       <Show when={props.why === true}>
         <span class="kw-feed-why">{feedCopy.whyPrompt}</span>
       </Show>
@@ -245,13 +332,23 @@ function AnswerKeys(props: {
           <button
             type="button"
             tabIndex={-1}
-            class="kw-feed-key"
+            class="kw-quiet-button kw-answer kw-feed-key"
+            data-waiting={key.gives !== "back" && !answersTakePresses() ? "" : undefined}
+            aria-disabled={key.gives !== "back" && !answersTakePresses() ? "true" : undefined}
             title={`${key.key} ${key.label}`}
             aria-label={key.label}
-            onClick={() => props.onAnswer(key)}
+            disabled={props.hidden}
+            onPointerDown={() => {
+              pressedReady = admitsAnswer("pointer");
+            }}
+            onClick={() => {
+              if (pressedReady || key.gives === "back") props.onAnswer(key);
+              pressedReady = true;
+            }}
           >
-            <kbd>{key.key}</kbd>
-            <Show when={props.letters !== true}>
+            <KeyHint waiting={key.gives !== "back" && !answersTakeKeys()}>{key.key}</KeyHint>
+            <Show when={!props.numbersOnly}>
+              {" "}
               <span>{key.label}</span>
             </Show>
           </button>
@@ -292,14 +389,15 @@ function whoStyle(who: FeedWho | undefined): JSX.CSSProperties | undefined {
   return who === undefined ? undefined : { "--kw-feed-who": `var(--kw-ramp-${who.hue})` };
 }
 
-function labelOf(item: FeedItem, who: FeedWho | undefined): string {
+function labelOf(item: FeedItem, who: FeedWho | undefined, command?: string | null): string {
   const stale = item.stale && item.state === "working" ? `, ${feedCopy.stale}` : "";
   const once = saidOnce(item.title, item.line?.text);
   const parts = [
     who?.name,
     once.title ? item.title : undefined,
     `${stateWords[item.state]}${stale}`,
-    once.line ? item.line?.text : undefined,
+    command ?? (once.line ? item.line?.text : undefined),
+    command === null ? feedCopy.commandMissing : undefined,
   ];
   return parts.filter((part) => part !== undefined && part !== "").join(", ");
 }

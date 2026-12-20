@@ -104,9 +104,8 @@
   border: none;
   cursor: pointer;
 }
-.kw-stead-answer kbd,
-.kw-stead-line-answer kbd {
-  font: inherit;
+.kw-stead-answer .kw-key-hint,
+.kw-stead-line-answer .kw-key-hint {
   color: var(--kw-text-dim);
 }
 .kw-stead-answer[data-tone="grant"],

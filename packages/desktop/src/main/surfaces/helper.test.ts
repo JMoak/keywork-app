@@ -180,18 +180,31 @@ describe("a frame colour", () => {
 });
 
 describe("the helper's process", () => {
+  it("drains stderr and reports its last words on retirement", async () => {
+    const pipes = helperPipes(process.execPath, [
+      "-e",
+      "process.stderr.write('x'.repeat(256 * 1024) + 'permission denied')",
+    ]);
+    const news = await new Promise<string>((resolve) => {
+      panesHelper(pipes, helperParentPid, resolve);
+    });
+    expect(news).toContain("retired");
+    expect(news).toMatch(/permission denied$/);
+    expect(news.length).toBeLessThan(5000);
+  });
+
   it("that cannot be started is reported closed, and takes writes and a kill without throwing", async () => {
     const pipes = helperPipes(join(import.meta.dirname, "no-such-panes-mover.exe"));
-    const closed = new Promise<void>((resolve) => pipes.onClosed(resolve));
+    const closed = new Promise<string>((resolve) => pipes.onClosed(resolve));
     expect(() => pipes.write("stats")).not.toThrow();
-    await closed;
+    expect(await closed).toContain("ENOENT");
     expect(() => pipes.write("stats")).not.toThrow();
     expect(() => pipes.kill()).not.toThrow();
   });
 
   it("that ends with lines still being written to it is reported closed, with no error left unheard", async () => {
     const pipes = helperPipes(process.execPath);
-    const closed = new Promise<void>((resolve) => pipes.onClosed(resolve));
+    const closed = new Promise<string>((resolve) => pipes.onClosed(resolve));
     const writeMany = (): void => {
       for (let line = 0; line < 200; line += 1) pipes.write("stats");
     };

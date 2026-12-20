@@ -5,7 +5,18 @@ export function createOnboardingController() {
   const [requested, setRequested] = createSignal(false);
   const [active, setActive] = createSignal<Onboarding>();
   const [card, setCard] = createSignal<HTMLElement>();
+  const [connection, setConnection] = createSignal<{
+    workspace: string;
+    use?: ((reference: string) => Promise<void>) | undefined;
+  }>();
   return {
+    connection,
+    connect: (workspace: string, use?: (reference: string) => Promise<void>): void => {
+      setConnection({ workspace, use });
+    },
+    closeConnection: (): void => {
+      setConnection(undefined);
+    },
     requested,
     request: () => setRequested(true),
     clearRequest: () => setRequested(false),

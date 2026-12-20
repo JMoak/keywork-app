@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { steadProfile } from "@keywork-app/product";
 import type {
   CreatureDetail,
@@ -119,6 +121,27 @@ describe("the middle of the ground on a stead", () => {
     const { asked } = aFreshStead([creature("wren", "Wren"), creature("fern", "Fern")]);
     await waitFor(() => expect(seatedTalk()).toBe("Wren at home"));
     expect(new Set(asked)).toEqual(new Set(["wren"]));
+  });
+
+  it("fades only the scrolling transcript within the space above its first line", async () => {
+    render(() => (
+      <style>
+        {readFileSync(join(import.meta.dirname, "../page/page.css"), "utf8")}
+        {readFileSync(join(import.meta.dirname, "front.css"), "utf8")}
+      </style>
+    ));
+    aFreshStead([creature("wren", "Wren")]);
+    const pane = await screen.findByRole("region", { name: "conversation" });
+    const transcript = await screen.findByRole("log");
+    pane.style.setProperty("--kw-half", "12px");
+    const inset = getComputedStyle(transcript).paddingTop;
+    const scroller = getComputedStyle(pane);
+    expect(inset).toBe("12px");
+    expect(scroller.scrollPaddingTop).toBe(inset);
+    const mask = scroller.maskImage.replaceAll("var(--kw-half)", inset);
+    expect(mask).toMatch(/linear-gradient\(\s*to bottom,\s*transparent 0/);
+    expect(mask).toMatch(/0 12px,\s*currentColor 0/);
+    expect(getComputedStyle(transcript).maskImage).not.toContain("gradient");
   });
 
   it("holds the conversation of the creature last chosen", async () => {

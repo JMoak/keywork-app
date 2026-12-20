@@ -15,6 +15,10 @@ export interface SketchStyle {
   readonly inlay: boolean;
 }
 
+export function streetStyle(style: SketchStyle) {
+  return style.piers ? "deco" : style.ribbon ? "neon" : style.frames ? "lantern" : "terrace";
+}
+
 export const plainStyle = {
   piers: false,
   stone: false,

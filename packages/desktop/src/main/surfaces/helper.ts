@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { type HelperProcess, helperProcess } from "../helper-process.ts";
 import {
   type LeavingStyle,
   noStagecraft,
@@ -18,11 +18,8 @@ export const plansProtocol = 2;
 
 export const plansArguments: readonly string[] = [`--protocol=${plansProtocol}`];
 
-export interface HelperPipes {
+export interface HelperPipes extends HelperProcess {
   write(line: string): void;
-  onLine(listener: (line: string) => void): void;
-  onClosed(listener: () => void): void;
-  kill(): void;
 }
 
 export interface Journey {
@@ -135,7 +132,7 @@ export const moverStartsAgainAtMost = 5;
 export function panesHelper(
   pipes: HelperPipes,
   parentPid: number,
-  tell: (news: string) => void = () => undefined,
+  tell: (news: string, kind?: "motion") => void = () => undefined,
   asBefore?: () => HelperPipes,
   afresh?: () => HelperPipes,
 ): PanesHelper {
@@ -173,10 +170,10 @@ export function panesHelper(
     watcher?.retired();
     try {
       listenTo(afresh());
-    } catch {
+    } catch (cause) {
       state = "over";
       lost.kill();
-      tell(`the panes mover is retired for this session: ${why}, and it would not start again`);
+      tell(`the panes mover is retired for this session: ${why}, restart failed: ${cause}`);
       return;
     }
     lost.kill();
@@ -207,17 +204,17 @@ export function panesHelper(
   const failedToStart = (why: string): void => {
     const again = startAgain;
     startAgain = undefined;
-    if (again === undefined || !startedAgain(again)) retire(why);
-  };
-
-  const startedAgain = (open: () => HelperPipes): boolean => {
+    if (again === undefined) {
+      retire(why);
+      return;
+    }
     try {
       const before = speaking;
-      listenTo(open());
+      listenTo(again());
       before.kill();
-      return true;
-    } catch {
-      return false;
+      tell(`the panes mover is trying the earlier protocol: ${why}`);
+    } catch (cause) {
+      retire(`${why}, restart failed: ${cause}`);
     }
   };
 
@@ -231,7 +228,8 @@ export function panesHelper(
     if (word === "settled") watcher?.settled(Number(rest[0]));
     else if (word === "stats") watcher?.synced();
     else if (word === "refused") refused(rest[0], rest[1]);
-    else if (word === "in-place") tell(`the panes mover played ${rest[0]} in place (${rest[1]})`);
+    else if (word === "in-place")
+      tell(`the panes mover played ${rest[0]} in place (${rest[1]})`, "motion");
     else if (word === "knows") learned(rest);
   };
 
@@ -248,10 +246,10 @@ export function panesHelper(
       if (state === "starting") greeted(line.trim());
       else if (state === "serving") heard(line.trim());
     });
-    next.onClosed(() => {
+    next.onClosed((reason) => {
       if (speaking !== next) return;
-      if (state === "starting") failedToStart("its process ended");
-      else lose("its process ended");
+      if (state === "starting") failedToStart(reason);
+      else lose(reason);
     });
   };
   listenTo(pipes);
@@ -288,23 +286,14 @@ export function frameColour(hex: unknown): string | undefined {
 
 export function helperPipes(path: string, withArguments: readonly string[] = []): HelperPipes {
   const child = spawn(path, [...withArguments], {
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "pipe"],
     env: {},
     shell: false,
     windowsHide: true,
   });
-  const lines = createInterface({ input: child.stdout });
-  const closed = new Set<() => void>();
-  const tellClosed = (): void => {
-    for (const listener of [...closed]) listener();
-  };
-  for (const source of [child, child.stdin, child.stdout, lines]) source.on("error", tellClosed);
-  child.on("exit", tellClosed);
   return {
+    ...helperProcess(child),
     write: (line) => void child.stdin.write(`${line}\n`),
-    onLine: (listener) => void lines.on("line", listener),
-    onClosed: (listener) => void closed.add(listener),
-    kill: () => void child.kill(),
   };
 }
 

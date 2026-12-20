@@ -1,5 +1,5 @@
 import { keyworkClientOver, ServerRefusal } from "@keywork-app/client";
-import { isServedRefusal } from "@keywork-app/protocol";
+import { isServedRefusal, modelConnectionRoutes } from "@keywork-app/protocol";
 import {
   createResource,
   createSignal,
@@ -12,7 +12,9 @@ import {
 import { tabStopsIn } from "../chrome/tab-trap.ts";
 import type { HostPort } from "../host/port.ts";
 import { hostFetch } from "../host/transport.ts";
+import { servedOperations } from "../panes/mills/port.ts";
 import type { PtyEvent } from "../panes/terminal/session.ts";
+import { ConnectionFields } from "./connection.tsx";
 import {
   type ModelGroup,
   type ModelInventory,
@@ -34,6 +36,7 @@ export interface ModelSetupProps {
   readonly heading: string;
   readonly continueLabel: string;
   readonly scope?: ModelSetupScope;
+  readonly inAppOnly?: boolean;
   readonly current?: SelectedModel | undefined;
   readonly exploreLabel?: string;
   onContinue(selected: SelectedModel): Promise<void> | void;
@@ -43,6 +46,11 @@ export interface ModelSetupProps {
 export function ModelSetup(props: ModelSetupProps) {
   const title = createUniqueId();
   const client = keyworkClientOver(hostFetch(props.host, props.workspace));
+  const [canSave, { mutate: allowSave }] = createResource(async () => {
+    const operations = await servedOperations(client);
+    return modelConnectionRoutes.every((route) => operations.has(route.operationId));
+  });
+  const terminalRoutes = () => !props.inAppOnly && canSave() === false;
   const read = async (refresh = false) => {
     const report = await (refresh ? client.refreshModels() : client.models());
     if (isServedRefusal(report)) throw new ModelInventoryRefusal(report.refused);
@@ -59,6 +67,7 @@ export function ModelSetup(props: ModelSetupProps) {
   const [refreshFailed, setRefreshFailed] = createSignal(false);
   const [continuing, setContinuing] = createSignal(false);
   const [checkingProject, setCheckingProject] = createSignal(false);
+  const [writing, setWriting] = createSignal(false);
   const routeButtons: Partial<Record<ModelGroup, HTMLButtonElement>> = {};
   let heading: HTMLHeadingElement | undefined;
   let closeTerminal: HTMLButtonElement | undefined;
@@ -78,9 +87,26 @@ export function ModelSetup(props: ModelSetupProps) {
       ? freshDefault
       : undefined;
   };
-  const busy = () => refreshing() || continuing() || checkingProject();
+  const busy = () => refreshing() || continuing() || checkingProject() || writing();
   const selectionProblem = () =>
     selected() === undefined ? currentInventory()?.selectionProblem : undefined;
+
+  const showStartingModel = async (reference: string): Promise<void> => {
+    const saved = `new conversations start on ${reference}`;
+    try {
+      const latest = await read();
+      if (disposed) return;
+      setUpdated(latest);
+      setUsingUpdatedDefault(true);
+      setRefreshFailed(false);
+      setNotice(saved);
+    } catch {
+      if (disposed) return;
+      setRefreshFailed(true);
+      setNotice(`${saved}. couldn’t reload the model list. check again.`);
+    }
+    heading?.focus();
+  };
 
   const start = (group: ModelGroup): void => {
     setRetry(group);
@@ -107,7 +133,9 @@ export function ModelSetup(props: ModelSetupProps) {
     };
     const previous = currentInventory()?.selected;
     setRefreshing(true);
-    announce("Checking which model the runtime can use…");
+    announce(
+      props.inAppOnly ? "checking saved connections…" : "Checking which model the runtime can use…",
+    );
     try {
       const report = await read(true);
       if (disposed) return;
@@ -116,7 +144,8 @@ export function ModelSetup(props: ModelSetupProps) {
         setUsingUpdatedDefault(true);
       setUpdated(report);
       setRefreshFailed(false);
-      if (unchanged) announce("Starting model unchanged.");
+      if (props.inAppOnly) announce("saved connections reloaded");
+      else if (unchanged) announce("Starting model unchanged.");
       else
         announce(
           report.selected === undefined && report.selectionProblem === undefined
@@ -126,7 +155,7 @@ export function ModelSetup(props: ModelSetupProps) {
     } catch (cause) {
       if (disposed) return;
       setRefreshFailed(true);
-      announce(refreshNotice(cause));
+      announce(props.inAppOnly ? "couldn’t reload connections. try again." : refreshNotice(cause));
     } finally {
       if (!disposed) setRefreshing(false);
     }
@@ -183,7 +212,12 @@ export function ModelSetup(props: ModelSetupProps) {
     try {
       await props.onContinue(model);
     } catch {
-      if (!disposed) setNotice("The model is selected, but we could not continue. Try again.");
+      if (!disposed)
+        setNotice(
+          props.inAppOnly
+            ? "couldn’t use this model. try again or choose another."
+            : "The model is selected, but we could not continue. Try again.",
+        );
     } finally {
       if (!disposed) setContinuing(false);
     }
@@ -278,8 +312,31 @@ export function ModelSetup(props: ModelSetupProps) {
                 </div>
               )}
             </Show>
+            <ConnectionFields
+              client={client}
+              canSave={canSave()}
+              terminalRoutes={terminalRoutes()}
+              inventory={currentInventory()}
+              busy={busy()}
+              canChoose={props.scope === "conversation" && !refreshFailed()}
+              onUse={(model) => void use(model)}
+              onRefresh={() => void refresh()}
+              onWriting={(active) => {
+                if (active) setNotice(undefined);
+                setWriting(active);
+              }}
+              onConnected={(report) => {
+                setUpdated(setupInventory(report, props.scope));
+                setRefreshFailed(false);
+              }}
+              onStarting={showStartingModel}
+              onUnavailable={() => allowSave(false)}
+            />
+            <Show when={terminalRoutes()}>
+              <p class="kw-model-notice">Set up a new connection in a terminal</p>
+            </Show>
             <div class="kw-model-routes">
-              <For each={modelGroups}>
+              <For each={terminalRoutes() ? modelGroups : []}>
                 {(group) => (
                   <button
                     type="button"
@@ -325,7 +382,9 @@ export function ModelSetup(props: ModelSetupProps) {
             <Show when={!busy() && !refreshFailed() && selectionProblem()}>
               {(detail) => (
                 <p class="kw-model-notice" role="status">
-                  {detail()} Choose a different model or explore first.
+                  {props.inAppOnly
+                    ? "the starting model isn’t available. check another connection."
+                    : `${detail()} Choose a different model or explore first.`}
                 </p>
               )}
             </Show>
@@ -333,7 +392,7 @@ export function ModelSetup(props: ModelSetupProps) {
               <button
                 type="button"
                 class="kw-model-link"
-                disabled={busy()}
+                disabled={busy() && !writing()}
                 onClick={() => props.onExplore()}
               >
                 {props.exploreLabel ?? "Explore first"}

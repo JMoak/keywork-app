@@ -3,6 +3,7 @@ import type { HostPort, MainFault } from "../host/port.ts";
 import type { CommandSpec } from "../palette/commands.ts";
 import { clockWord } from "./clock-word.ts";
 import "./app-fault.css";
+import "./key-act.css";
 
 export type FaultHost = Pick<
   HostPort,
@@ -17,9 +18,25 @@ export interface AppFault {
   putAway(): void;
 }
 
+const rendererFaults = new Set<(message: string) => void>();
+
+export function reportRendererFault(cause: unknown): void {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  for (const report of rendererFaults) report(message);
+}
+
 export function createAppFault(host: FaultHost): AppFault {
   const [standing, setStanding] = createSignal<MainFault>();
   const [detailShown, setDetailShown] = createSignal(false);
+  const report = (message: string) =>
+    setStanding((prior) => ({
+      at: new Date().toISOString(),
+      message,
+      logPath: "",
+      count: (prior?.count ?? 0) + 1,
+    }));
+  rendererFaults.add(report);
+  onCleanup(() => rendererFaults.delete(report));
   onCleanup(host.onMainFault?.(setStanding) ?? (() => {}));
   host.standingMainFault?.().then(
     (fault) => setStanding((newer) => newer ?? fault),
@@ -107,13 +124,13 @@ export function AppFaultCard(props: { fault: AppFault; pinned?: boolean | undefi
             <span class="kw-app-fault-said">{faultLine(fault())}</span>
             <button
               type="button"
-              class="kw-app-fault-act"
+              class="kw-quiet-button kw-app-fault-act"
               aria-expanded={props.fault.detailShown()}
               onClick={() => props.fault.toggleDetail()}
             >
               {props.fault.detailShown() ? faultWords.hide : faultWords.show}
             </button>
-            <button type="button" class="kw-app-fault-act" onClick={putAway}>
+            <button type="button" class="kw-quiet-button kw-app-fault-act" onClick={putAway}>
               {faultWords.putAway}
             </button>
           </p>
@@ -121,7 +138,11 @@ export function AppFaultCard(props: { fault: AppFault; pinned?: boolean | undefi
             <p class="kw-app-fault-detail">{fault().message}</p>
             <p class="kw-app-fault-where">
               <span>{faultWhere(fault(), -new Date().getTimezoneOffset())}</span>
-              <button type="button" class="kw-app-fault-act" onClick={() => props.fault.copy()}>
+              <button
+                type="button"
+                class="kw-quiet-button kw-app-fault-act"
+                onClick={() => props.fault.copy()}
+              >
                 {faultWords.copy}
               </button>
             </p>

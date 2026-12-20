@@ -79,7 +79,10 @@ function slopePaint(step: number, dormer: boolean): Paint {
     brush.rect(0, 0, width, 1, "hue.b");
     brush.rect(0, 1, width, height - 1, "hue.m");
     for (let x = (step % 2) * 3 + 1; x < width; x += 6) brush.rect(x, 0, 1, 1, "hue.l");
-    if (dormer) brush.rect((width >> 1) - 2, 0, 4, height, "lamp");
+    if (dormer) {
+      brush.mark("loft", (width >> 1) - 2, 0, 4, height);
+      brush.rect((width >> 1) - 2, 0, 4, height, "lamp");
+    }
   };
 }
 
@@ -90,6 +93,7 @@ function gablePaint(roof: Roof, step: number): Paint {
     brush.rect(width - 2, 0, 2, height, "hue.d");
     const loft = loftOf(roof, step, width);
     if (loft !== "none") {
+      if (loft === "lit") brush.mark("loft", (width >> 1) - 2, 0, 4, height);
       brush.rect((width >> 1) - 2, 0, 4, height, loft === "lit" ? "lamp" : "glass");
     }
   };

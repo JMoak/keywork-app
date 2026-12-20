@@ -391,9 +391,11 @@ describe("the helper that moves panes", () => {
   });
 
   it("leaves Electron to place the panes when it cannot be started at all", async () => {
+    const logMover = vi.fn();
     const surfaces = startElectronSurfaces({
       ...seams,
       moverPath,
+      logMover,
       openMover: () => {
         throw new Error("spawn EINVAL");
       },
@@ -406,6 +408,7 @@ describe("the helper that moves panes", () => {
       durationMs: 0,
     });
     expect(child.native.getBounds()).toEqual(there);
+    expect(logMover).toHaveBeenCalledWith(expect.stringContaining("spawn EINVAL"));
   });
 
   it("is ended when the app is done with panes outside", () => {

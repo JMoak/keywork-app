@@ -28,7 +28,9 @@ export interface SheetLook {
   readonly night: boolean;
 }
 
-export const cell = { width: 44, height: 40, ground: 34 } as const;
+// Cells are in the figures' own pixels, half an art unit each. The widest figure with a tool reaches
+// 45 pixels either side of its spot, and the tallest stands 61 pixels.
+export const cell = { width: 96, height: 72, ground: 66 } as const;
 
 export function figureSheet(look: SheetLook): Raster {
   const kit = kitNamed(look.kit) ?? kits[0];
@@ -80,7 +82,13 @@ function stamp(
       for (let u = 0; u < frame.width; u += 1) {
         const role = roleAt(frame, u, v);
         if (role === undefined) continue;
-        dot(x + sprite.left + u, y + sprite.top + v, palette.colourOf(role, identityRamp(order)));
+        // A figure centred on its spot can start on a half pixel; floor as the town does, or a write
+        // would land between pixels and scramble their channels.
+        dot(
+          Math.floor(x + sprite.left + u),
+          Math.floor(y + sprite.top + v),
+          palette.colourOf(role, identityRamp(order)),
+        );
       }
     }
   }
@@ -112,7 +120,7 @@ if (import.meta.main) {
       tool: { type: "string", default: "0" },
       medal: { type: "boolean", default: false },
       tick: { type: "string", default: "0" },
-      scale: { type: "string", default: "6" },
+      scale: { type: "string", default: "3" },
       kit: { type: "string", default: "neon" },
       day: { type: "boolean", default: false },
     },

@@ -211,7 +211,7 @@ export function LedgerBand(props: LedgerBandProps) {
               </Show>
               <button
                 type="button"
-                class="kw-talk-act"
+                class="kw-quiet-button kw-talk-act"
                 aria-label={closeLabel}
                 onClick={() => props.talk.close()}
               >

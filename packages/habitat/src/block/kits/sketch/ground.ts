@@ -10,6 +10,7 @@ import {
   topPainted,
   truncated,
 } from "./shapes.ts";
+import { strata } from "./street.ts";
 import type { SketchStyle } from "./style.ts";
 
 export const soilDepth = 16;
@@ -29,7 +30,10 @@ export function groundsOf(style: SketchStyle): (spec: GroundSpec) => Constructio
         { sides: sameSides(rockPaint, "rock") },
       ),
       box(-halfCell, halfCell, -soilDepth, 0, -halfCell, halfCell, {
-        sides: sameSides(soilPaint, "soil"),
+        sides: sameSides((brush, w, h) => {
+          soilPaint(brush, w, h);
+          strata(brush, 0, h, spec.roots ?? 0, spec.night);
+        }, `strata|${spec.roots}|${spec.night}`),
         top: topPainted(
           `ground|${style.inlay}|${JSON.stringify(spec)}`,
           cellPitch,
@@ -47,7 +51,6 @@ const soilPaint: Paint = (brush, width, height) => {
   r(0, 0, width, height, "soil");
   r(0, 0, width, 2, "grassHi");
   r(0, 2, width, 1, "grassLo");
-  r(0, 8, width, 1, "soilLo");
   r(0, 11, width, height - 11, "rock");
   for (let x = 3; x < width; x += 11) {
     r(x, 5 + (x % 3), 2, 1, "soilLo");
@@ -101,7 +104,6 @@ function topPaint(spec: GroundSpec, inlay: boolean): TopPaint {
       brush.wash(foot.x0 + 32, foot.z1 + 28, foot.x1 - foot.x0 - 4, 6, "ink", shade);
     }
     if (!spec.pooled) return;
-    for (const [east, south, grade] of corners) if (grade === 3) pool(brush, east, south);
     const left = spec.cx * cellPitch - halfCell;
     const top = spec.cz * cellPitch - halfCell;
     for (const glow of spec.glow) {
@@ -119,6 +121,10 @@ function topPaint(spec: GroundSpec, inlay: boolean): TopPaint {
 
 function edgeRoad(brush: Brush, edge: Edge, grade: RoadGrade, inlay: Grid | undefined): void {
   if (grade === 0) return;
+  const depth = grade === 1 ? 2 : grade === 2 ? 4 : 8;
+  if (edge === "north" || edge === "south")
+    brush.mark("road", 8, edge === "north" ? 0 : cellPitch - depth, 40, depth);
+  else brush.mark("road", edge === "west" ? 0 : cellPitch - depth, 8, depth, 40);
   const put = (a: number, b: number, along: number, across: number, role: Role): void => {
     if (edge === "north") brush.rect(8 + a, b, along, across, role);
     else if (edge === "south") brush.rect(8 + a, cellPitch - b - across, along, across, role);
@@ -131,12 +137,17 @@ function edgeRoad(brush: Brush, edge: Edge, grade: RoadGrade, inlay: Grid | unde
   }
   if (grade === 2) {
     put(0, 0, 40, 4, "path");
-    for (let a = 4; a < 40; a += 10) put(a, 2, 2, 2, "pathLo");
+    for (let a = 2; a < 40; a += 6) put(a, a % 4, 2, 2, "pathLo");
     return;
   }
   put(0, 0, 40, 6, "cobble");
   put(0, 6, 40, 2, "cobbleLo");
-  for (let a = 0; a < 40; a += 4) put(a, ((a / 4) % 3) * 2, 2, 2, "cobbleLo");
+  for (let row = 0; row < 3; row++) {
+    for (let a = row * 2; a < 40; a += 8) {
+      put(a, row * 2, 2, 2, "cobbleLo");
+      if (a <= 34) put(a + 2, row * 2, 4, 2, (a + row) % 3 ? "cobble" : "path");
+    }
+  }
   if (inlay === undefined) return;
   const pixel = edge === "north" || edge === "south" ? inlay.z : inlay.x;
   put(0, 0, 40, pixel, "cobbleInlay");
@@ -150,6 +161,8 @@ function corner(
   inlay: Grid | undefined,
 ): void {
   if (grade === 0) return;
+  const size = grade === 1 ? 2 : grade === 2 ? 4 : 8;
+  brush.mark("road", east ? cellPitch - size : 0, south ? cellPitch - size : 0, size, size);
   const put = (a: number, b: number, width: number, height: number, role: Role): void =>
     brush.rect(
       east ? cellPitch - a - width : a,
@@ -175,14 +188,4 @@ function corner(
   if (inlay === undefined) return;
   put(0, 0, 8, inlay.z, "cobbleInlay");
   put(0, 0, inlay.x, 8, "cobbleInlay");
-}
-
-function pool(brush: Brush, east: boolean, south: boolean): void {
-  for (let dy = 0; dy < 16; dy += 2) {
-    const wide = Math.round(Math.sqrt(256 - dy * dy) / 2) * 2;
-    const inner = dy < 10 ? Math.round(Math.sqrt(100 - dy * dy) / 2) * 2 : 0;
-    const y = south ? cellPitch - 2 - dy : dy;
-    brush.wash(east ? cellPitch - wide : 0, y, wide, 2, "pool", 0.12);
-    if (inner > 0) brush.wash(east ? cellPitch - inner : 0, y, inner, 2, "pool", 0.14);
-  }
 }

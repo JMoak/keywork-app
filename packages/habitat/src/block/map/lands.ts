@@ -1,3 +1,4 @@
+import type { ModelsReport } from "@keywork-app/protocol";
 import type { LaneKind } from "./kit.ts";
 
 export interface MachineReading {
@@ -28,6 +29,8 @@ export type Lane =
   | { readonly kind: "unknown" };
 
 export interface Land {
+  readonly lends?: boolean;
+  readonly loaded?: boolean;
   readonly id: string;
   readonly name: string | undefined;
   readonly system: string | undefined;
@@ -56,6 +59,18 @@ export function landsOf(census: MachineCensus | undefined, memory: LandMemory): 
     .filter((land) => land.place !== undefined)
     .sort((a, b) => (a.place ?? 0) - (b.place ?? 0));
   return [homeOf(census?.self ?? undefined), ...placed];
+}
+
+export function withModelLenders(lands: readonly Land[], report: ModelsReport | undefined): Land[] {
+  return lands.map((land) => {
+    if (!report || land.kind === "home") return land;
+    const remote = report.nodes.slice(1).find((n) => n.node === land.id);
+    const models = remote?.servers
+      .filter((s) => s.health.state !== "down")
+      .flatMap((s) => s.models);
+    if (!models?.length) return land;
+    return { ...land, lends: true, loaded: models.some((m) => m.loaded) };
+  });
 }
 
 export function landMemoryAfter(memory: LandMemory, census: MachineCensus | undefined): LandMemory {

@@ -41,11 +41,6 @@
   cursor: pointer;
   transition: color var(--kw-tempo-quick);
 }
-.kw-overlay-close > kbd {
-  font: inherit;
-  padding: 0 0.5ch;
-  box-shadow: inset 0 0 0 1px var(--kw-border);
-}
 .kw-overlay-close:hover,
 .kw-overlay-close:focus-visible {
   color: var(--kw-text);
@@ -75,22 +70,11 @@
   font-size: 0.8125rem;
   color: var(--kw-text-dim);
 }
-.kw-palette-modes button {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1ch;
+.kw-palette-modes .kw-quiet-button {
   min-height: 32px;
-  padding: 0.25rem 1ch;
   color: var(--kw-text-mid);
-  font: inherit;
-  cursor: pointer;
-  border: none;
-  border-radius: 5px;
-  background: none;
 }
 .kw-palette-modes kbd {
-  font: inherit;
-  font-size: 0.75rem;
   color: var(--kw-text-dim);
 }
 .kw-palette-modes button:hover {
@@ -101,14 +85,8 @@
   color: var(--kw-accent);
   box-shadow: inset 0 -2px var(--kw-accent);
 }
-.kw-palette-modes button:focus-visible {
-  outline: 2px solid var(--kw-border-focus);
-  outline-offset: 1px;
-}
 .kw-palette-modes .kw-palette-clear {
   margin-left: auto;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 .kw-palette-count {
   margin-left: auto;
@@ -183,8 +161,6 @@
   color: var(--kw-text-dim);
 }
 .kw-palette-shortcut {
-  font: inherit;
-  font-size: 0.8125rem;
   color: var(--kw-text-dim);
 }
 .kw-palette-row[data-selected],
@@ -210,7 +186,7 @@
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .kw-palette-modes kbd {
+  .kw-palette-modes button .kw-key-hint {
     display: none;
   }
 }

@@ -18,10 +18,12 @@ import {
   type LandList,
   landAt,
   landRectsOf,
+  lineAt,
   type MapChange,
   type MapScene,
   mapChangesBetween,
   mapScene,
+  moves,
   type Picture,
   type Point,
   projectorOf,
@@ -30,11 +32,12 @@ import {
   resolveBlockPalette,
   restCamera,
   shiftedList,
-  standingFor,
   tickMs,
+  townLines,
   type View,
   viewOf,
   type Way,
+  wholeScale,
 } from "@keywork-app/habitat/block";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import { onConsoleShownChange, pageUnseen } from "../../../host/page-shown.ts";
@@ -51,20 +54,19 @@ import {
   watchSize,
   watchTheme,
 } from "../painter.ts";
-import { type DeviceSize, deviceSizeOf, type TownLook, tickAt } from "./block-world.tsx";
+import { type DeviceSize, deviceSizeOf, PointLine, type TownLook, tickAt } from "./block-world.tsx";
 import { LandCard } from "./land-card.tsx";
 import "./map.css";
+import { cameraAt } from "./motion.ts";
+import { paintPicture, presentFrame, textureCache } from "./paint.ts";
 import {
-  type CameraMotion,
-  cameraAt,
-  cornered,
-  moving,
-  settled,
-  stillMotion,
-  turned,
-} from "./motion.ts";
-import { paintPicture, textureCache } from "./paint.ts";
-import { type Arrival, arrivalOf, arrived, paintArrival, snapshotOf } from "./transition.ts";
+  type Arrival,
+  arrivalOf,
+  arrived,
+  paintArrival,
+  releaseArrival,
+  snapshotOf,
+} from "./transition.ts";
 
 export interface MapWorldProps {
   readonly kit: Kit;
@@ -111,6 +113,9 @@ export function MapWorld(props: MapWorldProps) {
   const appearance = (): Appearance => props.light ?? themed();
   const [cursor, setCursor] = createSignal<string>();
   const [pointed, setPointed] = createSignal<string>();
+  const [pointLine, setPointLine] = createSignal<string>();
+  const [description, setDescription] = createSignal("");
+  let pointer: { x: number; y: number } | undefined;
   const [layout, setLayout] = createSignal<Layout>({
     rects: new Map(),
     cssPerArt: 1,
@@ -127,12 +132,7 @@ export function MapWorld(props: MapWorldProps) {
       lands: props.lands,
     });
   });
-  const opening = props.look()?.motion;
-  let motion: CameraMotion = stillMotion(
-    opening?.quarter ?? 0,
-    raisedEye,
-    opening?.corner === true,
-  );
+  const front = restCamera(0, 0);
   let palette: BlockPalette | undefined;
   let size: DeviceSize = { width: 1, height: 1, dpr: 1 };
   let journey: Journey | undefined;
@@ -142,6 +142,7 @@ export function MapWorld(props: MapWorldProps) {
   let drawn: LandList | undefined;
   let lastInputAt = Number.NEGATIVE_INFINITY;
   const before = document.createElement("canvas");
+  const buffer = document.createElement("canvas");
 
   const readTheme = (): BlockPalette => {
     const source = paletteSourceOf(stage ?? document.documentElement);
@@ -159,19 +160,18 @@ export function MapWorld(props: MapWorldProps) {
   const framedView = (world: BlockWorld, eye: number, corners: boolean, scale?: number): View => {
     const { room } = props;
     if (room === undefined) {
-      const whole = viewOf(world, size.width, size.height, eye, { corners });
-      return scale === undefined ? whole : { ...whole, scale };
+      return viewOf(world, size.width, size.height, eye, { corners, scale });
     }
     const { dpr } = size;
     const fits = viewOf(world, room.width * dpr, room.height * dpr, eye, { corners }).scale;
-    const at = scale ?? fits;
+    const at = scale === undefined ? fits : wholeScale(scale);
     const toArt = dpr / at;
     return viewOf(world, size.width, size.height, eye, {
       corners,
       scale: at,
       offset: {
-        x: Math.round((room.x + room.width / 2 - size.width / dpr / 2) * toArt),
-        y: Math.round((room.y + room.height / 2 - size.height / dpr / 2) * toArt),
+        x: (room.x + room.width / 2 - size.width / dpr / 2) * toArt,
+        y: (room.y + room.height / 2 - size.height / dpr / 2) * toArt,
       },
     });
   };
@@ -186,36 +186,40 @@ export function MapWorld(props: MapWorldProps) {
     if (look === undefined || map === undefined || canvas === undefined) {
       return { nextWakeAt: undefined, still: true };
     }
-    motion = settled(followed(motion, look.motion, now, reduced), now);
     if (journey === undefined && !painted && !reduced) journey = begun("back", look, map, now);
     if (journey !== undefined) {
       if (reduced) journey = finished(journey);
       else return travel(journey, look, map, now);
     }
-    const view = framedView(map.world, raisedEye, motion.corner);
-    const camera = cameraAt(motion, now);
-    if (arrival !== undefined && arrived(arrival, now)) arrival = undefined;
-    if (!reduced) arrival = arriving(map, camera, view, now) ?? arrival;
-    if (reduced) arrival = undefined;
+    const view = framedView(map.world, 0, false);
+    const camera = front;
+    const nextArrival = reduced ? undefined : arriving(map, camera, view, now);
+    if (nextArrival || reduced || (arrival && arrived(arrival, now))) {
+      releaseArrival(arrival);
+      arrival = nextArrival;
+    }
     const tick = tickAt(now, reduced);
     const colours = props.kit.colours[appearance()];
-    drawn = drawnLands(map.world, map.owners, camera, view, tick, colours.haze, {
-      standing: standingFor(map.world, restCamera(motion.quarter, raisedEye, motion.corner)),
-    });
+    const next = drawnLands(map.world, map.owners, camera, view, tick, colours.haze);
     const picture: Picture = {
-      list: drawn.list,
-      backdrop: backdropOf(colours, view),
-      lights: firefliesOf(colours, view, drawn.list.pivot.y, tick),
+      list: next.list,
+      backdrop: backdropOf(colours, view, next.list),
+      lights: firefliesOf(colours, view, next.list, tick),
     };
-    paintOnto(canvas, picture);
+    paintOnto(buffer, picture);
     if (arrival !== undefined) paintRing(arrival, arrival.ring, now, view.scale);
+    presentFrame(canvas, buffer, size.dpr);
+    drawn = next;
+    if (painted !== map) setDescription(townLines(next.list).join(". "));
+    if (pointer) updatePoint();
     painted = map;
     settleLayout(drawn);
-    const turning = moving(motion, now) || arrival !== undefined;
-    const alive = !reduced && picture.lights.length > 0;
+    const turning = arrival !== undefined;
+    const alive = !reduced && moves(map.world);
     return {
       nextWakeAt: turning ? now : alive ? (tick + 1) * tickMs : undefined,
       still: !turning && !alive,
+      active: turning,
     };
   };
 
@@ -232,6 +236,7 @@ export function MapWorld(props: MapWorldProps) {
   };
 
   const finished = (held: Journey): undefined => {
+    releaseArrival(held.arrival);
     if (held.way === "in") props.onLeft();
     return undefined;
   };
@@ -241,9 +246,10 @@ export function MapWorld(props: MapWorldProps) {
     if (frame.over) {
       journey = finished(held);
       painted = map;
-      return { nextWakeAt: now, still: false };
+      return { nextWakeAt: now, still: false, active: true };
     }
     const colours = props.kit.colours[appearance()];
+    const motion = look.motion;
     const camera: Camera = { angle: cameraAt(motion, now).angle, eye: frame.eye };
     const mapView = framedView(map.world, frame.eye, motion.corner, frame.scale);
     const townView = framedView(look.world, frame.eye, motion.corner, frame.scale);
@@ -267,16 +273,16 @@ export function MapWorld(props: MapWorldProps) {
     const mapPicture: Picture = {
       list: mapList,
       backdrop: backdropOf(colours, mapView),
-      lights: firefliesOf(colours, mapView, mapList.pivot.y, tick),
+      lights: firefliesOf(colours, mapView, mapList, tick),
     };
     const townPicture: Picture = {
       list: townList,
       backdrop: backdropOf(colours, townView),
-      lights: firefliesOf(colours, townView, townList.pivot.y, tick),
+      lights: firefliesOf(colours, townView, townList, tick),
     };
     const [after, outside] =
       held.way === "back" ? [mapPicture, townPicture] : [townPicture, mapPicture];
-    if (canvas !== undefined) paintOnto(canvas, after);
+    paintOnto(buffer, after);
     paintOnto(before, outside);
     const centre = onMap(middle(map).x, 0, middle(map).z);
     const across = Math.max(size.width, size.height) * wholeRing.reach;
@@ -285,17 +291,18 @@ export function MapWorld(props: MapWorldProps) {
       {
         x: centre[0] + dx,
         y: centre[1] + dy,
-        from: (wholeRing.from * held.mapScale) / frame.scale,
-        to: across / frame.scale,
+        from: (wholeRing.from * held.mapScale) / mapView.scale,
+        to: across / mapView.scale,
         local: false,
         delayMs: 0,
         ms: journeyMs,
       },
       now,
-      frame.scale,
+      mapView.scale,
     );
+    if (canvas !== undefined) presentFrame(canvas, buffer, size.dpr);
     if (layout().rects.size > 0) setLayout({ ...layout(), rects: new Map() });
-    return { nextWakeAt: now, still: false };
+    return { nextWakeAt: now, still: false, active: true };
   };
 
   const arriving = (
@@ -322,17 +329,13 @@ export function MapWorld(props: MapWorldProps) {
   const paintOnto = (target: HTMLCanvasElement, picture: Picture): void => {
     if (target.width !== size.width) target.width = size.width;
     if (target.height !== size.height) target.height = size.height;
-    if (target === canvas) {
-      target.style.width = `${size.width / size.dpr}px`;
-      target.style.height = `${size.height / size.dpr}px`;
-    }
     const context = target.getContext("2d");
     if (context !== null) paintPicture(context, picture, paletteNow(), cache);
   };
 
   const paintRing = (held: Arrival<unknown>, ring: Ring, now: number, scale: number): void => {
-    const context = canvas?.getContext("2d");
-    if (context === null || context === undefined) return;
+    const context = buffer.getContext("2d");
+    if (context === null) return;
     const colours = paletteNow();
     const glow = colours.colourOf("lampHi", undefined) ?? colours.background;
     paintArrival(context, { ...held, ring }, now, scale, glow);
@@ -351,6 +354,7 @@ export function MapWorld(props: MapWorldProps) {
   const loop = steadField(
     browserFieldHost(() => stage),
     {
+      stage: () => stage,
       hidden: () => pageUnseen(stage),
       resting: () => !props.focused,
       lastInputAt: () => lastInputAt,
@@ -376,6 +380,7 @@ export function MapWorld(props: MapWorldProps) {
       props.onLeft();
       return;
     }
+    releaseArrival(journey?.arrival);
     journey = begun("in", look, map, Date.now());
     loop.request();
   };
@@ -401,14 +406,22 @@ export function MapWorld(props: MapWorldProps) {
     return id === undefined || !props.focused ? undefined : onStage(layout(), id);
   };
 
-  const landUnder = (event: MouseEvent): Land | undefined => {
+  const under = (event: MouseEvent) => {
     if (drawn === undefined || canvas === undefined || event.target !== canvas) return undefined;
     if (journey !== undefined) return undefined;
     const rect = canvas.getBoundingClientRect();
     const scale = drawn.list.view.scale;
     const x = ((event.clientX - rect.left) * size.dpr) / scale;
     const y = ((event.clientY - rect.top) * size.dpr) / scale;
-    return landNamed(landAt(drawn, x, y));
+    return { x, y };
+  };
+  const updatePoint = (): void => {
+    setPointed(drawn && pointer ? landAt(drawn, pointer.x, pointer.y) : undefined);
+    setPointLine(drawn && pointer ? lineAt(drawn.list, pointer.x, pointer.y) : undefined);
+  };
+  const leave = (): void => {
+    pointer = undefined;
+    updatePoint();
   };
 
   const rethemed = (): void => {
@@ -435,6 +448,10 @@ export function MapWorld(props: MapWorldProps) {
   );
   createEffect(on([() => props.kit, () => props.light], rethemed, { defer: true }));
   onCleanup(loop.stop);
+  onCleanup(() => {
+    releaseArrival(arrival);
+    releaseArrival(journey?.arrival);
+  });
 
   return (
     <div
@@ -442,24 +459,30 @@ export function MapWorld(props: MapWorldProps) {
       ref={stage}
       role="application"
       aria-roledescription="map"
-      aria-label={`the map of your machines seen from the ${props.side}; left and right arrows turn it, m steps into the town`}
+      aria-label={`the map of your machines seen from the ${props.side}`}
+      aria-description={`left and right arrows turn it, m steps into the town. ${description()}`}
       data-side={props.side}
       data-kit={props.kit.id}
       data-lands={props.lands.length}
       data-hit={pointed() === undefined ? undefined : ""}
       onPointerMove={(event) => {
         lastInputAt = Date.now();
-        setPointed(landUnder(event)?.id);
+        pointer = under(event);
+        updatePoint();
       }}
-      onPointerLeave={() => setPointed(undefined)}
+      onPointerLeave={leave}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || pointed() === undefined) return;
         event.preventDefault();
-        setPointed(undefined);
+        leave();
       }}
-      onClick={(event) => press(landUnder(event))}
+      onClick={(event) => {
+        const at = under(event);
+        if (at && drawn) press(landNamed(landAt(drawn, at.x, at.y)));
+      }}
     >
       <canvas class="kw-stead-block-canvas" ref={canvas} />
+      <PointLine line={pointLine()} />
       <Show when={cursorRect()}>
         {(rect) => (
           <span
@@ -492,19 +515,6 @@ export function MapWorld(props: MapWorldProps) {
 }
 
 const journeyRing: Ring = { x: 0, y: 0, from: 0, to: 0, local: false, delayMs: 0, ms: journeyMs };
-
-function followed(
-  motion: CameraMotion,
-  town: CameraMotion,
-  now: number,
-  reduced: boolean,
-): CameraMotion {
-  const turnedToo =
-    town.quarter === motion.quarter
-      ? motion
-      : turned(motion, town.quarter - motion.quarter, now, reduced);
-  return cornered(turnedToo, town.corner, now, reduced);
-}
 
 function onStage(layout: Layout, id: string): Rect | undefined {
   const art = layout.rects.get(id);

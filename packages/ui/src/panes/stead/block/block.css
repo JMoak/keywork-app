@@ -34,8 +34,95 @@
   image-rendering: pixelated;
 }
 
-.kw-stead[data-hit] .kw-stead-block {
+.kw-stead[data-hit] .kw-stead-block:not(.kw-stead-map),
+.kw-stead-place button {
   cursor: pointer;
+}
+
+.kw-stead .kw-stead-block .kw-town-mark {
+  pointer-events: auto;
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge] {
+  --unit: round(up, 1.25px, var(--kw-town-art-pixel));
+  --edge-x: max(3 * var(--unit), var(--kw-town-mark-x));
+  --edge-y: max(3 * var(--unit), var(--kw-town-mark-y) + 14px - 9 * var(--unit));
+  width: calc(14 * var(--unit));
+  height: calc(9 * var(--unit));
+  margin-left: calc(round(nearest, var(--edge-x), var(--unit)) - var(--kw-town-mark-x));
+  margin-top: calc(round(nearest, var(--edge-y), var(--unit)) - var(--kw-town-mark-y));
+  justify-content: center;
+  gap: 0;
+  border: 0;
+  background: var(--kw-town-ink);
+  clip-path: polygon(
+    var(--unit) 0,
+    calc(100% - var(--unit)) 0,
+    calc(100% - var(--unit)) var(--unit),
+    100% var(--unit),
+    100% calc(100% - var(--unit)),
+    calc(100% - var(--unit)) calc(100% - var(--unit)),
+    calc(100% - var(--unit)) 100%,
+    var(--unit) 100%,
+    var(--unit) calc(100% - var(--unit)),
+    0 calc(100% - var(--unit)),
+    0 var(--unit),
+    var(--unit) var(--unit)
+  );
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge="right"] {
+  --edge-x: calc(var(--kw-town-mark-x) + 24px - 17 * var(--unit));
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge] .kw-state-glyph {
+  width: calc(9 * var(--unit));
+  height: calc(9 * var(--unit));
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge] .kw-state-ground {
+  fill: var(--kw-town-ink);
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge][data-state="working"] {
+  color: var(--kw-town-paper);
+}
+
+.kw-stead .kw-town-mark[data-art="pixels"][data-edge] .kw-town-mark-toward {
+  width: calc(3 * var(--unit));
+  height: calc(5 * var(--unit));
+  fill: none;
+  background: var(--kw-town-paper);
+  clip-path: polygon(
+    0 0,
+    var(--unit) 0,
+    var(--unit) 20%,
+    calc(2 * var(--unit)) 20%,
+    calc(2 * var(--unit)) 40%,
+    100% 40%,
+    100% 60%,
+    calc(2 * var(--unit)) 60%,
+    calc(2 * var(--unit)) 80%,
+    var(--unit) 80%,
+    var(--unit) 100%,
+    0 100%
+  );
+}
+
+.kw-stead-figure-name,
+.kw-stead-point {
+  pointer-events: none;
+}
+
+.kw-stead-figure-name {
+  position: absolute;
+  transform: translateX(-50%);
+  border: 1px solid var(--kw-cursor-ink);
+  padding-inline: 0.35em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kw-stead-cursor {
@@ -94,26 +181,6 @@
   shape-rendering: crispEdges;
 }
 
-.kw-stead-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.75rem;
-  border-top: 1px solid var(--kw-border);
-}
-
-.kw-stead-controls fieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.kw-stead-controls button,
 .kw-stead-place button {
   padding: 0.25rem 0.55rem;
   font: inherit;
@@ -124,19 +191,9 @@
   cursor: pointer;
 }
 
-.kw-stead-controls button[aria-pressed="true"] {
-  color: var(--kw-accent);
-  border-color: var(--kw-accent);
-}
-
-.kw-stead-controls button:focus-visible,
 .kw-stead-place button:focus-visible {
   outline: 2px solid var(--kw-border-focus);
   outline-offset: 2px;
-}
-
-.kw-stead-side {
-  color: var(--kw-text-dim);
 }
 
 .kw-stead-place {
@@ -186,11 +243,6 @@
 }
 
 @media (forced-colors: active) {
-  .kw-stead-controls button[aria-pressed="true"] {
-    border-width: 2px;
-    text-decoration: underline;
-  }
-
   .kw-stead-cursor {
     --kw-cursor-ink: Highlight;
     forced-color-adjust: none;

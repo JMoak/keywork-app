@@ -14,7 +14,7 @@ import type { Rect } from "../layout/index.ts";
 import type { BlockWorldControls } from "../panes/stead/block/block-world.tsx";
 import type { EnteredWork } from "./entered.ts";
 import { moveOfState } from "./figure-moves.ts";
-import { smallSteadTimes } from "./picks.ts";
+import { smallSteadPicks, smallSteadTimes } from "./picks.ts";
 import { type SpokenTo, standingOf, stillAwaited } from "./talk.ts";
 import "./marks.css";
 
@@ -71,6 +71,7 @@ interface Marked {
 // that state beside them. A place beyond the edge of the view gets its mark at that edge, pointing
 // toward it; where the view can move, pressing that pointer brings the place into view.
 export function TownMarks(props: TownMarksProps) {
+  if (smallSteadPicks.marks === "none") return null;
   const marked = createMemo((): ReadonlyMap<string, Marked> => {
     const marks = new Map<string, Marked>();
     const work = props.work;
@@ -179,12 +180,27 @@ function MarkAt(props: MarkAtProps) {
     const side = edge();
     if (side === "left") return 2;
     if (side === "right") return width - 24;
+    if (props.mark.figure && !side) {
+      return Math.max(2, Math.min(width - 16, rect.x + rect.width / 2 - 7));
+    }
     const x = rect.x + (side === "top" ? rect.width / 2 - 11 : rect.width - 2);
     return Math.min(Math.max(2, x), Math.max(2, width - 24));
   };
   const top = (rect: Rect): number => {
     const height = props.controls?.stageSize().height ?? rect.y;
-    return Math.min(Math.max(2, rect.y - 4), Math.max(2, height - 16));
+    const inset = props.mark.figure ? 18 : 4;
+    return Math.min(Math.max(2, rect.y - inset), Math.max(2, height - 16));
+  };
+  const position = (rect: Rect) => {
+    const x = `${left(rect)}px`;
+    const y = `${top(rect)}px`;
+    return {
+      left: x,
+      top: y,
+      "--kw-town-mark-x": x,
+      "--kw-town-mark-y": y,
+      "--kw-town-mark-reach": `${Math.max(rect.width, rect.height) + 16}px`,
+    };
   };
   const reveals = (): boolean => props.onReveal !== undefined && edge() !== undefined;
   return (
@@ -193,15 +209,12 @@ function MarkAt(props: MarkAtProps) {
         <span
           class="kw-town-mark"
           data-state={state()}
+          data-art={smallSteadPicks.marks}
           data-move={moving() ? moveOfState[state()] : undefined}
           data-edge={edge()}
           data-reveals={reveals() ? "" : undefined}
           data-rests={rests() ? "" : undefined}
-          style={{
-            left: `${left(rect())}px`,
-            top: `${top(rect())}px`,
-            "--kw-town-mark-reach": `${Math.max(rect().width, rect().height) + 16}px`,
-          }}
+          style={position(rect())}
         >
           <Show when={ripples()}>
             <span class="kw-town-mark-ring" />
@@ -232,12 +245,59 @@ function MarkAt(props: MarkAtProps) {
 }
 
 export function StateGlyph(props: { state: FeedState }): JSX.Element {
+  if (smallSteadPicks.marks === "pixels") {
+    return (
+      <svg
+        class="kw-state-glyph"
+        viewBox="0 0 9 9"
+        shape-rendering="crispEdges"
+        data-state={props.state}
+        aria-hidden="true"
+      >
+        <path class="kw-state-ground" d="M3 0h3v1h2v2h1v3H8v2H6v1H3V8H1V6H0V3h1V1h2z" />
+        {pixelGlyph(props.state)}
+      </svg>
+    );
+  }
   return (
     <svg class="kw-state-glyph" viewBox="0 0 12 12" data-state={props.state} aria-hidden="true">
       {glyphOf(props.state)}
     </svg>
   );
 }
+
+function pixelGlyph(state: FeedState): JSX.Element {
+  switch (state) {
+    case "working":
+      return (
+        <>
+          <path d={disc} />
+          <g class="kw-state-ground">
+            <rect class="kw-state-glyph-dot" x="2" y="4" width="1" height="1" />
+            <rect class="kw-state-glyph-dot" x="4" y="4" width="1" height="1" />
+            <rect class="kw-state-glyph-dot" x="6" y="4" width="1" height="1" />
+          </g>
+        </>
+      );
+    case "needs-you":
+      return <path fill-rule="evenodd" d={`${disc} M4 2h1v3H4z M4 6h1v1H4z`} />;
+    case "delivered":
+      return (
+        <path
+          fill-rule="evenodd"
+          d={`${disc} M2 5h1v1H2z M3 6h1v1H3z M4 5h1v1H4z M5 4h1v1H5z M6 3h1v1H6z`}
+        />
+      );
+    case "replied":
+      return <path fill-rule="evenodd" d="M1 2h7v4H4v1H3v1H2V6H1z M2 3h5v2H2z" />;
+    case "stopped":
+      return <path fill-rule="evenodd" d="M2 1h5v1h1v5H7v1H2V7H1V2h1z M2 4h5v1H2z" />;
+    case "earned":
+      return <path d="M4 1h1v2h3v1H7v1H6v1h1v2H6V7H5V6H4v1H3v1H2V6h1V5H2V4H1V3h3z" />;
+  }
+}
+
+const disc = "M3 1h3v1h1v1h1v3H7v1H6v1H3V7H2V6H1V3h1V2h1z";
 
 function glyphOf(state: FeedState): JSX.Element {
   switch (state) {

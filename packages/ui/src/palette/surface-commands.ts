@@ -16,6 +16,7 @@ import type { ArgumentChoice, CommandSpec } from "./commands.ts";
 
 export interface SurfaceCommandSeams {
   readonly store: SessionStore;
+  readonly creatureName?: ((slug: string) => string) | undefined;
   readonly keys: KeyHints;
   workingSession(): string | undefined;
   summon(kind: PaneKind, action?: string, argument?: string): void;
@@ -32,8 +33,8 @@ export function surfaceCommands(seams: SurfaceCommandSeams): CommandSpec[] {
 export function botJumps(seams: SurfaceCommandSeams): CommandSpec[] {
   return seams.store.surfaces.state.bots.map((bot) => ({
     name: `bot-${bot.name}`,
-    label: botLabel(bot),
-    description: bot.description ?? "open a session as this bot",
+    label: seams.creatureName?.(bot.name) ?? botLabel(bot),
+    description: openDescription(seams, bot),
     jump: true as const,
     run: () => void openBotSession(seams, bot.name),
   }));
@@ -111,16 +112,28 @@ function arcCommands(seams: SurfaceCommandSeams): CommandSpec[] {
   ];
 }
 
+function openDescription(seams: SurfaceCommandSeams, bot: BotSummary): string {
+  return (
+    bot.description ??
+    (seams.creatureName ? "open a conversation as this creature" : "open a session as this bot")
+  );
+}
+
 function botCommands(seams: SurfaceCommandSeams): CommandSpec[] {
   const bots = () => seams.store.surfaces.state.bots;
   const bound = () => seams.store.summary(seams.workingSession())?.bot;
   const opening = () =>
     bots().map((bot) => ({
       value: bot.name,
-      description: bot.description ?? "open a session as this bot",
+      label: seams.creatureName?.(bot.name),
+      description: openDescription(seams, bot),
     }));
   const switching = () =>
-    bots().map((bot) => ({ value: bot.name, description: botSwitchLine(bot, bound()) }));
+    bots().map((bot) => ({
+      value: bot.name,
+      label: seams.creatureName?.(bot.name),
+      description: botSwitchLine(bot, bound()),
+    }));
   const released = (): ArgumentChoice => ({ value: "none", description: noBotLine(bound()) });
   return [
     {
@@ -272,7 +285,12 @@ async function openBotSession(seams: SurfaceCommandSeams, name: string): Promise
   else if (arc !== undefined) await verbs.bindSessionArc(sessionId, arc);
   await seams.store.refresh();
   seams.openSession(sessionId);
-  if (!isSurfaceRefusal(bound)) seams.say(`${botLabel(bot)} · new session`);
+  if (!isSurfaceRefusal(bound))
+    seams.say(
+      seams.creatureName
+        ? `${seams.creatureName(bot.name)} · new conversation`
+        : `${botLabel(bot)} · new session`,
+    );
 }
 
 async function switchBot(seams: SurfaceCommandSeams, name: string | null): Promise<void> {

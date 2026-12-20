@@ -2,7 +2,6 @@ import type {
   Annex,
   Construction,
   Crowning,
-  Glow,
   HouseSpec,
   MillSpec,
   PorchMark,
@@ -17,7 +16,18 @@ import { along, type Footprint, type Part, type Side, wallLength } from "../../m
 import { mixedRole, type Role } from "../../texture.ts";
 import { bladeSign, corniceHeight, finial, steppedCap, sunburst } from "./deco.ts";
 import { project } from "./projects.ts";
-import { antenna, bell, chimneyPaint, flag, note, sails, smoke, star, vane } from "./props.ts";
+import {
+  antenna,
+  bell,
+  chimneyPaint,
+  flag,
+  note,
+  porchLantern,
+  sails,
+  smoke,
+  star,
+  vane,
+} from "./props.ts";
 import { roofParts, stepHeight } from "./roofs.ts";
 import {
   box,
@@ -127,7 +137,8 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
   const bearing = bearingOf(spec.seed);
   const width = bearing.wide ? 36 : 32;
   const depth = bearing.deep ? 32 : 28;
-  const height = spec.storeys * storeyHeight;
+  const pitch = style.piers ? 22 : storeyHeight;
+  const height = spec.storeys * pitch;
   const footprint = { x0: -width / 2, x1: width / 2, z0: -depth / 2, z1: depth / 2 };
   const { x0, x1, z0, z1 } = footprint;
   const light = lightOf(style, true);
@@ -135,7 +146,9 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
     ...plainWall(style),
     face: meaningFaces[spec.walls[side]],
     storeys: spec.storeys,
+    storeyHeight: pitch,
     lit: spec.lit,
+    pending: spec.pending,
     lightColour: light.colour,
     lightHigh: light.high,
     seed: bearing.seed,
@@ -162,7 +175,7 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
     const flat = flatRoof(style, footprint, height, spec, light.colour);
     parts.push(flat.slab);
     crown = flat.crown;
-    top = height + 20;
+    top = height + 29;
   } else if (style.roof === "step") {
     const stepped = steppedRoof(footprint, height, spec);
     parts.push(...stepped.parts);
@@ -186,35 +199,20 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
       const hx = bearing.roof === "gx" ? x1 - 10 : -2;
       const hz = bearing.roof === "gx" ? -2 : z0 + 6;
       parts.push(chimney(hx, hz, top - 4, top + 5));
-      if (spec.lit) parts.push(placed(smoke(), hx + 2, top + 5, hz + 2, spec.order * 5));
+      if (spec.smoke) parts.push(placed(smoke(), hx + 2, top + 5, hz + 2, spec.order * 5));
     }
     const fx = bearing.roof === "gx" ? x0 + 3 : 0;
     const fz = bearing.roof === "gz" ? z1 - 3 : 0;
     parts.push(placed(flag(), fx, top, fz, spec.order * 2));
-    if (spec.star) parts.push(placed(star(), bearing.roof === "hip" ? 4 : 0, top, 0));
-    top += 10;
+    if (spec.star)
+      parts.push(placed({ ...star(), detail: "star" }, bearing.roof === "hip" ? 4 : 0, top, 0));
+    top += bearing.chimney && bearing.roof !== "hip" ? 23 : 11;
   }
   const annexes = [
     ...(style.awning ? [awning(footprint, spec.door)] : []),
     ...(style.blade ? [bladeSign(footprint, spec.door, height, spec.lit)] : []),
     ...(spec.banner > 0 && spec.storeys < 2 ? [bannerStandard(footprint, spec.door, spec)] : []),
   ];
-  const glow: Glow[] = spec.lit
-    ? [
-        glowBetween(
-          along(footprint, spec.door, 4, 0),
-          along(footprint, spec.door, 14, 8),
-          light.colour,
-          0.18,
-        ),
-        glowBetween(
-          along(footprint, spec.door, 6, 0),
-          along(footprint, spec.door, 12, 4),
-          light.colour,
-          0.22,
-        ),
-      ]
-    : [];
   return {
     parts,
     ...(crown === undefined ? {} : { crown }),
@@ -223,7 +221,6 @@ function workshop(style: SketchStyle, spec: WorkshopSpec): WorkshopConstruction 
     footprint,
     lightColour: light.colour,
     foot: footprint,
-    glow,
   };
 }
 
@@ -242,6 +239,7 @@ function flatRoof(
   const penthouse: Paint = (brush, width, tall) => {
     brush.rect(0, 0, width, tall, "plaster");
     brush.rect(0, 0, width, 1, "plasterHi");
+    if (spec.loft) brush.mark("loft", 2, 3, width - 4, 3);
     brush.rect(2, 3, width - 4, 3, spec.loft ? lightColour : "glass");
   };
   const crown: Crowning[] = [
@@ -257,6 +255,7 @@ function flatRoof(
   if (style.sign) {
     const lit = spec.lit;
     const signPaint: Paint = (brush, width, tall) => {
+      brush.mark(lit ? "litSign" : "sign", 0, 0, width, tall);
       brush.rect(0, 0, width, tall, lit ? "hue.b" : "hue.d");
       brush.rect(1, 1, width - 2, 1, lit ? "hue.h" : "hue.m");
       brush.rect(1, tall - 2, width - 2, 1, lit ? "hue.h" : "hue.m");
@@ -278,7 +277,7 @@ function flatRoof(
       ? placed(antenna(), x1 - 4, height + 3, z0 + 4, spec.order * 4)
       : placed(flag(), x1 - 4, height + 3, z0 + 4, spec.order * 2),
   });
-  if (spec.lit) {
+  if (spec.smoke) {
     crown.push({
       x: x0 + 8,
       z: z0 + 7.5,
@@ -286,7 +285,11 @@ function flatRoof(
     });
   }
   if (spec.star) {
-    crown.push({ x: x0 + 8, z: z0 + 7.2, part: placed(star(), x0 + 8, height + 11, z0 + 7) });
+    crown.push({
+      x: x0 + 8,
+      z: z0 + 7.2,
+      part: placed({ ...star(), detail: "star" }, x0 + 8, height + 11, z0 + 7),
+    });
   }
   return { slab, crown };
 }
@@ -303,17 +306,23 @@ function steppedRoof(
     ...sunburst(front.x, front.z, cap.top, 7, front.axis, spec.lit),
     { x: 0, z: 0, part: placed(finial(spec.order), 0, cap.top, 0) },
   ];
-  if (spec.lit) {
+  if (spec.smoke) {
+    const flue = x0 + 4;
+    crown.push({ x: flue, z: z0 + 9, part: chimney(flue - 2, z0 + 7, cap.top, cap.top + 6) });
     crown.push({
-      x: x1 - 9,
+      x: flue,
       z: z0 + 9,
-      part: placed(smoke(), x1 - 9, cap.top, z0 + 9, spec.order * 5),
+      part: placed(smoke(), flue, cap.top + 6, z0 + 9, spec.order * 5),
     });
   }
   if (spec.star) {
-    crown.push({ x: x0 + 9, z: z0 + 9, part: placed(star(), x0 + 9, cap.top, z0 + 9) });
+    crown.push({
+      x: x0 + 9,
+      z: z0 + 9,
+      part: placed({ ...star(), detail: "star" }, x0 + 9, cap.top, z0 + 9),
+    });
   }
-  return { parts: cap.parts, crown, top: cap.top + 22 };
+  return { parts: cap.parts, crown, top: cap.top + 24 };
 }
 
 function fanSpot(
@@ -411,7 +420,7 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
   const x1 = 12;
   const z0 = -20;
   const z1 = 12;
-  const height = 36;
+  const height = style.piers ? 52 : 36;
   const flat = style.roof === "flat";
   const stepped = style.roof === "step";
   const wallFor = (side: Side): Wall => ({
@@ -420,6 +429,7 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
     ...walled(style, true),
     frame: framed(style, "timberDk"),
     storeys: 2,
+    storeyHeight: height / 2,
     lit: spec.lit,
     seed: 5,
     door: {
@@ -437,6 +447,24 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
     const cap = steppedCap({ x0, x1, z0, z1, y: height, steps: 2, attic: spec.lit });
     parts.push(...cap.parts);
     top = cap.top;
+    parts.push(
+      box(-10, 2, height - 18, top + 5, z1 + 1, z1 + 3, {
+        only: ["pz"],
+        sides: sameSides((b, _w, h) => {
+          for (const [x, rise] of [
+            [0, 6],
+            [3, 3],
+            [6, 0],
+            [9, 5],
+          ] as const) {
+            b.rect(x, rise, 3, h - rise - Math.abs(5 - x), "ink");
+            b.rect(x + 1, rise + 1, 2, h - rise - Math.abs(5 - x) - 2, "trimLo");
+            b.rect(x + 1, rise + 1, 1, h - rise - Math.abs(5 - x) - 3, "trimHi");
+          }
+        }, "house-crown"),
+      }),
+    );
+    top += 5;
   } else if (flat) {
     parts.push(
       box(x0 - 2, x1 + 2, height, height + 3, z0 - 2, z1 + 2, {
@@ -462,7 +490,7 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
       tread: 2,
       gable: "wood",
       ramp: "slate",
-      loft: { at: 3, lit: spec.night },
+      loft: { at: 3, lit: spec.lit },
     });
     parts.push(...steps);
     top = height + steps.length * stepHeight;
@@ -474,8 +502,8 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
   if (spec.vane) {
     parts.push(
       stepped
-        ? placed(finial(houseFinialOrder), -4, top, -4, 0, "accent")
-        : placed(vane(), x0 + 4, flat ? height + 3 : top, -4),
+        ? placed({ ...finial(houseFinialOrder), detail: "vane" }, -4, top, -4, 0, "accent")
+        : placed({ ...vane(), detail: "vane" }, x0 + 4, flat ? height + 3 : top, -4),
     );
   }
   const deck: Paint = (brush, width, tall) => {
@@ -488,26 +516,58 @@ function house(style: SketchStyle, spec: HouseSpec): Construction {
       only: ["pz", "px", "nx"],
       top: filled("woodHi"),
     }),
-    box(x0, x0 + 2, 3, 16, z1 + 6, z1 + 8, { sides: fillSides("timberDk") }),
-    box(x1 - 2, x1, 3, 16, z1 + 6, z1 + 8, { sides: fillSides("timberDk") }),
+    ...[x0, x1 - 3].map((x) =>
+      box(x, x + 3, 3, 16, z1 + 6, z1 + 8, {
+        sides: stepped
+          ? sameSides((b, w, h) => {
+              b.rect(0, 0, w, h, "ink");
+              b.rect(1, 0, 1, h, "trim");
+              b.rect(0, 0, w, 2, "trimLo");
+              b.rect(0, h - 2, w, 1, "trimHi");
+            }, "porch-column")
+          : fillSides("timberDk"),
+      }),
+    ),
     box(x0 - 2, x1 + 2, 16, 19, z1, z1 + 10, {
       sides: fillSides("hue.d"),
       top: filled("hue.l"),
       ramp: "slate",
     }),
+    placed(porchLantern(spec.night), -4, 16, z1 + 8),
     meant(placed(bell(spec.bell), -14, 16, z1 + 9), "bell"),
+    ...(stepped ? [portico(x0, x1, z1 + 10)] : []),
     ...(spec.note ? [meant(placed(note(), noteSpot.x, 3, noteSpot.z), "note")] : []),
   ];
   return {
     parts,
     annexes: [{ what: "porch", x: -4, z: z1 + 5, parts: porch }],
-    reach: top + (stepped ? 18 : 10),
+    reach: top + (stepped ? (spec.vane ? 18 : 0) : 10),
     foot: { x0, x1, z0, z1: z1 + 8 },
-    glow: [
-      glowBetween({ x: -10, z: z1 + 8 }, { x: 2, z: z1 + 16 }, "lamp", 0.18),
-      glowBetween({ x: -8, z: z1 + 8 }, { x: 0, z: z1 + 12 }, "lamp", 0.22),
-    ],
   };
+}
+
+function portico(left: number, right: number, z: number): Part {
+  const pediment: Paint = (brush, width) => {
+    const mid = width / 2;
+    for (let x = 0; x < width; x++) {
+      const rise = Math.floor(Math.min(x, width - x - 1) / 2);
+      brush.rect(x, 9 - rise, 1, rise + 1, "ink");
+      brush.rect(x, 10 - rise, 1, rise, "timber");
+      brush.dot(x, 9 - rise, "trimHi");
+    }
+    for (let x = -5; x <= 5; x++) {
+      const h = 6 - Math.floor(Math.abs(x) / 2);
+      for (let y = 1; y < h; y++)
+        brush.dot(mid + Math.round((x * y) / h), 10 - y, Math.abs(x) % 2 ? "trim" : "trimLo");
+    }
+    brush.rect(0, 10, width, 1, "trimHi");
+    brush.rect(1, 11, width - 2, 1, "stone");
+    brush.rect(2, 12, width - 4, 1, "ink");
+  };
+  return box(left - 2, right + 2, 16, 29, z, z + 1, {
+    sides: sameSides(pediment, "portico"),
+    only: ["pz"],
+  });
 }
 
 const noteSpot = { x: -5, z: 19 } as const;
@@ -521,7 +581,7 @@ function storehouse(style: SketchStyle, spec: StorehouseSpec): Construction {
   const x1 = 20;
   const z0 = -14;
   const z1 = 14;
-  const height = 16;
+  const height = style.piers ? 22 : 16;
   const facing: Readonly<Record<Side, number>> = {
     pz: faces.storeFront,
     px: faces.plain,
@@ -706,13 +766,4 @@ function wallSides(wallFor: (side: Side) => Wall): SidePaint {
     const wall = wallFor(side);
     return painted(wallKey(wall), width, height, wallPaint(wall));
   };
-}
-
-function glowBetween(
-  a: { readonly x: number; readonly z: number },
-  b: { readonly x: number; readonly z: number },
-  colour: Role,
-  alpha: number,
-): Glow {
-  return { x0: a.x, z0: a.z, x1: b.x, z1: b.z, colour, alpha };
 }

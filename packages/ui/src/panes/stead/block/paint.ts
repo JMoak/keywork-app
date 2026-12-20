@@ -5,7 +5,9 @@ import {
   onTheRim,
   outlined,
   type Picture,
+  paintOrder,
   type Quad,
+  skyPixel,
 } from "@keywork-app/habitat/block";
 
 export interface TextureCache {
@@ -41,7 +43,12 @@ export function textureCache(
       const context = canvas.getContext("2d") as Context2D | null;
       if (context === null) return undefined;
       paintTexture(context, texture, colours, quad);
-      if (held.size >= limit) held.clear();
+      if (held.size >= limit) {
+        for (const oldest of held.keys()) {
+          held.delete(oldest);
+          if (held.size <= limit / 2) break;
+        }
+      }
       held.set(key, canvas);
       return canvas;
     },
@@ -52,11 +59,26 @@ export function textureCache(
   };
 }
 
+export function presentFrame(
+  canvas: HTMLCanvasElement,
+  frame: HTMLCanvasElement,
+  dpr: number,
+): void {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  if (canvas.width !== frame.width) canvas.width = frame.width;
+  if (canvas.height !== frame.height) canvas.height = frame.height;
+  canvas.style.width = `${frame.width / dpr}px`;
+  canvas.style.height = `${frame.height / dpr}px`;
+  context.drawImage(frame, 0, 0);
+}
+
 export function paintPicture(
   context: CanvasRenderingContext2D,
   picture: Picture,
   palette: BlockPalette,
   cache: TextureCache,
+  clip?: { x: number; y: number; width: number; height: number },
 ): void {
   const { view } = picture.list;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -65,14 +87,32 @@ export function paintPicture(
   context.fillStyle = palette.background;
   context.fillRect(0, 0, view.width, view.height);
   for (const rect of picture.backdrop) {
+    if (palette.edge && rect.alpha !== undefined) continue;
     const colour = palette.colourOf(rect.role, undefined);
     if (colour === undefined) continue;
-    context.fillStyle = rect.dither ? (dither(context, colour, view.scale) ?? colour) : colour;
     context.globalAlpha = rect.alpha ?? 1;
+    if (rect.dither) {
+      const step = skyPixel(view);
+      const strip = checks(context, colour, step);
+      const left = Math.max(0, rect.x);
+      const width = Math.min(rect.x + rect.width, view.width) - left;
+      if (strip && width > 0) {
+        const row = ((rect.y / step) & 1) * step;
+        context.drawImage(strip, left, row, width, step, left, rect.y, width, step);
+        continue;
+      }
+    }
+    context.fillStyle = colour;
     context.fillRect(rect.x, rect.y, rect.width, rect.height);
   }
   context.globalAlpha = 1;
-  for (const quad of picture.list.quads) {
+  if (clip) {
+    context.save();
+    context.beginPath();
+    context.rect(clip.x, clip.y, clip.width, clip.height);
+    context.clip();
+  }
+  for (const quad of paintOrder(picture.list.quads)) {
     context.setTransform(...deviceMatrix(quad, view.scale, picture.list.atRest));
     if ("fill" in quad.paint) {
       const colour = palette.colourOf(quad.paint.fill, quad.ramp, quad.light, quad.fog, quad.haze);
@@ -86,37 +126,36 @@ export function paintPicture(
     if (image !== undefined) context.drawImage(image, 0, 0);
   }
   context.setTransform(1, 0, 0, 1, 0, 0);
-  for (const light of picture.lights) {
+  for (const light of palette.edge ? [] : picture.lights) {
     const colour = palette.colourOf(light.role, undefined);
     if (colour === undefined) continue;
     context.globalAlpha = light.alpha;
     context.fillStyle = colour;
-    context.fillRect(light.x * view.scale, light.y * view.scale, view.scale, view.scale);
+    const s = skyPixel(view);
+    context.fillRect(light.x * s, light.y * s, s, s);
   }
   context.globalAlpha = 1;
+  if (clip) context.restore();
 }
 
-const patterns = new WeakMap<Context2D, Map<string, CanvasPattern>>();
+const patterns = new WeakMap<Context2D, Map<string, HTMLCanvasElement>>();
 
-function dither(
-  context: CanvasRenderingContext2D,
-  colour: string,
-  scale: number,
-): CanvasPattern | undefined {
-  const known = patterns.get(context) ?? new Map<string, CanvasPattern>();
+function checks(context: CanvasRenderingContext2D, colour: string, step: number) {
+  const known = patterns.get(context) ?? new Map<string, HTMLCanvasElement>();
   patterns.set(context, known);
-  const key = `${colour}|${scale}`;
+  const key = `${colour}|${step}`;
   const held = known.get(key);
-  if (held !== undefined) return held;
-  const tile = documentCanvas(scale * 2, scale * 2);
+  if (held && held.width >= context.canvas.width) return held;
+  const tile = documentCanvas(context.canvas.width, step * 2);
   const paint = tile.getContext("2d");
-  if (paint === null) return undefined;
+  if (!paint) return;
   paint.fillStyle = colour;
-  paint.fillRect(0, 0, scale, scale);
-  paint.fillRect(scale, scale, scale, scale);
-  const pattern = context.createPattern(tile, "repeat") ?? undefined;
-  if (pattern !== undefined) known.set(key, pattern);
-  return pattern;
+  for (let x = 0; x < tile.width; x += step * 2) {
+    paint.fillRect(x, 0, step, step);
+    paint.fillRect(x + step, step, step, step);
+  }
+  known.set(key, tile);
+  return tile;
 }
 
 function paintTexture(

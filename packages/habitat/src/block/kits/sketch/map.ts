@@ -5,7 +5,7 @@ import type { Part, RampKey, Side } from "../../model.ts";
 import { mixedRole, type Role } from "../../texture.ts";
 import { steppedCap } from "./deco.ts";
 import { groundsOf } from "./ground.ts";
-import { roadLamp, steppedLamp } from "./props.ts";
+import { streetLamp } from "./props.ts";
 import { roofParts, stepHeight } from "./roofs.ts";
 import {
   box,
@@ -18,7 +18,7 @@ import {
   topPainted,
 } from "./shapes.ts";
 import { font } from "./sign.ts";
-import type { SketchStyle } from "./style.ts";
+import { type SketchStyle, streetStyle } from "./style.ts";
 import { faces, type Wall, wallKey, wallPaint } from "./walls.ts";
 
 export const hallFootprint = { x0: -16, x1: 16, z0: -10, z1: 10 } as const;
@@ -92,9 +92,10 @@ function hall(style: SketchStyle, spec: HallSpec): Construction {
     box(x0, x1, 0, hallHeight, z0, z1, { sides: walls, top: filled("timberDk"), ramp: slate }),
   ];
   const top = hallRoof(style, spec, parts);
-  parts.push(
-    placed(style.piers ? steppedLamp(spec.lit) : roadLamp(spec.lit), x0 - 4, 0, z1 + 4, 0),
-  );
+  if (!spec.flanked)
+    parts.push(
+      placed(streetLamp(streetStyle(style), spec.lit && spec.night), x0 - 4, 0, z1 + 4, 0),
+    );
   const glow: Glow[] =
     spec.lit && spec.night
       ? [
@@ -194,12 +195,12 @@ function signpost(style: SketchStyle, spec: SignpostSpec): Construction {
     parts: [
       post(0, lowerBoardTop - boardHeight),
       box(-half, half, lowerBoardTop - boardHeight, lowerBoardTop, -1, 1, {
-        sides: named(["pz", "nz"]),
+        sides: named(["pz"]),
         top: filled(look.post),
       }),
       post(lowerBoardTop, upper),
       box(-1, 1, upper, upper + boardHeight, -half, half, {
-        sides: named(["px", "nx"]),
+        sides: named(["px"]),
         top: filled(look.post),
       }),
       post(upper + boardHeight, upper + boardHeight + 3),
