@@ -1,7 +1,7 @@
 # Cutting a keywork-app release
 
-> The release rail (M5.2, M5.3): conventional commits on main, three native installers,
-> an npm SDK, native installers, and the 60-second install clock.
+> The release rail (M5.2, M5.3): conventional commits on main, native installers for Windows
+> and Linux, an npm SDK, and the 60-second install clock.
 
 ## What ships
 
@@ -11,13 +11,19 @@ keywork sidecar inside it under `resources/sidecar/`.
 | asset | built on | contents |
 |---|---|---|
 | `keywork-app-<version>-win-x64.exe` | `windows-latest` | NSIS installer |
-| `keywork-app-<version>-mac-arm64.dmg` | `macos-latest` | dmg (unsigned until the secrets below exist) |
 | `keywork-app-<version>-linux-x64.AppImage` | `ubuntu-latest` | AppImage |
 | `keywork-app-<version>-linux-amd64.deb` | `ubuntu-latest` | deb |
 
 Every asset has a `<asset>.sha256` beside it and the release carries a combined `SHA256SUMS`.
-electron-builder also emits `latest.yml`, `latest-mac.yml` and `latest-linux.yml` with the
-`.blockmap` files; those are what electron-updater reads, so they ship with the release too.
+electron-builder also emits `latest.yml` and `latest-linux.yml` with the `.blockmap` files;
+those are what electron-updater reads, so they ship with the release too.
+
+The macOS installer (`keywork-app-<version>-mac-arm64.dmg`, with `latest-mac.yml`) is not built
+for now. A release waits for every build in the `build` matrix of `release.yml`, and GitHub does
+not always have a macOS machine to give: v0.25.0 was tagged and never published because its macOS
+job was never started. The app has one keeper, on Windows, and the dmg was unsigned. To build it
+again, add `- { runner: macos-latest, target: macos }` to that matrix; its signing steps are
+still in the workflow. Releases up to v0.24.0 carry a dmg.
 
 ## The sidecar pin
 
@@ -94,7 +100,7 @@ protocol check. It does not establish focus or first-frame behavior on the insta
 
 Every merge or direct commit to `main` runs the shared Linux CI checks once.
 PRs use that same test suite. Explicit release tags skip the repeated full test suite;
-every release still type-checks and builds its installers on all three native platforms.
+every release still type-checks and builds its installers on Windows and Linux.
 The release planner examines commits since the highest reserved, reachable stable release tag:
 `fix` and `perf` select a patch, `feat` selects a minor, and conventional breaking
 changes select a major. Maintenance-only histories do not publish. Reverted unreleased
@@ -116,7 +122,7 @@ has one keeper and changes daily, a red check is fixed in the next push, and the
 shows red beside a release that is out. To make them hold a release again, add `verify` to the
 `needs` of `reserve` in `release.yml`. A Linux SDK job builds and packs the desktop library without downloading a sidecar or
 packaging an installer. The npm publication job consumes that archive immediately. In parallel,
-all three native platforms fetch and verify the sidecar, build and package the app, and checksum
+the Windows and Linux builds fetch and verify the sidecar, build and package the app, and checksum
 their installers. The native publish job verifies every checksum, writes `SHA256SUMS`, runs the
 install clock, and publishes the completed GitHub release with the SDK archive retained for
 existing consumers. Native publication does not depend on npm publication.

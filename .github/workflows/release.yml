@@ -121,6 +121,10 @@ jobs:
         env:
           NPM_TRUSTED_PUBLISHING_READY: ${{ vars.NPM_TRUSTED_PUBLISHING_READY }}
 
+  # The macOS installer is not built for now. A release waits for every build listed here, and
+  # GitHub does not always have a macOS machine to give: v0.25.0 was tagged and never published
+  # because its macOS job was never started. The app has one keeper, on Windows. To build it
+  # again, add `- { runner: macos-latest, target: macos }` to the list; its steps are still below.
   build:
     needs: [plan, reserve]
     if: ${{ !cancelled() && needs.reserve.result == 'success' }}
@@ -131,7 +135,6 @@ jobs:
         include:
           - { runner: ubuntu-latest, target: linux }
           - { runner: windows-latest, target: windows }
-          - { runner: macos-latest, target: macos }
     runs-on: ${{ matrix.runner }}
     env:
       MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
