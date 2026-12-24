@@ -3,7 +3,14 @@ import type { CreatureReading } from "../creature/semantic.ts";
 import type { Creature, HabitatState, Mill, Slug } from "../world/types.ts";
 import type { DrawList, Quad } from "./draw-list.ts";
 import type { Doing } from "./figures.ts";
-import type { BellState } from "./kit.ts";
+import {
+  type BellState,
+  jarsPerStall,
+  type StallName,
+  type StallSpec,
+  type StallStanding,
+  stallNames,
+} from "./kit.ts";
 import { reserved } from "./layout.ts";
 import type { Land } from "./map/lands.ts";
 import { type Cell, cellKey, type Item } from "./model.ts";
@@ -30,7 +37,8 @@ export type Detail =
   | "loft"
   | "vane"
   | "sign"
-  | "litSign";
+  | "litSign"
+  | StallName;
 
 export interface Caption {
   readonly line: string;
@@ -56,6 +64,7 @@ export interface TownWords {
   readonly house: Words;
   readonly storehouse: string;
   readonly mill: string;
+  readonly market: Words;
   readonly lamp: string;
 }
 
@@ -101,6 +110,7 @@ export function townWords(
     },
     storehouse: `storehouse · ${count(shelves, "delivery", "deliveries")} kept`,
     mill: `mill · ${mill?.busy ? "running a model" : mill?.loaded.length ? "a model is loaded" : "no model loaded"}`,
+    market: marketWords(input.market?.stalls ?? []),
     lamp: night ? "street lamp · lights a junction at night" : "street lamp · marks a junction",
   };
 }
@@ -200,6 +210,28 @@ export function islandLine(land: Land, bridge: boolean): string {
   return `${name} · ${status}${land.lends ? " · the mill lends models" : ""}`;
 }
 
+export function lightLine(plan: string, to: string): string {
+  return `the market · light from ${plain(plan)} for ${plain(to)}`;
+}
+
+function marketWords(stalls: readonly StallSpec[]): Words {
+  const words: Words = { line: "the market · the plans your creatures work on" };
+  stalls.slice(0, stallNames.length).forEach((stall, index) => {
+    const name = stallNames[index];
+    if (name !== undefined) words[name] = plain(stall.line, maxLineLetters) || stallLine(stall);
+  });
+  return words;
+}
+
+function stallLine({ name, jars, standing }: StallSpec): string {
+  const left: Record<StallStanding, string> = {
+    open: `about ${Math.round((jars / jarsPerStall) * 100)}% left`,
+    out: "nothing left until it starts again",
+    closed: "no reading",
+  };
+  return `${plain(name) || "a plan"} · ${left[standing]}`;
+}
+
 export function carrierLine(from: string, to: string): string {
   return `carrier · ${plain(from)} handed work to ${plain(to)}`;
 }
@@ -215,6 +247,8 @@ function wordsAt(town: TownWords, cell: Cell, item?: Item): Words | undefined {
         return { line: town.storehouse };
       case "mill":
         return { line: town.mill };
+      case "market":
+        return town.market;
       case "monument":
         return { line: "monument · an honour the stead earned on the green" };
       case "council":
@@ -356,12 +390,13 @@ function folderName(path: string): string {
 }
 
 const maxLabelLetters = 48;
+const maxLineLetters = 120;
 
-function plain(value: string | undefined): string {
+function plain(value: string | undefined, most = maxLabelLetters): string {
   const text = value?.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "";
-  if (text.length <= maxLabelLetters) return text;
+  if (text.length <= most) return text;
   return `${Array.from(text)
-    .slice(0, maxLabelLetters - 1)
+    .slice(0, most - 1)
     .join("")}…`;
 }
 

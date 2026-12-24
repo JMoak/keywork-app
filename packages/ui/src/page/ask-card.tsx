@@ -280,7 +280,7 @@ export function blanketProgram(rule: PermissionRule): string | undefined {
 }
 
 export function askReason(
-  ask: Pick<PermissionAsk, "tool" | "rule"> | undefined,
+  ask: Pick<PermissionAsk, "tool" | "rule" | "reason"> | undefined,
   untrusted = false,
 ): string {
   switch (ask?.rule) {
@@ -288,6 +288,8 @@ export function askReason(
       return "a rule asks before this tool runs";
     case "trusted":
       return "trusted reads ask before this form runs";
+    case "outside":
+      return ask.reason ?? "the program this creature works through asks before this step";
     default:
       return untrusted ? untrustedAskReason : defaultAskReason(ask?.tool);
   }

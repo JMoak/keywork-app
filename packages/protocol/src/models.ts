@@ -1,3 +1,5 @@
+import type { OutsideAgentReport } from "./agents.ts";
+
 export type ModelClass = "strong" | "loop" | "decide" | "vision";
 
 export const modelClasses: readonly ModelClass[] = ["strong", "loop", "decide", "vision"];
@@ -17,7 +19,7 @@ export interface ModelFallback {
   cloud: boolean;
 }
 
-export type ModelsChangedReason = "probe" | "manifest" | "health" | "connections";
+export type ModelsChangedReason = "probe" | "manifest" | "health" | "connections" | "agents";
 
 export interface ModelsChanged {
   node: string;
@@ -128,6 +130,7 @@ export interface ModelsReport {
   market?: readonly MarketServerRow[];
   inherits?: InheritedClasses;
   conversation?: ConversationModel;
+  agents?: readonly OutsideAgentReport[];
 }
 
 export interface ModelProbeRequest {

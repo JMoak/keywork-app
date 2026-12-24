@@ -143,6 +143,7 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
     case "workshop.changed":
     case "workshop.raising":
     case "models.changed":
+    case "jobs.changed":
     case "mesh.listener":
     case "mesh.pairing":
     case "mesh.pair":
@@ -284,8 +285,15 @@ function resendablePrompt(
 }
 
 function writtenByTheEngine(origin: PromptOrigin | undefined): boolean {
-  return origin?.kind === "creature" || origin?.kind === "answer" || origin?.kind === "reach";
+  return origin !== undefined && engineWritten.has(origin.kind);
 }
+
+const engineWritten: ReadonlySet<PromptOrigin["kind"]> = new Set([
+  "creature",
+  "answer",
+  "reach",
+  "program",
+]);
 
 function isUserEntry(entry: TranscriptEntry): entry is UserEntry {
   return entry.kind === "user";

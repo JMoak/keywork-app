@@ -27,8 +27,9 @@ describe("how large the town is drawn in the panel", () => {
         expect(fit.extent.slab).toBe(18);
         expect(fit.extent.tall - fit.extent.slab).toBe(extent.tall - extent.slab);
         const { scale, whole } = townScale(fit);
-        expect(scale).toBe(2);
-        expect(whole).toBe(dpr === 2 && size !== "small");
+        const stepsUp = dpr === 2 && size === "large";
+        expect(scale).toBe(stepsUp ? 3 : 2);
+        expect(whole).toBe(dpr === 2 && size === "middle");
         expect(Number.isInteger(scale)).toBe(true);
         const across = fit.extent.width - 4;
         expect(whole).toBe(
@@ -46,7 +47,7 @@ describe("how large the town is drawn in the panel", () => {
         ).toBeLessThanOrEqual(0.5);
       }
     }
-    expect(drawnWhole).toBe(2);
+    expect(drawnWhole).toBe(1);
   });
 
   it("keeps the street readable and pans an oversized town at each display density", () => {

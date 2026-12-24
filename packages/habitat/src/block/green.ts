@@ -77,6 +77,7 @@ export interface SharedInput {
   readonly kept: (slug: Slug) => boolean;
   readonly land: (cell: CellAddress) => boolean;
   readonly mill: boolean;
+  readonly market?: CellAddress | undefined;
   readonly ease?: Ease | undefined;
 }
 
@@ -122,7 +123,7 @@ export function sharedSpaces(input: SharedInput): Shared {
   const lines = linesOf(input, (slug) => free(slug) && !calls.has(slug));
   for (const line of ["mill", "market"] as const) {
     const doors = lines[line].map((slug) => doorwayOf(dwellers.get(slug)));
-    const place = linePlaces(input.mill)[line];
+    const place = linePlaces(input)[line];
     for (const [slug, call] of standingInLine(line, place, lines[line], doors, input.land)) {
       calls.set(slug, call);
     }
@@ -292,10 +293,11 @@ const greenLand = cellCenter(reserved.green.cx, reserved.green.cz);
 
 const besideTheEdge = 6;
 const beforeTheMill = 10;
+const beforeTheCounter = 22;
 const besideTheStoreDoor = 4;
 const besideTheStoreFront = 20;
 
-function linePlaces(mill: boolean): Readonly<Record<Line, LinePlace>> {
+function linePlaces({ mill, market }: SharedInput): Readonly<Record<Line, LinePlace>> {
   const edge = millLand.x - halfCell + besideTheEdge;
   return {
     mill: {
@@ -304,17 +306,30 @@ function linePlaces(mill: boolean): Readonly<Record<Line, LinePlace>> {
       head: { x: millLand.x - 3, z: millLand.z + halfCell - beforeTheMill },
       trail: { x: 1, z: 0 },
     },
-    market: {
-      cell: reserved.mill,
-      gate: { cell: reserved.storehouse, door: "nx" },
-      head: mill
-        ? { x: edge, z: millLand.z + halfCell - beforeTheMill - 2 }
-        : {
-            x: storeLand.x - halfCell - besideTheStoreDoor,
-            z: storeLand.z + besideTheStoreFront,
-          },
-      trail: { x: 0, z: -1 },
-    },
+    market: market
+      ? atTheCounter(market)
+      : {
+          cell: reserved.mill,
+          gate: { cell: reserved.storehouse, door: "nx" },
+          head: mill
+            ? { x: edge, z: millLand.z + halfCell - beforeTheMill - 2 }
+            : {
+                x: storeLand.x - halfCell - besideTheStoreDoor,
+                z: storeLand.z + besideTheStoreFront,
+              },
+          trail: { x: 0, z: -1 },
+        },
+  };
+}
+
+/** The queue for the plans' light: along the stalls, from the far end back toward the town. */
+function atTheCounter(cell: CellAddress): LinePlace {
+  const land = cellCenter(cell.cx, cell.cz);
+  return {
+    cell,
+    gate: { cell, door: "pz" },
+    head: { x: land.x + lineReach / 2, z: land.z + beforeTheCounter },
+    trail: { x: -1, z: 0 },
   };
 }
 

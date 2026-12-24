@@ -8,7 +8,7 @@ import {
 } from "../onboarding/copy.ts";
 import type { Failure } from "../onboarding/failure.ts";
 import { retryHomeWord } from "../panes/stead/creature-home.tsx";
-import { openFailureView } from "../shell/open-failure.tsx";
+import { openFailureView } from "../shell/opening-words.ts";
 
 export interface HomeFailure extends Failure {
   readonly nextAction?: string;

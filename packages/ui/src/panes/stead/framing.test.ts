@@ -1,5 +1,6 @@
 import {
   blockScene,
+  creatureRounding,
   decoSilverKit,
   deviceMatrix,
   drawList,
@@ -13,9 +14,9 @@ import {
 import { noon, sketchTown } from "@keywork-app/habitat/block/testing";
 import { expect, it } from "vitest";
 import { frontLook, groundSeats, townRoom } from "../../shell/front.ts";
-import { framedIn, frontFraming, handHeight, pictureRoom } from "./framing.ts";
+import { framedIn, frontFraming, handHeight, pictureRoom, stripDepth } from "./framing.ts";
 
-it("uses the front seat up to the single row, with a shallow street above the narrow feed", () => {
+it("uses the front seat up to the single row, with the whole island above the narrow feed when it fits", () => {
   const world = blockScene(sketchTown(4), {
     kit: decoSilverKit,
     now: noon,
@@ -40,9 +41,10 @@ it("uses the front seat up to the single row, with a shallow street above the na
       expect(fit.scale).toBe(scale);
       expect(Number.isInteger(fit.scale)).toBe(true);
       const across = (room.width * screen.dpr) / (extent.width - 4);
-      expect(fit.scale).toBeGreaterThanOrEqual(0.7 * across);
+      expect(fit.scale).toBeGreaterThanOrEqual(0.85 * across);
       expect(fit.scale).toBeLessThanOrEqual(Math.max(2, Math.ceil(across)));
-      expect(fit.slab).toBe(seats.rows ? 18 : extent.slab);
+      expect(fit.slab).toBe(extent.slab);
+      expect(extent.height * fit.scale).toBeLessThanOrEqual(room.height * screen.dpr);
       const islandHeight = ((extent.tall - extent.slab + (fit.slab ?? 0)) * scale) / screen.dpr;
       const base = screen.height / 2 + (fit.offset.y * scale) / screen.dpr + islandHeight / 2;
       const margin = ((extent.height - extent.tall) * scale) / (2 * screen.dpr);
@@ -83,18 +85,31 @@ it("keeps the rock at the same height as the population and street width change"
   }
 });
 
-it("fits a narrow street across the strip and crops only the stone below the paving", () => {
+it("keeps as much of the island under a narrow street as the strip holds, down to a cropped strip", () => {
   const world = blockScene(sketchTown(3), {
     kit: decoSilverKit,
     now: noon,
     appearance: "day",
   }).world;
   const extent = townExtent(world, 0, { orbit: true });
-  const room = { x: 0, y: 0, width: 1188, height: 540 };
+  const above = extent.height - extent.slab;
+  for (const [height, slab] of [
+    [540, extent.slab],
+    [400, 26],
+    [380, 19],
+    [360, stripDepth],
+  ] as const) {
+    const room = { x: 0, y: 0, width: 1188, height };
+    const fit = framedIn(room)({ ...room, extent, dpr: 1 });
+    expect(fit.scale).toBe(3);
+    expect(fit.pan).toBeUndefined();
+    expect(fit.slab).toBe(slab);
+    if (slab === stripDepth) continue;
+    expect((above + slab) * 3).toBeLessThanOrEqual(height);
+    if (slab < extent.slab) expect((above + slab + 1) * 3).toBeGreaterThan(height);
+  }
+  const room = { x: 0, y: 0, width: 1188, height: 360 };
   const fit = framedIn(room)({ ...room, extent, dpr: 1 });
-  expect(fit.scale).toBe(3);
-  expect(fit.pan).toBeUndefined();
-  expect(fit.slab).toBe(18);
   expect(extent.slab).toBeGreaterThan(fit.slab ?? 0);
   const view = viewOf(world, room.width, room.height, 0, { orbit: true, ...fit });
   const street = drawList(world, restCamera(0, 0), view).quads.find(
@@ -112,7 +127,7 @@ it("fits a narrow street across the strip and crops only the stone below the pav
   expect(full.slab).toBe(extent.slab);
 });
 
-it("pans only at the minimum step, below 70% fill or within an eighth of an even step", () => {
+it("pans only at the minimum step, below 85% fill when only the street ends crop or below 70% whatever crops, and within an eighth of an even step when creatures round down", () => {
   for (const count of [1, 3, 5, 9, 16]) {
     const { world } = blockScene(sketchTown(count), {
       kit: decoSilverKit,
@@ -136,13 +151,23 @@ it("pans only at the minimum step, below 70% fill or within an eighth of an even
           for (const n of [offset.x, offset.y]) {
             expect(n * scale).toBeCloseTo(Math.round(n * scale));
           }
-          const trim = extent.slab - (fit.slab ?? extent.slab);
+          const strip = extent.street && width / height >= 1.95;
+          const trim = strip ? Math.max(0, extent.slab - stripDepth) : 0;
           const w = Math.round(width * dpr);
           const h = Math.round(height * dpr);
           const ideal = Math.min(w / (extent.width - 4), h / (extent.height - trim));
           const floor = Math.floor(ideal);
-          const stepUp = floor < ideal * 0.7 || (floor % 2 === 1 && ideal >= (floor + 1) * 0.875);
+          const evenStep = creatureRounding === "down" && floor % 2 === 1;
+          const standsWhole = (extent.tall - trim) * (floor + 1) <= h;
+          const stepUp =
+            floor < ideal * 0.7 ||
+            (floor < ideal * 0.85 && standsWhole) ||
+            (evenStep && ideal >= (floor + 1) * 0.875);
           expect(scale).toBe(Math.max(2, stepUp ? floor + 1 : floor));
+          const deepest = Math.floor((height * dpr) / scale - (extent.height - extent.slab));
+          expect(fit.slab).toBe(
+            strip ? Math.max(extent.slab - trim, Math.min(extent.slab, deepest)) : extent.slab,
+          );
           expect(!!pan).toBe((extent.width - 4) * scale > w || (extent.tall - trim) * scale > h);
           if (pan) expect(floor < 2 || stepUp).toBe(true);
         }

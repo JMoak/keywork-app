@@ -27,14 +27,14 @@ describe("check:contract", () => {
       const method = route.operationId === "injectPrompt" ? "put" : route.method.toLowerCase();
       paths[route.path] = { ...paths[route.path], [method]: { operationId: route.operationId } };
     }
-    paths["/sessions/{id}/mode"] = { post: { operationId: "setSessionMode" } };
+    paths["/sessions/{id}/mood"] = { post: { operationId: "setSessionMood" } };
     const document = documentOfOpenApi(
       { info: { version: "9.9.9", "x-keywork-contract": contractVersion }, paths },
       "drifted",
     );
     expect(contractViolations(document)).toEqual([
       "the server no longer serves abortSession",
-      "the server added setSessionMode; the protocol does not know it yet",
+      "the server added setSessionMood; the protocol does not know it yet",
       "injectPrompt moved: the protocol has POST /sessions/{id}/inject, the server PUT /sessions/{id}/inject",
     ]);
   });

@@ -1,14 +1,35 @@
 import { createHash } from "node:crypto";
-import type { FeedItem, FeedState, FileSlice } from "@keywork-app/protocol";
+import type { FeedItem, FeedState } from "@keywork-app/protocol";
 import { creatureIds } from "../../habitat/src/skins/index.ts";
 import { feedOrder } from "../../ui/src/feed/order.ts";
+import { firstOf } from "./sample-first.ts";
 import type { Snapshot } from "./source.ts";
-import type { ChatLine } from "./talk.ts";
 import type { Contact } from "./town.ts";
 
 export const busySample = process.env.STEAD_NATIVE_BUSY === "1";
+export const requestSample = process.env.STEAD_NATIVE_REQUEST === "1";
+export const emptySample = process.env.STEAD_NATIVE_EMPTY === "1";
+export const awaySample = process.env.STEAD_NATIVE_AWAY === "1";
+export const firstSample = firstOf(process.env.STEAD_NATIVE_FIRST);
+export const sampleRequest = {
+  callId: "invitation-read",
+  path: "invitation.md",
+  question: "asks to read invitation.md",
+  sheet: [
+    "asks to read invitation.md",
+    "Offline sample. No file will be opened.",
+    "",
+    "File",
+    "│ invitation.md",
+  ].join("\x1f"),
+};
 
-export function sampleSnapshot(revision: number, busy = busySample): Snapshot {
+/** A feed for the town alone to draw: its tests and its studies set the town with it. */
+export function sampleSnapshot(
+  revision: number,
+  busy = busySample,
+  request = requestSample,
+): Snapshot {
   const stage = (revision - 1) % 3;
   const directory = "C:/Stead sample";
   const at = "2026-12-16T18:30:00.000Z";
@@ -84,7 +105,15 @@ export function sampleSnapshot(revision: number, busy = busySample): Snapshot {
         "Check the door time, talk time and free reservation rule. Open the invitation to review this version.",
         ["invitation.md", "brief.md"],
       ),
-      entry("b", "Moss", "Event requirements", notes, ["brief.md"]),
+      request
+        ? {
+            ...entry("b", "Moss", "Event requirements", sampleRequest.question, ["brief.md"]),
+            state: "needs-you",
+            needs: { kind: "ask", callId: sampleRequest.callId, tool: "read" },
+            tier: "interrupt",
+            settledAt: null,
+          }
+        : entry("b", "Moss", "Event requirements", notes, ["brief.md"]),
       entry(
         "c",
         "Osk",
@@ -93,28 +122,6 @@ export function sampleSnapshot(revision: number, busy = busySample): Snapshot {
         [],
       ),
     ]),
-    reader: {
-      workspace: directory,
-      client: {
-        async session() {
-          return undefined;
-        },
-        async file(path) {
-          const text = files.get(path);
-          if (text === undefined) return "missing";
-          const bytes = Buffer.byteLength(text);
-          return {
-            path,
-            text,
-            bytes,
-            from: 0,
-            to: bytes,
-            truncated: false,
-            encoding: "utf-8",
-          } satisfies FileSlice;
-        },
-      },
-    },
   };
   if (!busy) return quiet;
   const template = quiet.items[0];
@@ -149,16 +156,6 @@ export function busyCast(): Contact[] {
   return names.map((name, index) => {
     const conversation = `offline-garden-${index}`;
     const slug = `garden-${index}`;
-    const history: ChatLine[] = [];
-    for (let i = 0; i < (index === 0 ? 64 : 1); i++) {
-      history.push(
-        { role: "user", text: `How many places are left for the walk on plot ${i + 1}?` },
-        {
-          role: "assistant",
-          text: `There are ${5 + (i % 9)} places left. I checked the bookings against the list at the gate.`,
-        },
-      );
-    }
     return {
       name,
       conversation,
@@ -166,11 +163,7 @@ export function busyCast(): Contact[] {
       skin: index % creatureIds.length,
       seed: index,
       key: createHash("sha256").update(conversation).digest("hex"),
-      example: {
-        body: history.at(-1)?.text ?? "",
-        history,
-        answer: "The garden walk starts at seven. Everyone needs a free reservation.",
-      },
+      example: { answer: "The garden walk starts at seven. Everyone needs a free reservation." },
     };
   });
 }
@@ -210,8 +203,9 @@ function busyItems(base: FeedItem) {
       stateAt: at,
       settledAt: settled ? at : null,
       line: { at, since: at, by: "creature", text: lines[state] },
+      // The news leads; where and which walk follow when the row has room for them.
       title:
-        i === 0 ? "Check the garden paths" : [plots[i % 4], `walk ${i}`, lines[state]].join(" · "),
+        i === 0 ? "Check the garden paths" : [lines[state], plots[i % 4], `walk ${i}`].join(" · "),
       needs: i === 0 ? { kind: "ask", callId: "garden-check", tool: "bash" } : null,
       tier: i === 0 ? "interrupt" : "log",
       stale: state === "working" && i < 25,
@@ -219,4 +213,46 @@ function busyItems(base: FeedItem) {
     };
   });
   return feedOrder(items);
+}
+
+/** Pip's sample answer, which its delivery carries unless another is given. */
+export const sampleAnswer =
+  "Doors open at 6:30 pm. The talk starts at 7 pm. Please reserve a free seat.";
+
+/**
+ * The sample's newest item of one creature taken up again (working) or delivered, at `now`, as a
+ * live feed would show it: with a conversation, so the town walks the delivery to the porch.
+ */
+export function sampleAt(
+  items: readonly FeedItem[],
+  creature: string,
+  state: "working" | "delivered",
+  now: number,
+  answer = sampleAnswer,
+): FeedItem[] {
+  const index = items.findIndex((item) => item.creature === creature);
+  const item = items[index];
+  if (!item) return [...items];
+  const at = new Date(now).toISOString();
+  const next: FeedItem = {
+    ...item,
+    state,
+    session: `sample-${creature.toLowerCase()}`,
+    stateAt: at,
+    changedAt: at,
+    at,
+    settledAt: state === "delivered" ? at : null,
+    openedAt: null,
+    seenAt: null,
+    line: {
+      at,
+      since: at,
+      by: "creature",
+      text: state === "delivered" ? answer : (item.line?.text ?? ""),
+    },
+    tier: state === "delivered" ? "log" : item.tier,
+    // A delivery the creature carries home in a crate, as the product's own delivery walk does.
+    delivery: state === "delivered" ? `sample-${creature.toLowerCase()}-${now}` : item.delivery,
+  };
+  return feedOrder(items.map((entry, i) => (i === index ? next : entry)));
 }

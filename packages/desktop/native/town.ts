@@ -16,7 +16,8 @@ export type Contact = {
   skin: number;
   seed?: number | undefined;
   created?: string | undefined;
-  example?: { body: string; answer: string };
+  /** Only the offline sample has one: what this creature answers there. */
+  example?: { answer: string };
 };
 
 export function contactBook(client: Pick<ConsoleClient, "creatures"> | undefined) {
@@ -48,28 +49,42 @@ export function townFrame(
   people: readonly Contact[],
   items: readonly FeedItem[],
 ) {
-  const visible = items.slice(0, 500);
   const latest = new Map<string, FeedItem>();
-  for (const item of newestFirst(visible)) {
+  for (const item of newestFirst(items.slice(0, 500))) {
     if (item.creature && !latest.has(item.creature)) latest.set(item.creature, item);
   }
+  const shorts = shortNames(people.map(({ name }) => name));
   const rows = people.flatMap(({ key, name, slug, skin, seed, example }, index) => {
     const coat = identityIndex(seed ?? index, identityCount(firstKit));
     const item = latest.get(example ? name : slug);
-    if (!item) return [key, name, "At home", "", -1, skin, coat];
+    const short = shorts[index] ?? name;
+    if (!item) return [key, name, "At home", "", skin, coat, short];
     const state = stateWords[item.state];
-    const title = example ? (item.title.split("   ·   ")[0] ?? item.title) : item.title;
+    const title = clean(item.title.slice(0, 230));
     return [
       key,
       name,
       state ? state.charAt(0).toUpperCase() + state.slice(1) : "At home",
-      clean(title.slice(0, 230)),
-      visible.indexOf(item),
+      title,
       skin,
       coat,
+      short,
     ];
   });
   return ["town", revision, people.length, ...rows].join("\t");
+}
+
+/**
+ * The name the window's chrome shows: the first word of a creature's name, or the whole
+ * name when another creature in the workspace starts with the same word.
+ */
+export function shortNames(names: readonly string[]) {
+  const first = names.map((name) => (name.trim().split(/\s+/u)[0] ?? name).toLocaleLowerCase());
+  return names.map((name, index) => {
+    const word = name.trim().split(/\s+/u)[0] ?? name;
+    const shared = first.some((other, at) => at !== index && other === word.toLocaleLowerCase());
+    return shared || !word ? name : word;
+  });
 }
 
 export function clean(value: string) {
@@ -129,28 +144,15 @@ function identity(slug: string, conversation: string) {
     .digest("hex");
 }
 
-function sampleResidents(): Contact[] {
+export function sampleResidents(): Contact[] {
   const examples = [
-    [
-      "Pip",
-      "I drafted the garden invitation. Want to check the times before we send it?",
-      "Doors open at 6:30 pm. The talk starts at 7 pm. Please reserve a free seat.",
-    ],
-    [
-      "Moss",
-      "I have the event brief open. Want me to check who needs a reservation?",
-      "I checked the brief. Everyone needs a reservation, even though the seats are free.",
-    ],
-    [
-      "Osk",
-      "I tried the keyboard shortcuts. Want to see how to get back here without losing a draft?",
-      "Press Esc to go back, then Ctrl+3 to reopen Chat. Your draft will be here.",
-    ],
+    ["Pip", "Doors open at 6:30 pm. The talk starts at 7 pm. Please reserve a free seat."],
+    ["Moss", "I checked the brief. Everyone needs a reservation, even though the seats are free."],
+    ["Osk", "Press Esc to go back, then Ctrl+3 to write again. Your draft will be here."],
   ] as const;
-  return examples.map(([name, greeting, answer], index) => {
+  return examples.map(([name, answer], index) => {
     const slug = name.toLowerCase();
     const conversation = `offline-${slug}`;
-    const body = greeting;
     return {
       name,
       seed: [7, 3, 0][index],
@@ -158,7 +160,7 @@ function sampleResidents(): Contact[] {
       slug,
       conversation,
       key: identity(slug, conversation),
-      example: { body, answer },
+      example: { answer },
     };
   });
 }

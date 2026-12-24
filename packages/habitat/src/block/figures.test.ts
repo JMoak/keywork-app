@@ -12,6 +12,8 @@ import {
   seenFrom,
 } from "./figures.ts";
 import { firstKit, kits } from "./kits/index.ts";
+import { asksAmber } from "./kits/sketch/colours.ts";
+import { bell } from "./kits/sketch/props.ts";
 import { identityRamp } from "./model.ts";
 import { resolveBlockPalette } from "./palette.ts";
 import { poseFrame } from "./poses.ts";
@@ -23,7 +25,7 @@ const doings: readonly Doing[] = ["work", "porch", "walk", "nap", "idle", "wait"
 describe("the creatures in the town", () => {
   it("paints the Stead World sheet pixel for pixel in every aspect", () => {
     const turns = [...figureNames].sort().map((name) => figureTurns[name]);
-    const sheetDigest = "bebe3f2ffdb53d0261c510b138ef639ae62ead11daf543ba24a8431e151c2e1e";
+    const sheetDigest = "e9d1832d523a19330df2701c3c457606cf43a933609aa8195675d6b80018ea7e";
     expect(createHash("sha256").update(JSON.stringify(turns)).digest("hex")).toBe(sheetDigest);
     for (const name of figureNames) {
       const parts = critterParts(figureArts[name], "idle", 0);
@@ -52,7 +54,7 @@ describe("the creatures in the town", () => {
       ]),
     );
     expect(createHash("sha256").update(JSON.stringify(sheets)).digest("hex")).toBe(
-      "e622b9d1450eecf6cc6b7ff4661fa1c8c6d1bc85f743a41a0a26a42ac3aa1e64",
+      "365ce92d32c2b385d4e82bb667ff29cf900e84cef1cd9b76a06f78066e90700e",
     );
     const palette = resolveBlockPalette(firstKit, "night");
     for (const name of figureNames) {
@@ -72,6 +74,21 @@ describe("the creatures in the town", () => {
         }
       }
     }
+  });
+
+  it("dresses the beaver in the sheet's white coat in every pose and turn", () => {
+    const paper = (rows: readonly string[]) => {
+      const drawn = rows.join("").replaceAll(".", "");
+      return (drawn.length - drawn.replaceAll("w", "").length) / drawn.length;
+    };
+    const frames = [
+      ...poseSheets.beaver.flatMap((sheet) => sheet.frames),
+      ...(figureTurns.beaver ?? []),
+    ];
+    expect(frames).toHaveLength(32);
+    for (const rows of frames) expect(paper(rows)).toBeGreaterThan(0.12);
+    for (const name of figureNames.filter((other) => other !== "beaver"))
+      for (const rows of figureTurns[name] ?? []) expect(paper(rows), name).toBeLessThan(0.02);
   });
 
   it("keeps the up-close ramp steps and a distinct dark outline for every coat", () => {
@@ -135,6 +152,47 @@ describe("the creatures in the town", () => {
           }
         }
       }
+    }
+  });
+
+  it("marks a creature that needs the keeper in the window's amber on an ink plate", () => {
+    for (const kit of kits) {
+      for (const appearance of ["night", "day"] as const) {
+        const palette = resolveBlockPalette(kit, appearance, pageGround[appearance]);
+        const where = `${kit.id} ${appearance}`;
+        expect(palette.colourOf("asks", undefined), where).toBe(asksAmber);
+        expect(palette.colourOf("asksPlate", undefined), where).toBe(
+          palette.colourOf("ink", undefined),
+        );
+      }
+    }
+    expect(asksAmber).toBe("#e0af68");
+    for (const figure of Object.values(figureArts)) {
+      const [, mark] = critterParts(figure, "porch", 0);
+      if (mark === undefined || !("sprite" in mark)) throw new Error(figure.name);
+      for (const frame of mark.sprite.frames) {
+        expect(new Set(frame.roles)).toEqual(new Set(["asks", "asksPlate"]));
+        // Every amber pixel is bordered by amber or the plate: none touches the stone behind.
+        for (let y = 0; y < frame.height; y++) {
+          for (let x = 0; x < frame.width; x++) {
+            if (roleAt(frame, x, y) !== "asks") continue;
+            for (const [dx, dy] of [
+              [-1, 0],
+              [1, 0],
+              [0, -1],
+              [0, 1],
+            ] as const) {
+              expect(["asks", "asksPlate"], `${figure.name} ${x},${y}`).toContain(
+                roleAt(frame, x + dx, y + dy),
+              );
+            }
+          }
+        }
+      }
+    }
+    for (const frame of bell("ringing").frames) {
+      expect(frame.roles).toContain("asks");
+      expect(frame.roles).not.toContain("accent");
     }
   });
 

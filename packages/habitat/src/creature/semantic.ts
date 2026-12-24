@@ -16,6 +16,7 @@ import {
   type UpkeepQuestion,
 } from "../world/types.ts";
 import { type RepairQuestion, repairOf } from "./repair.ts";
+import { stepOf } from "./steps.ts";
 
 export type Semantic = "porch" | "blocked" | "back" | "working" | "paused" | "idle";
 
@@ -207,11 +208,7 @@ export function clipFor(reading: CreatureReading): PoseName {
 }
 
 export function toolClip(name: string | undefined): PoseName {
-  if (name === undefined) return "work";
-  if (name === "bash") return "hammer";
-  if (readingTools.has(name)) return "read";
-  if (carvingTools.has(name)) return "carve";
-  return "work";
+  return name === undefined ? "work" : stepOf(name).clip;
 }
 
 export function toolBeatOf(
@@ -245,9 +242,6 @@ function atHand(tool: ToolAtHand | undefined, now: number): ToolAtHand | undefin
   const heldUntil = toolHeldUntil(tool);
   return heldUntil === undefined || now < heldUntil ? tool : undefined;
 }
-
-const readingTools: ReadonlySet<string> = new Set(["read", "glob", "grep", "ls", "find", "search"]);
-const carvingTools: ReadonlySet<string> = new Set(["edit", "write", "patch", "multi-edit"]);
 
 function parcelFogged(world: HabitatState, thread: Thread): boolean {
   if (thread.creature === undefined) return false;

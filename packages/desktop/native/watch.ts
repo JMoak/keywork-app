@@ -1,5 +1,5 @@
 import { feedChangeOf } from "@keywork-app/client";
-import { type FeedChange, feedChangeKinds } from "@keywork-app/protocol";
+import { type BusEnvelope, type FeedChange, feedChangeKinds } from "@keywork-app/protocol";
 import { type FeedHeld, heldAfterChange, nothingHeld } from "../../ui/src/feed/order.ts";
 import { activeRows, maxKept, readFeed, type Snapshot } from "./source.ts";
 
@@ -8,6 +8,9 @@ export function watch(
   receive: (next: Snapshot) => void,
   lost: () => void,
   townChanged?: (roster: boolean) => void,
+  heard: (event: BusEnvelope) => void = () => {},
+  /** Events may have passed unheard, so whatever follows them has to be read again. */
+  missed: () => void = () => {},
 ) {
   const stop = new AbortController();
   const client = snapshot.live;
@@ -76,9 +79,12 @@ export function watch(
     onOpen() {
       clearTimeout(timeout);
       void catchUp();
+      missed();
     },
     onNotice(notice) {
-      if (notice.kind === "gap") void catchUp();
+      if (notice.kind !== "gap") return;
+      void catchUp();
+      missed();
     },
     pause: async () => {
       fail();
@@ -97,6 +103,7 @@ export function watch(
           townChanged?.(false);
           break;
       }
+      heard(envelope);
       const change = feedChangeOf(envelope);
       if (change) apply(change);
     }

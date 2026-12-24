@@ -1,14 +1,26 @@
 mod access;
+mod cards;
 mod chat;
 mod check;
-use chat::{Chat, TALK};
+use chat::Chat;
 mod camera;
+mod cover;
 mod folder;
+mod frame;
+mod gate;
+mod motion;
+mod notice;
 mod paint;
+mod panel;
+mod picker;
+mod pictures;
 mod placement;
-mod result;
+mod plans;
+mod prose;
+mod rail;
 mod room;
-use result::*;
+mod seam;
+mod signs;
 use room::dpi as GetDpiForWindow;
 mod scene;
 mod text_menu;
@@ -16,7 +28,7 @@ mod tips;
 mod town;
 mod transcript;
 mod typefaces;
-use crate::model::{Feed, Reply, read_reply};
+use crate::model::{HomeList, Jobs, Plan, Reply, Sign, read_reply};
 use room::layout;
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
@@ -26,7 +38,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
-use town::{HOME, LATEST, SKY, Town, UPDATES, VISIT};
+use town::{SKY, Town};
 
 type Handle = isize;
 type Outcome<T = ()> = Result<T, &'static str>;
@@ -45,7 +57,7 @@ struct Message {
     private: u32,
 }
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
 struct Rect {
     left: i32,
     top: i32,
@@ -80,7 +92,7 @@ unsafe extern "system" {
     ) -> Handle;
     fn SetProcessDpiAwarenessContext(ctx: isize) -> i32;
     #[link_name = "GetDpiForWindow"]
-    fn display_dpi(w: Handle) -> u32;
+    fn system_dpi(w: Handle) -> u32;
     fn GetClientRect(w: Handle, r: *mut Rect) -> i32;
     fn GetWindowRect(w: Handle, r: *mut Rect) -> i32;
     fn MonitorFromWindow(w: Handle, flags: u32) -> Handle;
@@ -117,9 +129,11 @@ unsafe extern "system" {
     fn SetWindowLongPtrW(w: Handle, index: i32, value: isize) -> isize;
     fn GetWindowLongW(w: Handle, index: i32) -> i32;
     fn GetForegroundWindow() -> Handle;
+    fn GetActiveWindow() -> Handle;
     fn GetWindowTextLengthW(w: Handle) -> i32;
     fn KillTimer(w: Handle, id: usize) -> i32;
     fn SetTimer(w: Handle, id: usize, timeout: u32, callback: usize) -> usize;
+    fn InvalidateRect(w: Handle, area: *const Rect, erase: i32) -> i32;
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -138,42 +152,146 @@ const SYSTEM_LIGHT: u32 = 0x8004;
 const VIEW_CHANGED: u32 = 0x8005;
 const SAVE_PLACEMENT: u32 = 0x8010;
 const KEY_DOWN: u32 = 0x0100;
+const ALT_KEY_DOWN: u32 = 0x0104;
+/// A command's code for a press on a list's row; the row is the message's other parameter.
+const PRESSED_ROW: usize = 0x7f01;
 const REFRESH: i32 = 100;
+/// The find field over the jobs, and the jobs.
 const SEARCH: i32 = 101;
 const LIST: i32 = 102;
-const READ: i32 = 103;
-const DETAIL: i32 = 104;
-const STATUS: i32 = 105;
 const CLOSE: i32 = 106;
-const BACK: i32 = 110;
-const WORKSPACE: i32 = 111;
-const TOGGLE_DETAIL: i32 = 126;
-const LAST_CONTROL: i32 = chat::ASK_NO;
+/// The controls the window opened after its first ones, in the order they stand.
+const HOME_MARK: i32 = 160;
+const GAUGE: i32 = 161;
+const LAST_GAUGE: i32 = 163;
+const MINIMISE: i32 = 164;
+const MAXIMISE: i32 = 165;
+const SHUT: i32 = 166;
+const SEAM: i32 = 167;
+const NEW: i32 = 168;
+const SIGN: i32 = 170;
+const LAST_SIGN: i32 = 175;
+const HEAD: i32 = 176;
+const CHANGES: i32 = 177;
+/// One button for each picker, in the order of `PICKERS`.
+const PICK: i32 = 180;
+const LAST_PICK: i32 = 184;
+const FIGURE: i32 = 185;
+const POP: i32 = 186;
+const POP_FIND: i32 = 187;
+const POP_LIST: i32 = 188;
+const TAB_CHANGES: i32 = 189;
+const TAB_LOG: i32 = 190;
+const PANEL_SHUT: i32 = 191;
+const FILES: i32 = 192;
+const DIFF: i32 = 193;
+const LOG: i32 = 194;
+const EDGE: i32 = 195;
+/// Home's three lists, and the heading over each.
+const HOME: i32 = 196;
+const LAST_HOME: i32 = 198;
+const HOME_HEAD: i32 = 199;
+const LAST_HOME_HEAD: i32 = 201;
+const QUESTION: i32 = 202;
+const ANSWERS: i32 = 203;
+const REPLY: i32 = 205;
+/// A narrow window's switch row.
+const PANE_JOBS: i32 = 206;
+const PANE_TALK: i32 = 207;
+const PANE_SIDE: i32 = 208;
+/// What draws the work under the town in one pass while it moves.
+const COVER: i32 = 209;
+/// A card of the first minute: its words, the name to write, and one button for each answer.
+const GATE: i32 = 210;
+const GATE_NAME: i32 = 211;
+const GATE_ANSWER: i32 = 212;
+const LAST_GATE_ANSWER: i32 = 215;
+/// Every limit of the plan whose gauge or stall was pressed.
+const PLAN_CARD: i32 = 216;
+/// The pictures attached to the message box, and the press that adds one.
+const PICTURES: i32 = 217;
+const ADD: i32 = 218;
+const LAST_CONTROL: i32 = ADD;
+/// Not controls: he pasted more than text into the message box; and, in a sample only, the
+/// next of the sample's own pictures is attached, so stills can be made without a clipboard.
+const PASTED: i32 = 0x3a0;
+const ATTACH_SAMPLE: i32 = 0x3a1;
 const LB_GETTOPINDEX: u32 = 0x18e;
 const LB_SETTOPINDEX: u32 = 0x197;
 const LB_SELECT: u32 = 0x186;
 const LB_CURRENT: u32 = 0x188;
+const LB_COUNT: u32 = 0x18b;
+
+/// The lists whose rows are pressed.
+fn list(id: i32) -> bool {
+    matches!(
+        id,
+        LIST | FILES | LOG | POP_LIST | ANSWERS | HOME..=LAST_HOME
+    )
+}
 
 fn button(id: i32) -> bool {
-    matches!(id, REFRESH | READ | BACK | WORKSPACE | TOGGLE_DETAIL | PREV_FILE | PREV_REV | NEXT_REV
-        | UPDATES | town::FIRST..=town::AFTER | LATEST | VISIT | chat::FEED | chat::SEND
-        | chat::REVIEW | chat::CANCEL | chat::DENY | chat::ALLOW | chat::CHAT_RESULT | chat::ASK_YES..=chat::ASK_NO)
-        || camera::CONTROLS.contains(&id)
+    matches!(
+        id,
+        REFRESH
+            | town::FIRST..=town::AFTER
+            | chat::SEND
+            | chat::REVIEW
+            | chat::CANCEL
+            | chat::ASK..=chat::LAST_ASK
+            | HOME_MARK..=SHUT
+            | NEW..=LAST_SIGN
+            | CHANGES
+            | PICK..=LAST_PICK
+            | TAB_CHANGES..=PANEL_SHUT
+            | REPLY
+            | PICTURES
+            | ADD
+            | PANE_JOBS..=PANE_SIDE
+            | GATE_ANSWER..=LAST_GATE_ANSWER
+    ) || camera::CONTROLS.contains(&id)
+}
+
+/// The fields he writes in: letters there are his words and never a key.
+fn field(id: i32) -> bool {
+    matches!(id, SEARCH | chat::DRAFT | POP_FIND | GATE_NAME)
+}
+
+/// The parts of the card over the message box. While one of them has the keyboard the card's
+/// keys answer bare; from anywhere else they answer with Alt, and a bare letter is never one.
+fn on_card(id: i32) -> bool {
+    matches!(
+        id,
+        chat::REVIEW | chat::ASK..=chat::LAST_ASK | QUESTION | ANSWERS | REPLY
+    )
+}
+/// Whether a card's letter or digit answers: with Alt from wherever the keyboard is, bare only
+/// while the card has it, and never with Ctrl. A letter he types in a field is his word.
+fn card_key(alt: bool, ctrl: bool, on_card: bool) -> bool {
+    !ctrl && (alt || on_card)
 }
 
 fn dialog_input(kind: u32, key: usize, id: i32) -> bool {
-    matches!(
-        id,
-        SEARCH | LIST | DETAIL | chat::DRAFT | chat::HISTORY | chat::ROSTER
-    ) || !(kind == 0x102 || kind == KEY_DOWN && matches!(key, 0x26 | 0x28))
+    field(id)
+        || list(id)
+        || matches!(id, chat::HISTORY | DIFF)
+        || !(kind == 0x102 || kind == KEY_DOWN && matches!(key, 0x26 | 0x28))
 }
 
 fn enter_click(id: i32) -> bool {
-    button(id) && !(town::FIRST..=town::LAST).contains(&id)
+    // The attached pictures take Enter themselves: it is for the one the ring is on.
+    button(id) && id != PICTURES && !(town::FIRST..=town::LAST).contains(&id)
 }
 
 fn repeat_press(id: i32) -> bool {
-    id == SKY || button(id) && !matches!(id, chat::ALLOW | chat::DENY)
+    id == SKY
+        || button(id)
+            && !matches!(
+                id,
+                chat::ASK..=chat::LAST_ASK
+                    | GATE_ANSWER..=LAST_GATE_ANSWER
+                    | GAUGE..=LAST_GAUGE
+            )
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -198,12 +316,16 @@ impl Template {
         self.0.extend([value as u16, (value >> 16) as u16]);
     }
     fn add(&mut self, id: i32, class: u16, caption: &str, style: u32, edge: bool) {
+        const CLIP_SIBLINGS: u32 = 0x0400_0000;
         self.align();
         let style = if class == 0x80 { style | 11 } else { style };
-        self.number(style | 0x40000000);
+        // Controls may lie over one another (a picker's list, the card): each keeps clear of
+        // those above it. The town alone paints what stands over it, in one pass.
+        let clip = if id == SKY { 0 } else { CLIP_SIBLINGS };
+        self.number(style | 0x40000000 | clip);
         self.number(if edge && paint::contrast() { 0x200 } else { 0 });
         self.0.extend([0, 0, 1, 1, id as u16]);
-        if matches!(id, chat::HISTORY | DETAIL) {
+        if id == chat::HISTORY {
             self.0.extend(wide("RichEdit50W"));
         } else {
             self.0.extend([0xffff, class]);
@@ -212,12 +334,20 @@ impl Template {
         self.0.push(0);
         self.0[4] += 1;
     }
+    /// A label the window draws itself; `tab` lets it take the pointer and hold a tip.
+    fn drawn(&mut self, id: i32, name: &str) {
+        self.add(id, LABEL, name, 13 | 0x100, false);
+    }
+    fn press(&mut self, id: i32, name: &str, tab: bool) {
+        self.add(id, BUTTON, name, if tab { TAB } else { 0 }, false);
+    }
+    /// A list whose rows the window draws: `rows` 0x10 for rows of one height, 0x20 for others.
+    fn rows(&mut self, id: i32, rows: u32, wide: bool) {
+        const SCROLLS_SIDEWAYS: u32 = 0x0010_0000;
+        let sideways = if wide { SCROLLS_SIDEWAYS } else { 0 };
+        self.add(id, LISTBOX, "", TAB | 0x0020_0141 | rows | sideways, false);
+    }
     fn dialog(sample: bool) -> Vec<u32> {
-        const LABEL: u16 = 0x82;
-        const BUTTON: u16 = 0x80;
-        const EDIT: u16 = 0x81;
-        const LISTBOX: u16 = 0x83;
-        const TAB: u32 = 0x10000;
         let mut t = Template(Vec::new());
         t.number(0x02cf0840);
         t.number(0);
@@ -225,25 +355,50 @@ impl Template {
         t.0.extend(wide(if sample { "Stead · sample" } else { "Stead" }));
         t.0.push(10);
         t.0.extend(wide(typefaces::MONO));
+        // The first stands over the next wherever two meet.
+        t.add(COVER, LABEL, "", 13, false);
+        t.add(POP_FIND, EDIT, "", FIELD, false);
+        t.rows(POP_LIST, 0x20, false);
+        t.drawn(POP, "");
+        t.drawn(PLAN_CARD, "");
+        t.press(HOME_MARK, "Home", true);
+        for id in GAUGE..=LAST_GAUGE {
+            t.press(id, "", true);
+        }
+        t.press(MINIMISE, "Minimise", false);
+        t.press(MAXIMISE, "Maximise", false);
+        t.press(SHUT, "Close", false);
+        t.drawn(SEAM, "Town height");
         town::controls(&mut t);
+        t.add(SEARCH, EDIT, "", FIELD, false);
+        t.press(NEW, "New", true);
+        t.rows(LIST, 0x20, false);
+        t.press(PANE_JOBS, "Jobs", true);
+        t.press(PANE_TALK, "Conversation", true);
+        t.press(PANE_SIDE, "Changes", true);
+        t.drawn(HEAD, "");
+        t.press(CHANGES, "Changes", true);
         chat::add_controls(&mut t);
-        result::controls(&mut t);
-        t.add(UPDATES, BUTTON, "Feed", TAB, false);
-        t.add(WORKSPACE, BUTTON, "&Workspace…", TAB, false);
-        t.add(SEARCH, EDIT, "", TAB | 0x44, true);
-        t.add(
-            REFRESH,
-            BUTTON,
-            if sample { "Next &revision" } else { "&Refresh" },
-            TAB,
-            false,
-        );
-        t.add(LIST, LISTBOX, "", TAB | 0x0020_0151, true);
-        t.add(DETAIL, EDIT, "", TAB | 0x0020_0844, true);
-        t.add(READ, BUTTON, "&Open result", TAB, false);
-        t.add(BACK, BUTTON, "&Back", TAB, false);
-        t.add(TOGGLE_DETAIL, BUTTON, "Details", TAB, false);
-        t.add(STATUS, LABEL, "Loading feed…", 0x80, false);
+        for id in PICK..=LAST_PICK {
+            t.press(id, "", true);
+        }
+        t.press(TAB_CHANGES, "Changes", true);
+        t.press(TAB_LOG, "Log", true);
+        t.press(PANEL_SHUT, "Close panel", true);
+        t.rows(FILES, 0x10, false);
+        t.rows(DIFF, 0x10, true);
+        t.rows(LOG, 0x20, false);
+        t.drawn(EDGE, "Panel width");
+        for i in 0..3 {
+            t.drawn(HOME_HEAD + i, "");
+            t.rows(HOME + i, 0x10, false);
+        }
+        t.press(REFRESH, "Try again", true);
+        t.drawn(GATE, "");
+        t.add(GATE_NAME, EDIT, "", FIELD, false);
+        for id in GATE_ANSWER..=LAST_GATE_ANSWER {
+            t.press(id, "", true);
+        }
         t.align();
         t.0.as_chunks::<2>()
             .0
@@ -252,6 +407,12 @@ impl Template {
             .collect()
     }
 }
+
+const LABEL: u16 = 0x82;
+const BUTTON: u16 = 0x80;
+const EDIT: u16 = 0x81;
+const LISTBOX: u16 = 0x83;
+const TAB: u32 = 0x10000;
 
 struct Window(Handle);
 
@@ -287,14 +448,19 @@ impl Window {
         paint::initialize(w);
         window.init_chat();
         tips::install(&window);
+        // Files let go over the window are taken in by the message box.
+        unsafe { pictures::DragAcceptFiles(w, 1) };
         text_menu::install(&window);
+        seam::load(check);
+        frame::install(&window);
         let restored = if check { None } else { placement::restore(w) };
         if restored.is_none() {
             window.fit_work_area();
         }
-        window.send(SEARCH, 0x00c5, 256, 0);
-        window.send(DETAIL, 0x435, 0, 150000);
-        window.enable(READ, false);
+        for id in [SEARCH, POP_FIND] {
+            window.send(id, 0x00c5, 256, 0);
+        }
+        window.send(GATE_NAME, 0x00c5, 60, 0);
         layout(w);
         Ok((window, restored.unwrap_or(false)))
     }
@@ -313,10 +479,10 @@ impl Window {
             let area = monitor.work;
             let dpi = display_dpi(self.0).max(96) as i32;
             let text = room::target_dpi(dpi as u32);
-            let width = (1200 * dpi / 96)
+            let width = (OPENING[0] * dpi / 96)
                 .max(420 * text / 96)
                 .min(area.right - area.left);
-            let height = (710 * dpi / 96)
+            let height = (OPENING[1] * dpi / 96)
                 .max(465 * text / 96)
                 .min(area.bottom - area.top);
             let x = r.left.clamp(area.left, area.right - width);
@@ -335,17 +501,25 @@ impl Window {
             self.review_text(value);
             return;
         }
-        let changed =
-            matches!(id, STATUS | chat::NOTE) && !value.is_empty() && self.value(id) != value;
+        let changed = id == chat::NOTE && !value.is_empty() && self.value(id) != value;
         unsafe {
             SetWindowTextW(self.child(id), wide(value).as_ptr());
         }
         chat::scroll_bar(self.0, id);
-        if changed
-            && !(id == STATUS && value.starts_with("Feed updated") && !value.contains("Back"))
-        {
+        if changed {
             access::announce(self.0, value, false);
         }
+    }
+    /// The words of a control, set only when they change: a control that stays as it is does not
+    /// paint again.
+    fn say(&self, id: i32, value: &str) -> bool {
+        if self.value(id) == value {
+            return false;
+        }
+        unsafe {
+            SetWindowTextW(self.child(id), wide(value).as_ptr());
+        }
+        true
     }
     fn value(&self, id: i32) -> String {
         let len = unsafe { GetWindowTextLengthW(self.child(id)) }.clamp(0, 150000);
@@ -354,6 +528,7 @@ impl Window {
         String::from_utf16_lossy(&text[..n.max(0) as usize])
     }
     fn focus(&self, id: i32) {
+        let id = gate::instead_of(self.0, id);
         unsafe {
             SetFocus(self.child(id));
         }
@@ -366,43 +541,18 @@ impl Window {
     fn enabled(&self, id: i32) -> bool {
         unsafe { IsWindowEnabled(self.child(id)) != 0 }
     }
-    fn geometry(&self) -> String {
-        let mut r = Rect::default();
-        let mut m = Monitor {
-            size: size_of::<Monitor>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let monitor = MonitorFromWindow(self.0, 2);
-            if GetWindowRect(self.0, &mut r) == 0 || GetMonitorInfoW(monitor, &mut m) == 0 {
-                return String::new();
-            }
-            let a = m.work;
-            format!(
-                " {} {} {} {} {} {} {} {} {}",
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                a.left,
-                a.top,
-                a.right - a.left,
-                a.bottom - a.top,
-                display_dpi(self.0)
-            )
-        }
-    }
 }
 
 // Windows dispatches messages itself between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
 #[derive(Default)]
 struct Events {
     app: RefCell<Option<App>>,
+    only: Cell<Option<notice::Only>>,
     next_frame: Cell<Option<Instant>>,
     resize: Cell<bool>,
     retint: Cell<bool>,
     error: Cell<Option<&'static str>>,
-    deferred: RefCell<Vec<(u32, usize)>>,
+    deferred: RefCell<Vec<(u32, usize, isize)>>,
 }
 thread_local! {
     static EVENTS: Events = Events::default();
@@ -466,8 +616,8 @@ impl Events {
         self.next_frame.set(None);
         unsafe {
             KillTimer(w, MOVE_TIMER);
-            for (kind, value) in self.deferred.take() {
-                PostMessageW(w, kind, value, 0);
+            for (kind, value, more) in self.deferred.take() {
+                PostMessageW(w, kind, value, more);
             }
             PostMessageW(w, VIEW_CHANGED, 0, 0);
             PostMessageW(w, SAVE_PLACEMENT, 0, 0);
@@ -475,12 +625,35 @@ impl Events {
     }
 }
 
+/// Whether this message is another window of the same home, asking this one to come forward.
+fn called(kind: u32) -> bool {
+    EVENTS.with(|events| {
+        let only = events.only.take();
+        let called = only.as_ref().is_some_and(|only| only.calls(kind));
+        events.only.set(only);
+        called
+    })
+}
+
 unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) -> isize {
     if let Some(result) = paint::message(w, kind, a, b) {
         return result;
     }
+    // The window's own title bar answers with a value Windows reads from the dialog.
+    if let Some(result) = frame::message(w, kind, a, b) {
+        unsafe { SetWindowLongPtrW(w, 0, result) };
+        return 1;
+    }
+    if called(kind) {
+        notice::forward(w);
+        return 1;
+    }
     match kind {
         0x0110 => 1,
+        notice::TOUCHED => {
+            notice::touched(w, b);
+            1
+        }
         0x0231 => {
             EVENTS.with(|events| events.begin_move(w));
             1
@@ -505,12 +678,16 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
             EVENTS.with(|events| events.pulse(w, false));
             1
         }
-        ACTION | ACTIVATED | SYSTEM_LIGHT if moving() => {
-            EVENTS.with(|events| events.deferred.borrow_mut().push((kind, a)));
+        ACTION | ACTIVATED | SYSTEM_LIGHT | notice::PRESSED if moving() => {
+            EVENTS.with(|events| events.deferred.borrow_mut().push((kind, a, b)));
             1
         }
-        0x0020 if b as u16 == 1 && a as Handle != w && room::town_cursor(a as Handle) => {
+        0x0020 if b as u16 == 1 && a as Handle != w && room::cursor_over(a as Handle) => {
             unsafe { SetWindowLongPtrW(w, 0, 1) };
+            1
+        }
+        0x002c if b != 0 => {
+            rail::measure(w, b);
             1
         }
         0x004e if b != 0 && unsafe { tips::label(w, b) } => 1,
@@ -528,6 +705,8 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
             0
         }
         0x0006 => {
+            // In front or behind: the town's ambient art runs quicker while the window is in front.
+            camera::set_active(a & 0xffff != 0);
             unsafe {
                 PostMessageW(w, ACTIVATED, 0, 0);
             }
@@ -582,7 +761,6 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
             }
             room::resize_text(w);
             paint::fonts(w);
-            transcript::retint(w);
             layout(w);
             unsafe {
                 PostMessageW(w, VIEW_CHANGED, 0, 0);
@@ -604,28 +782,9 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
         COMMAND => {
             let id = (a & 0xffff) as i32;
             let code = a >> 16;
-            if matches!(
-                (id, code),
-                (LIST, 1 | 2)
-                    | (SEARCH, 0x300)
-                    | (
-                        WORKSPACE
-                            | CLOSE
-                            | BACK
-                            | REFRESH
-                            | READ
-                            | TALK
-                            | TOGGLE_DETAIL
-                            | PREV_FILE
-                            | PREV_REV
-                            | NEXT_REV
-                            | 2,
-                        0
-                    )
-            ) || (((town::HOME..=VISIT).contains(&id)
-                || (camera::FLAT..=camera::VIEW).contains(&id))
-                && code == 0)
-                || chat::notification(id, code)
+            // (A sample's own way to attach one of its pictures is a command with no button.)
+            if code == 0 && (button(id) || id == 2 || id == ATTACH_SAMPLE)
+                || code == 0x300 && field(id)
             {
                 unsafe {
                     PostMessageW(w, ACTION, a, 0);
@@ -637,28 +796,79 @@ unsafe extern "system" fn dialog_proc(w: Handle, kind: u32, a: usize, b: isize) 
     }
 }
 
-const READER_OFFLINE: &str = "Not connected. Try again (F5).";
+const READER_OFFLINE: &str = "Not connected.";
+/// The window's opening size in logical pixels: the size the drawings are made at.
+const OPENING: [i32; 2] = [1280, 750];
+const READER_GRACE: Duration = Duration::from_secs(5);
+
+/// A field of one line. Windows places the words of a many-lined one alone, so it is one, with no
+/// second line to go to.
+const FIELD: u32 = TAB | 0x84;
+
+thread_local! {
+    /// The scale a sample stands in for a screen's own, so each can be seen on any screen.
+    static SCALE: Cell<Option<u32>> = const { Cell::new(None) };
+}
+unsafe fn display_dpi(w: Handle) -> u32 {
+    SCALE
+        .get()
+        .map_or_else(|| unsafe { system_dpi(w) }, |percent| percent * 96 / 100)
+}
+
+/// Which sample the reader plays.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sample {
+    #[default]
+    Quiet,
+    /// A creature comes with a question, and the open job asks before it runs a command.
+    Request,
+    Busy,
+    /// One creature and no jobs: a new person's first window.
+    Empty,
+    /// The engine goes away once, a few seconds in, and comes back by itself.
+    Away,
+    /// The first minute, from this one of its cards on.
+    First(&'static str),
+}
+/// Where the sample's first minute can begin. `hatch` answers the creature's card by itself, and
+/// `update` the engine's.
+pub const FIRST: [&str; 7] = [
+    "engine", "consent", "creature", "project", "program", "hatch", "update",
+];
+
 struct Reader {
-    busy: bool,
+    sample: Sample,
+    last: bool,
     folder: Option<std::ffi::OsString>,
     process: Child,
     input: Option<SyncSender<String>>,
     output: Receiver<Reply>,
 }
 impl Reader {
-    fn start(window: &Window, folder: Option<&OsStr>, busy: bool) -> Outcome<Self> {
+    fn start(window: &Window, folder: Option<&OsStr>, last: bool, sample: Sample) -> Outcome<Self> {
         let path = std::env::current_exe()
             .map_err(|_| "Cannot locate the workspace reader.")?
             .with_file_name("stead-reader.exe");
         let reader_lock = crate::verify::reader(&path)?;
         let mut command = Command::new(&path);
         command.current_dir(path.parent().ok_or("Cannot locate the reader directory.")?);
-        command.env(
-            "STEAD_NATIVE_BUSY",
-            if busy && folder.is_none() { "1" } else { "0" },
-        );
+        for (name, kind) in [
+            ("STEAD_NATIVE_BUSY", Sample::Busy),
+            ("STEAD_NATIVE_REQUEST", Sample::Request),
+            ("STEAD_NATIVE_EMPTY", Sample::Empty),
+            ("STEAD_NATIVE_AWAY", Sample::Away),
+        ] {
+            let on = folder.is_none() && !last && sample == kind;
+            command.env(name, if on { "1" } else { "0" });
+        }
+        let first = match sample {
+            Sample::First(card) if folder.is_none() && !last => card,
+            _ => "",
+        };
+        command.env("STEAD_NATIVE_FIRST", first);
         match folder {
             Some(path) => command.arg("--workspace").arg(path),
+            None if last => command.arg("--last"),
             None => command.arg("--sample"),
         };
         let mut process = command
@@ -696,7 +906,8 @@ impl Reader {
         });
         Ok(Self {
             folder: folder.map(OsStr::to_owned),
-            busy,
+            sample,
+            last,
             process,
             input: Some(input),
             output,
@@ -713,7 +924,7 @@ impl Reader {
         if self.input.take().is_none() {
             return;
         }
-        let end = Instant::now() + Duration::from_millis(350);
+        let end = Instant::now() + READER_GRACE;
         while Instant::now() < end {
             if matches!(self.process.try_wait(), Ok(Some(_))) {
                 return;
@@ -735,32 +946,53 @@ struct App {
     reader: Reader,
     names: access::Names,
     window: Window,
-    feed: Feed,
+    jobs: Jobs,
+    lists: [HomeList; 3],
+    plans: Vec<Plan>,
+    signs: (u64, Vec<Sign>),
     town: Town,
     chat: Chat,
+    side: panel::Side,
+    picker: picker::Picker,
+    plan: plans::Card,
+    gate: gate::Standing,
+    /// The home page shows, rather than a job.
+    home: bool,
+    /// Which pane a narrow window shows.
+    pane: room::Pane,
     connected: bool,
+    /// The engine went away and the reader is looking for it: all that stands stays as it was.
+    away: bool,
     loading: bool,
-    reading: bool,
-    reader_list: bool,
-    page: Page,
-    sample_request: bool,
-    expanded: bool,
-    summary: bool,
-    request: u64,
+    notice: notice::Notice,
     check: bool,
-    check_chat: bool,
+    step: check::Step,
     sample: bool,
+    /// The conversation has the keyboard: its ring and its key caps show.
+    reads: bool,
 }
 
-pub fn run(folder: Option<&OsStr>, check: bool, sample_request: bool, busy: bool) -> Outcome {
+pub fn run(
+    folder: Option<&OsStr>,
+    last: bool,
+    check: bool,
+    sample: Sample,
+    scale: Option<u32>,
+) -> Outcome {
+    SCALE.set(scale);
+    // A sample, the build's check and a window for one folder stand beside whatever is open.
+    if last && !check {
+        let Some(only) = notice::Only::claim() else {
+            return Ok(());
+        };
+        EVENTS.with(|events| events.only.set(Some(only)));
+    }
     let _fonts = typefaces::load()?;
     transcript::load()?;
     let (window, maximized) = Window::new(folder.is_none(), check)?;
     let names = access::Names::install(window.0)?;
-    for id in [chat::HISTORY, DETAIL] {
-        transcript::no_caret(&window, id);
-    }
-    let reader = Reader::start(&window, folder, busy)?;
+    transcript::no_caret(&window, chat::HISTORY);
+    let reader = Reader::start(&window, folder, last, sample)?;
     if check {
         if unsafe { SetTimer(window.0, 1, 15000, 0) } == 0 {
             return Err("Could not set a deadline.");
@@ -774,21 +1006,26 @@ pub fn run(folder: Option<&OsStr>, check: bool, sample_request: bool, busy: bool
         reader,
         names,
         window,
-        feed: Feed::default(),
+        jobs: Jobs::default(),
+        lists: Default::default(),
+        plans: Vec::new(),
+        signs: Default::default(),
         town: Town::default(),
         chat: Chat::default(),
+        side: panel::Side::default(),
+        picker: picker::Picker::default(),
+        plan: plans::Card::default(),
+        gate: gate::Standing::default(),
+        home: true,
+        pane: room::Pane::Talk,
         connected: false,
+        away: false,
         loading: false,
-        reading: false,
-        reader_list: false,
-        page: Page::default(),
-        sample_request,
-        expanded: false,
-        summary: false,
-        request: 0,
+        notice: notice::Notice::default(),
         check,
-        check_chat: false,
-        sample: folder.is_none(),
+        step: check::Step::default(),
+        sample: folder.is_none() && !last,
+        reads: false,
     };
     app.refresh()?;
     if !check || app.sample {
@@ -804,6 +1041,12 @@ pub fn run(folder: Option<&OsStr>, check: bool, sample_request: bool, busy: bool
                 outcome => break outcome,
             }
         };
+        if !check && let Some(app) = events.app.borrow_mut().as_mut() {
+            app.drop_notice();
+            unsafe {
+                ShowWindow(app.window.0, 0);
+            }
+        }
         drop(events.app.take());
         result
     })
@@ -852,13 +1095,31 @@ impl Events {
                         app.draw_blocks()?;
                         continue;
                     }
+                    notice::PRESSED => {
+                        app.open_noticed()?;
+                        continue;
+                    }
                     ACTIVATED => {
+                        app.end_notice();
                         app.reset_review();
+                        app.reset_gate();
+                        // Brought forward: a town that slept under other windows draws again.
+                        app.schedule_town();
+                        app.draw_blocks()?;
                         continue;
                     }
                     VIEW_CHANGED => {
+                        app.close_stall_plan();
+                        app.settle_side()?;
                         app.schedule_town();
                         app.draw_blocks()?;
+                        continue;
+                    }
+                    0x0113 if message.w == paint::PRESS_TIMER => {
+                        unsafe {
+                            KillTimer(app.window.0, paint::PRESS_TIMER);
+                        }
+                        app.window.repaint(&paint::lapsed_presses());
                         continue;
                     }
                     0x0113 if message.w == room::LEAVE_TIMER => {
@@ -871,8 +1132,21 @@ impl Events {
                         app.town_tick()?;
                         continue;
                     }
+                    0x0113 if message.w == motion::TIMER => {
+                        let w = app.window.0;
+                        if motion::tick(w, app.window.child(chat::HISTORY)) {
+                            room::stale();
+                            app.compose();
+                            room::fit_labels(app);
+                            app.focus_gate();
+                            if app.check_step()? {
+                                return Ok(());
+                            }
+                        }
+                        continue;
+                    }
                     0x0113 if message.w == chat::REVIEW_TIMER => {
-                        app.arm_review();
+                        app.arm_answers();
                         continue;
                     }
                     ACTION => {
@@ -886,7 +1160,11 @@ impl Events {
                             }
                             continue;
                         }
-                        app.command(id, message.w >> 16)?;
+                        if message.w >> 16 == PRESSED_ROW {
+                            app.press_row(id, message.l as usize)?;
+                        } else {
+                            app.command(id, message.w >> 16)?;
+                        }
                         continue;
                     }
                     0x0113 if app.check => return Err("Native check timed out."),
@@ -899,12 +1177,29 @@ impl Events {
                     message.kind = 0x201;
                 }
             }
-            if matches!(message.kind, KEY_DOWN | 0x201) {
-                paint::input(message.kind == KEY_DOWN);
+            if matches!(message.kind, KEY_DOWN | ALT_KEY_DOWN | 0x201) {
+                paint::input(message.kind != 0x201);
+            }
+            if message.kind == 0x2a3 && scene::hover(None, false) {
+                app.window.repaint(&[SKY]);
+            }
+            if message.kind == 0x201 {
+                app.pressed_outside(message.hwnd);
+                app.press_beside_plan(message.hwnd);
+                rail::pressed(&message);
+                let id = unsafe { GetDlgCtrlID(message.hwnd) };
+                if button(id) && message.hwnd == app.window.child(id) {
+                    paint::press(id);
+                }
             }
             if matches!(message.kind, 0x200 | 0x2a3 | 0x201) {
                 room::pointer(app.window.0, &message);
                 app.update_tools();
+            }
+            // The gauges are part of the title bar: a right press on one brings its menu.
+            frame::pass_on(app.window.0, &mut message);
+            if app.drag_edge(&message) {
+                continue;
             }
             if app.town.open
                 && !app.reviewing()
@@ -913,11 +1208,42 @@ impl Events {
             {
                 continue;
             }
-            if message.kind == KEY_DOWN {
-                room::keyboard();
+            if message.kind == 0x202 {
+                rail::released(app.window.0, &message);
             }
-            if message.kind == KEY_DOWN && app.keyboard(message.w, message.l & (1 << 30) != 0)? {
+            // A press in the conversation opens a step, copies a block or says where a link
+            // leads; the control still has the message, for its own selecting.
+            if matches!(message.kind, 0x201 | 0x202)
+                && message.hwnd == app.window.child(chat::HISTORY)
+            {
+                let point = [message.l as i16 as i32, (message.l >> 16) as i16 as i32];
+                app.talk_pointer(message.kind, point)?;
+            }
+            // Files let go over the window: pictures are attached, other files' paths written.
+            if message.kind == 0x233 && message.hwnd == app.window.0 {
+                let files = pictures::dropped(message.w as Handle, true);
+                app.take_in(pictures::Brought::Files(files))?;
                 continue;
+            }
+            // The tip a press raised goes with the next press, key or turn of the wheel, and
+            // when the pointer leaves where it was.
+            match message.kind {
+                0x201 | 0x204 | 0x20a | KEY_DOWN | ALT_KEY_DOWN => tips::hush(false),
+                0x200 => tips::hush(true),
+                _ => {}
+            }
+            if message.kind == 0x201 || message.kind == KEY_DOWN && matches!(message.w, 9 | 0x75) {
+                room::took_keyboard();
+            }
+            if message.kind == 0x20e && panel::wheel(app.window.0, &message) {
+                continue;
+            }
+            if matches!(message.kind, KEY_DOWN | ALT_KEY_DOWN) {
+                room::keyboard();
+                let alt = message.kind == ALT_KEY_DOWN;
+                if app.keyboard(message.w, message.l & (1 << 30) != 0, alt)? {
+                    continue;
+                }
             }
             if matches!(message.kind, KEY_DOWN | 0x102)
                 && !dialog_input(message.kind, message.w, unsafe { GetDlgCtrlID(GetFocus()) })
@@ -936,11 +1262,40 @@ impl Events {
 }
 
 impl App {
+    /// The window is in front of him, so a press or a key in it is his and meant for it. The
+    /// offline sample, which answers nothing real, also counts a window that is its desktop's
+    /// own active one: it is filmed on a desktop no screen shows, where none is ever in front.
+    fn in_front(&self) -> bool {
+        let w = self.window.0;
+        unsafe { GetForegroundWindow() == w || self.sample && GetActiveWindow() == w }
+    }
     fn update_places(&mut self) {
-        if self.town.tools {
-            room::fit_labels(self);
-        }
+        room::fit_labels(self);
         room::town_pointer(self);
+        self.show_keys();
+        transcript::fit_owed(self.window.0);
+    }
+    /// Whether the card has the keyboard: one of its parts does, or the whole request shows.
+    fn card_has_keys(&self, focus: i32) -> bool {
+        self.reviewing() || on_card(focus)
+    }
+    /// The caps on the card show the keys that answer where the keyboard is at this moment.
+    fn show_keys(&mut self) {
+        // The conversation's ring and its key caps show only while it has the keyboard.
+        let reads = self.focused() == chat::HISTORY;
+        if reads != self.reads {
+            self.reads = reads;
+            if !reads {
+                transcript::ring_off(self.window.0);
+            }
+            self.window.repaint(&[chat::HISTORY]);
+        }
+        if cards::keyboard_on_card(self.card_has_keys(self.focused())) {
+            self.window.repaint(&[chat::REVIEW, ANSWERS]);
+            for id in chat::ASK..=chat::LAST_ASK {
+                self.window.repaint(&[id]);
+            }
+        }
     }
 
     fn move_update(&mut self, tick: bool) -> Outcome {
@@ -956,21 +1311,19 @@ impl App {
     }
 
     fn reader_lost(&mut self) {
-        self.page = Page::default();
         self.reader.stop();
         self.connected = false;
+        self.away = false;
         self.clear_town();
         self.loading = false;
-        self.reading = false;
-        let query = std::mem::take(&mut self.feed.query);
-        self.feed = Feed {
-            query,
-            ..Feed::default()
-        };
+        self.jobs = Jobs::default();
         self.chat_disconnected();
-        self.window.text(READ, "&Open result");
-        self.show(None, false);
-        self.window.text(STATUS, READER_OFFLINE);
+        // Its question went with it.
+        if let Err(reason) = self.set_gate(0, None) {
+            self.window.note(reason);
+        }
+        self.show_jobs();
+        self.window.failure(READER_OFFLINE);
     }
     fn drain_replies(&mut self) -> Outcome<bool> {
         if self.reader.input.is_none() {
@@ -989,101 +1342,164 @@ impl App {
         }
         Ok(false)
     }
-    fn result_command(&self, verb: &str) -> Outcome {
-        self.reader.send(format!("{verb} {}", self.request))
+    fn focused(&self) -> i32 {
+        let focus = unsafe { GetFocus() };
+        if focus == 0 || focus == self.window.0 {
+            0
+        } else {
+            unsafe { GetDlgCtrlID(focus) }
+        }
     }
-    fn keyboard(&mut self, key: usize, repeat: bool) -> Outcome<bool> {
-        let ctrl = unsafe { GetKeyState(0x11) } < 0;
-        if repeat
-            && (matches!(key, 0x1b | 0x0d | 0x74 | 0x75)
-                || (ctrl && matches!(key, 0x21 | 0x22 | 0x4f | 0x54 | 0x57)))
-        {
+    fn keyboard(&mut self, key: usize, repeat: bool, alt: bool) -> Outcome<bool> {
+        let down = |key: i32| unsafe { GetKeyState(key) } < 0;
+        let (ctrl, shift) = (down(0x11), down(0x10));
+        let focus = self.focused();
+        if alt {
+            return self.alt_key(key, repeat);
+        }
+        // A picture open large takes every key: Left and Right go between the message's
+        // pictures, and any other closes it.
+        if transcript::viewing() {
+            if !repeat || matches!(key, 0x25 | 0x27) {
+                transcript::view_key(self.window.0, key);
+            }
             return Ok(true);
         }
-        let focus = unsafe { GetFocus() };
+        if repeat && (matches!(key, 0x1b | 0x0d | 0x74 | 0x75) || ctrl && key >= 0x41) {
+            return Ok(true);
+        }
         if ctrl && key == 0x57 {
             unsafe {
                 PostMessageW(self.window.0, ACTION, CLOSE as usize, 0);
             }
             return Ok(true);
         }
-        if key == 0x0d && !ctrl && focus != 0 {
-            let id = unsafe { GetDlgCtrlID(focus) };
-            if enter_click(id) && self.window.child(id) == focus {
-                if self.reviewing() {
-                    self.chat_key(key, ctrl, focus)?;
-                }
-                if self.window.enabled(id) && town::shown(self.window.0, id) {
-                    self.window.send(id, 0xf5, 0, 0);
+        if self.picker.open() && self.picker_key(key, ctrl)? {
+            return Ok(true);
+        }
+        if key == 0x1b && self.plan.hangs().is_some() {
+            self.close_plan();
+            return Ok(true);
+        }
+        if self.gate_key(key, repeat, ctrl, focus)? {
+            return Ok(true);
+        }
+        if !field(focus) {
+            self.record_review_key();
+        }
+        if key == 0x0d && !ctrl && enter_click(focus) {
+            if self.window.enabled(focus) && town::shown(self.window.0, focus) {
+                self.window.send(focus, 0xf5, 0, 0);
+            }
+            return Ok(true);
+        }
+        if key == 9 && !ctrl {
+            room::tab(&self.window, shift);
+            return Ok(true);
+        }
+        // The card's own keys, while it has the keyboard: a letter answers, an arrow moves the
+        // ring from one answer to the next. A held key answers once.
+        let on_card = self.card_has_keys(focus);
+        if card_key(false, ctrl, on_card) {
+            if let Some(id) = self.request_key(key) {
+                if !repeat {
+                    self.chat_command(id)?;
                 }
                 return Ok(true);
             }
-        }
-        if key == 9 {
-            if self.reviewing() {
-                self.chat_key(key, ctrl, focus)?;
+            if matches!(key, 0x25..=0x28)
+                && let Some(next) = self.ring(focus, key)
+            {
+                self.window.focus(next);
+                return Ok(true);
             }
-            room::tab(&self.window, unsafe { GetKeyState(0x10) } < 0);
-            return Ok(true);
         }
         if self.reviewing() {
-            return self.chat_key(key, ctrl, focus);
+            return Ok(self.review_key(key));
         }
-        if ctrl && matches!(key, 0x31..=0x33) {
+        // The attached pictures' own keys, and the key that adds one.
+        if focus == PICTURES && !ctrl && self.strip_key(key)? {
+            return Ok(true);
+        }
+        if ctrl && shift && key == 0x49 {
             if !repeat {
-                self.navigate([HOME, UPDATES, TALK][key - 0x31])?;
+                self.add_pictures()?;
             }
             return Ok(true);
         }
-        if !ctrl && let Some(id) = self.request_key(key, focus) {
-            if !repeat {
-                self.chat_command(id)?;
+        // The conversation's own keys, while it has the keyboard.
+        if focus == chat::HISTORY && !ctrl && self.talk_key(key, repeat)? {
+            return Ok(true);
+        }
+        // A selection that runs over a table is copied row by row, cell by cell.
+        if focus == chat::HISTORY
+            && ctrl
+            && matches!(key, 0x43 | 0x2d)
+            && let Some(text) = transcript::selected(self.window.0)
+        {
+            if !repeat && !self.check {
+                transcript::to_clipboard(self.window.0, &text);
             }
             return Ok(true);
         }
-        let list = focus == self.window.child(LIST);
-        let search = focus == self.window.child(SEARCH);
-        let detail = focus == self.window.child(DETAIL);
+        // Ctrl+Enter sends what he picked where a question takes several, from its card or from
+        // the message box.
+        if key == 0x0d && ctrl && self.asks_question() && (on_card || focus == chat::DRAFT) {
+            self.answer_question()?;
+            return Ok(true);
+        }
+        if key == 0x0d && (ctrl || !shift) && self.send_key(focus)? {
+            return Ok(true);
+        }
+        if ctrl && let Some(id) = shortcut(key, shift) {
+            if !repeat {
+                self.act(id)?;
+            }
+            return Ok(true);
+        }
+        if card_key(false, ctrl, on_card)
+            && (repeat && (0x31..=0x39).contains(&key) || self.question_key(key)?)
+        {
+            return Ok(true);
+        }
         match key {
-            0x4f if ctrl => self.navigate(WORKSPACE)?,
-            0x46 if ctrl => {
-                self.expand_feed()?;
-                self.window.focus(SEARCH);
-                self.window.send(SEARCH, 0xb1, 0, -1);
-            }
-            0x54 if ctrl => {
-                if self.in_conversation(focus) {
-                    self.navigate(UPDATES)?;
-                } else {
-                    self.navigate(TALK)?;
-                }
-            }
             0x74 => self.refresh()?,
+            // F6 goes round the open job: the message box, the card where one stands, the
+            // conversation.
+            0x75 => {
+                let card = self.card_stop().filter(|_| focus == chat::DRAFT);
+                self.window.focus(match card {
+                    Some(stop) if !self.home => stop,
+                    None if !self.home && (focus == chat::DRAFT || on_card) => chat::HISTORY,
+                    _ => chat::DRAFT,
+                })
+            }
+            // Esc on the card gives the keyboard back to the message box, and answers nothing.
+            0x1b if on_card && town::shown(self.window.0, chat::DRAFT) => {
+                self.window.focus(chat::DRAFT)
+            }
             0x1b if self.town.camera.mapped() && room::town_focus(self.window.0) => {
                 self.move_camera(camera::MAP)?
             }
-            0x1b if self.reading || self.expanded || list || search => self.escape()?,
-            0x75 if list || detail || self.expanded || self.reading => {
-                if list && !self.reading && !self.expanded {
-                    self.expand_feed()?;
+            0x1b => self.escape(focus)?,
+            0x0d | 0x28 if focus == SEARCH => self.window.focus(LIST),
+            0x0d if list(focus) && !ctrl => {
+                let row = self.window.send(focus, LB_CURRENT, 0, 0);
+                if row >= 0 {
+                    self.press_row(focus, row as usize)?;
                 }
-                self.focus_feed(list);
             }
-            0x0d | 0x28 if search => self.focus_feed(false),
-            0x0d if list => self.open()?,
-            0x21 | 0x22 if ctrl && self.reading => {
-                self.result_command(if key == 0x21 { "previous" } else { "next" })?
-            }
-            0x25 | 0x27 if ctrl && self.reading && list => {
-                self.result_command(if key == 0x25 { "previous" } else { "next" })?
-            }
-            _ if self.in_conversation(focus) => return self.chat_key(key, ctrl, focus),
-            _ if room::town_focus(self.window.0) || focus == self.window.0 || focus == 0 => {
+            0x25 | 0x27 if focus == DIFF => panel::sideways(self.window.child(DIFF), key == 0x27),
+            _ if room::town_focus(self.window.0) || focus == 0 => {
+                // A held key turns the town once: the turn finishes before another begins.
+                let turning =
+                    matches!(key, 0x25 | 0x27) && !(town::FIRST..=town::LAST).contains(&focus);
                 if repeat
-                    && matches!(
-                        key,
-                        0x56 | 0x4d | 0x49 | 0x43 | 0x45 | 0x54 | 0x4c | 0xdb | 0xdd
-                    )
+                    && (turning
+                        || matches!(
+                            key,
+                            0x56 | 0x4d | 0x49 | 0x43 | 0x45 | 0x54 | 0x4c | 0xdb | 0xdd
+                        ))
                 {
                     return Ok(true);
                 }
@@ -1093,450 +1509,389 @@ impl App {
         }
         Ok(true)
     }
+    /// Alt with a card's letter or digit answers it from wherever the keyboard is, a field
+    /// too; with an arrow it sizes the town and the panel, with a number it shows a project's
+    /// jobs. A chord taken here never reaches Windows, which would beep or open a menu.
+    fn alt_key(&mut self, key: usize, repeat: bool) -> Outcome<bool> {
+        let ctrl = unsafe { GetKeyState(0x11) } < 0;
+        if card_key(true, ctrl, false)
+            && let Some(id) = self.request_key(key)
+        {
+            if !repeat {
+                self.chat_command(id)?;
+            }
+            return Ok(true);
+        }
+        if self.reviewing() {
+            return Ok(false);
+        }
+        // A question's digits are its own while it stands.
+        if card_key(true, ctrl, false) && (0x31..=0x39).contains(&key) && self.asks_question() {
+            if !repeat {
+                self.question_key(key)?;
+            }
+            return Ok(true);
+        }
+        match key {
+            0x26 | 0x28 => self.size_town(if key == 0x28 { 1 } else { -1 })?,
+            0x24 => self.usual_town()?,
+            0x25 | 0x27 if self.side.open.is_some() => {
+                self.size_panel(if key == 0x25 { 1 } else { -1 })
+            }
+            0x23 => self.usual_panel(),
+            0x31..=0x36 if !repeat => self.press_sign(key - 0x31)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    /// Esc, when neither a picker nor a review takes it: it leaves what he is in, and last the job.
+    fn escape(&mut self, focus: i32) -> Outcome {
+        if focus == SEARCH && !self.window.value(SEARCH).is_empty() {
+            self.window.text(SEARCH, "");
+            return self.find();
+        }
+        if matches!(focus, SEARCH | LIST) && self.home && self.pane == room::Pane::Jobs {
+            return self.show_pane(room::Pane::Talk);
+        }
+        if self.side.open.is_some() && matches!(focus, TAB_CHANGES..=LOG) {
+            return self.close_panel();
+        }
+        if self.home {
+            self.window.focus(chat::DRAFT);
+            return Ok(());
+        }
+        self.go_home()
+    }
+    /// An act named by its button, whether or not that button shows at this width.
+    fn act(&mut self, id: i32) -> Outcome {
+        if self.reviewing() {
+            return self.chat_command(id);
+        }
+        match id {
+            NEW | HOME_MARK => self.go_home()?,
+            SKY => {
+                self.town.tools = true;
+                self.compose();
+                self.window.focus(camera::LEFT);
+            }
+            // Home has no rail in a wide window: its lists are the jobs there, and finding one
+            // opens the job that came last, with the rail beside it.
+            LIST if self.home && !room::narrow(self.window.0) => {
+                if let Some(first) =
+                    (HOME..=LAST_HOME).find(|&id| self.window.send(id, LB_COUNT, 0, 0) > 0)
+                {
+                    self.window.focus(first);
+                }
+            }
+            SEARCH | LIST => {
+                if self.home && !room::narrow(self.window.0) {
+                    self.open_last()?;
+                }
+                self.show_jobs_pane()?;
+                self.window.focus(id);
+                if id == SEARCH {
+                    self.window.send(SEARCH, 0xb1, 0, -1);
+                }
+            }
+            chat::DRAFT => {
+                self.show_pane(room::Pane::Talk)?;
+                self.window.focus(chat::DRAFT);
+            }
+            room::BETWEEN => {
+                let rail = matches!(self.focused(), LIST | SEARCH | HOME..=LAST_HOME);
+                self.act(if rail { chat::DRAFT } else { LIST })?;
+            }
+            CHANGES | PANE_SIDE => self.toggle_panel(panel::Tab::Changes)?,
+            TAB_CHANGES => self.open_panel(panel::Tab::Changes)?,
+            TAB_LOG => self.toggle_panel(panel::Tab::Log)?,
+            PANEL_SHUT => self.close_panel()?,
+            PANE_JOBS => self.show_pane(room::Pane::Jobs)?,
+            PANE_TALK => self.show_pane(room::Pane::Talk)?,
+            // The pickers are the message box's own, and go away with it.
+            PICK..=LAST_PICK if self.home && gate::answers().is_some() => {}
+            PICK..=LAST_PICK => self.open_picker((id - PICK) as usize)?,
+            WORKSPACE => self.reader.send("folder")?,
+            GAUGE => self.step_plan(),
+            chat::STOP => self.stop()?,
+            _ => {}
+        }
+        Ok(())
+    }
     fn command(&mut self, id: i32, code: usize) -> Outcome {
         if self.reviewing() {
             return self.chat_command(id);
         }
-        if matches!(id, HOME | WORKSPACE | TALK | VISIT | LATEST) {
-            return self.navigate(id);
-        }
-        if chat::notification(id, code) {
-            return self.chat_command(id);
-        }
         match id {
-            UPDATES => self.expand_feed()?,
-            TOGGLE_DETAIL => self.focus_feed(if self.reading {
-                self.reader_list
-            } else {
-                !self.summary
-            }),
+            SEARCH if code == 0x300 => self.find()?,
+            POP_FIND if code == 0x300 => self.type_to_find()?,
+            chat::DRAFT if code == 0x300 => self.words_changed(id)?,
+            PASTED => self.pasted()?,
+            ATTACH_SAMPLE if self.sample => self.attach_sample()?,
+            ADD => self.add_pictures()?,
+            PICTURES => self.strip_pressed()?,
             REFRESH => self.refresh()?,
-            PREV_FILE if self.reading => self.result_command("previous")?,
-            PREV_REV | NEXT_REV if self.reading => self.change_revision(id == NEXT_REV)?,
-            READ if self.reading => self.result_command("cycle")?,
-            READ => self.open()?,
-            BACK if self.reading => self.back()?,
-            2 if self.reading || self.expanded => self.escape()?,
-            SEARCH => {
-                let text = self.window.value(SEARCH);
-                if self.feed.query != text {
-                    self.back()?;
-                    if self.expanded && self.summary {
-                        self.summary = false;
-                        self.compose();
-                    }
-                    self.feed.filter(text);
-                    self.show(None, false);
+            GATE_NAME => {
+                self.window.repaint(&[GATE_NAME]);
+                if code == 0x300 {
+                    self.name_candidate();
                 }
             }
-            LIST => {
-                let index = self.window.send(LIST, LB_CURRENT, 0, 0);
-                if index >= 0 {
-                    let changed = self.feed.position() != Some(index as usize);
-                    if changed && self.reading {
-                        self.back()?;
-                        if town::shown(self.window.0, LIST) {
-                            self.window.focus(LIST);
-                        } else {
-                            self.expand_feed()?;
-                        }
-                    }
-                    self.feed.select(index as usize);
-                    if !self.reading {
-                        self.details();
-                        self.pick_feed()?;
-                    }
-                }
-                if code == 2 {
-                    self.open()?;
-                }
-            }
-            _ => self.town_press(id)?,
+            GATE_ANSWER..=LAST_GATE_ANSWER => self.answer_gate((id - GATE_ANSWER) as usize)?,
+            MINIMISE | MAXIMISE | SHUT => frame::act(self.window.0, id),
+            SIGN..=LAST_SIGN => self.press_sign((id - SIGN) as usize)?,
+            GAUGE..=LAST_GAUGE => self.press_plan((id - GAUGE) as usize, false),
+            TAB_LOG => self.open_panel(panel::Tab::Log)?,
+            PANE_SIDE => self.show_pane(room::Pane::Side)?,
+            NEW..=PANE_SIDE | HOME_MARK if id != REPLY => self.act(id)?,
+            2 => self.escape(self.focused())?,
+            town::FIRST..=town::AFTER | camera::FLAT..=camera::VIEW => self.town_press(id)?,
+            _ => self.chat_command(id)?,
         }
         Ok(())
     }
-    fn focus_feed(&mut self, detail: bool) {
-        if self.reading {
-            self.reader_list = !detail;
-        } else {
-            self.summary = detail;
-        }
-        self.compose();
-        self.window.focus(if detail { DETAIL } else { LIST });
-    }
-    fn expand_feed(&mut self) -> Outcome {
-        self.back()?;
-        self.expanded = true;
-        self.summary = false;
-        self.compose();
-        self.window.focus(LIST);
-        Ok(())
-    }
-    fn back(&mut self) -> Outcome {
-        if self.reading {
-            self.result_command("close")?;
-            self.reading = false;
-            self.page = Page::default();
-            if let Err(reason) = self.names.label(DETAIL, "Result details") {
-                self.window.note(reason);
-            }
-            self.window.text(READ, "&Open result");
-            self.details();
-            self.window.text(STATUS, "");
-            self.compose();
-            if self.expanded {
-                self.focus_feed(self.summary);
-            } else {
-                self.window.focus(chat::HISTORY);
-            }
-        }
-        Ok(())
-    }
-    fn escape(&mut self) -> Outcome {
-        if self.reading {
-            if self.reader_list && !town::shown(self.window.0, DETAIL) {
-                self.focus_feed(true);
-                return Ok(());
-            }
-            return self.back();
-        }
-        if self.expanded && self.summary && !town::shown(self.window.0, LIST) {
-            self.focus_feed(false);
-        } else if !self.feed.query.is_empty() {
-            self.window.text(SEARCH, "");
-            self.command(SEARCH, 0)?;
-            self.window.focus(if self.expanded { SEARCH } else { LIST });
-        } else {
-            self.navigate(TALK)?;
-        }
-        Ok(())
-    }
-    pub(super) fn choose(&mut self) -> Outcome {
-        let path = match folder::choose(self.window.0) {
-            Ok(Some(path)) => path,
-            Ok(None) => return Ok(()),
-            Err(reason) => {
-                self.window.text(STATUS, reason);
-                self.window.note(reason);
-                return Ok(());
-            }
-        };
-        if !self.can_leave() {
+    /// A row of a list was pressed, or taken by key.
+    fn press_row(&mut self, id: i32, row: usize) -> Outcome {
+        if self.reviewing() {
             return Ok(());
         }
-        let reader = match Reader::start(&self.window, Some(&path), false) {
-            Ok(reader) => reader,
-            Err(reason) => {
-                self.window.text(STATUS, reason);
-                self.window.note(reason);
-                return Ok(());
+        match id {
+            LIST => {
+                if let Some(key) = self.jobs.rows.get(row).map(|job| job.key.clone()) {
+                    self.open_job(&key)?;
+                }
             }
-        };
-        self.reader = reader;
-        self.feed = Feed::default();
-        self.chat = Chat::default();
-        self.clear_chat_controls();
-        self.connected = false;
-        self.sample = false;
-        self.sample_request = false;
-        self.page = Page::default();
-        self.clear_town();
-        self.expanded = false;
-        self.reading = false;
-        self.loading = false;
-        unsafe {
-            SetWindowTextW(self.window.0, wide("Stead").as_ptr());
+            HOME..=LAST_HOME => {
+                let list = self.jobs.home((id - HOME + 1) as usize);
+                if let Some(key) = list.get(row).map(|&at| self.jobs.rows[at].key.clone()) {
+                    self.open_job(&key)?;
+                }
+            }
+            POP_LIST => self.take_choice(row)?,
+            FILES => self.choose_file(row)?,
+            LOG => self.press_step(row)?,
+            ANSWERS => self.pick_answer(row)?,
+            _ => {}
         }
-        self.window.text(REFRESH, "&Refresh");
-        self.window.text(SEARCH, "");
-        self.window.text(READ, "&Open result");
-        self.show(None, false);
-        self.refresh()?;
-        self.town_view();
         Ok(())
     }
+    /// The words in the find field: the reader finds, the window shows what it found.
+    fn find(&mut self) -> Outcome {
+        let typed = self.window.value(SEARCH);
+        let hex = crate::conversation::hex(typed.trim()).filter(|hex| !hex.is_empty());
+        self.window.repaint(&[SEARCH]);
+        self.reader
+            .send(format!("job-find {}", hex.as_deref().unwrap_or("-")))
+    }
+    /// The jobs came, or were found: the rail and home's lists hold them.
+    fn show_jobs(&mut self) {
+        rail::show(self);
+        self.compose();
+    }
+    /// The system's folder dialog, for the reader that asked: it hears which folder he took, or
+    /// that he closed it.
+    fn choose(&mut self, title: &str) -> Outcome {
+        let taken = if self.check {
+            Ok(None)
+        } else {
+            folder::choose(self.window.0, title)
+        };
+        let path = match taken {
+            Ok(path) => path,
+            Err(reason) => {
+                self.window.note(reason);
+                None
+            }
+        };
+        let path = path.and_then(|path| crate::conversation::hex(path.to_str()?));
+        self.reader
+            .send(format!("folder {}", path.as_deref().unwrap_or("-")))
+    }
     fn refresh(&mut self) -> Outcome {
-        if self.loading {
+        if self.loading || !self.may_leave() {
             return Ok(());
         }
         if self.reader.input.is_none() {
             match Reader::start(
                 &self.window,
                 self.reader.folder.as_deref(),
-                self.reader.busy,
+                self.reader.last,
+                self.reader.sample,
             ) {
                 Ok(reader) => self.reader = reader,
                 Err(reason) => {
-                    self.window.text(STATUS, reason);
-                    self.window.note(reason);
+                    self.window.failure(reason);
                     return Ok(());
                 }
             }
+            // A new reader knows nothing of the turns of the one before it.
+            self.chat.forget();
+            self.home = true;
         }
-        if self.chat.open && !self.chat.reconnecting {
-            if !self.may_leave() {
-                return Ok(());
-            }
-            self.chat_disconnected();
-        }
-        self.back()?;
+        self.close_picker();
         self.loading = true;
         self.draw_town();
-        self.window.enable(READ, false);
-        self.window.text(STATUS, "Loading feed…");
-        self.reader.send("refresh")
-    }
-    fn open(&mut self) -> Outcome {
-        if self.loading {
-            return Ok(());
-        }
-        if self.reading {
-            self.focus_feed(true);
-            return Ok(());
-        }
-        if let Some(index) = self.feed.selected {
-            self.reading = true;
-            self.reader_list = false;
-            self.request += 1;
-            self.window.enable(READ, false);
-            self.window.text(READ, "&Next file");
-            self.page = Page::default();
-            self.window.text(BYLINE, "");
-            self.window.text(FILENAME, "");
-            self.window.text(STATUS, "Reading result…");
-            self.window
-                .document(transcript::Document::plain("Reading result…"));
-            self.compose();
-            if !self.check {
-                self.window.focus(DETAIL);
-            }
-            let geometry = if self.check {
-                String::new()
-            } else {
-                self.window.geometry()
-            };
-            self.reader.send(format!(
-                "open {} {index} {}{geometry}",
-                self.feed.revision, self.request
-            ))?;
-        }
-        Ok(())
-    }
-    fn show(&self, anchor: Option<String>, keep_detail: bool) {
-        let visible = town::shown(self.window.0, LIST);
-        if visible {
-            self.window.send(LIST, 0xb, 0, 0);
-        }
-        self.window.send(LIST, 0x184, 0, 0);
-        paint::bind_rows(&self.feed);
-        for &i in &self.feed.shown {
-            let row = &self.feed.entries[i];
-            let index = self.window.send(
-                LIST,
-                0x180,
-                0,
-                wide(&self.feed.label(row)).as_ptr() as isize,
-            );
-            if index >= 0
-                && let Some(skin) = self.feed.portrait(row)
-            {
-                const LB_SETITEMDATA: u32 = 0x19a;
-                self.window
-                    .send(LIST, LB_SETITEMDATA, index as usize, (skin + 1) as isize);
-            }
-        }
-        if let Some(index) = self.feed.position() {
-            self.window.send(LIST, LB_SELECT, index, 0);
-        }
-        if let Some(key) = anchor
-            && let Some(index) = self
-                .feed
-                .shown
-                .iter()
-                .position(|&i| self.feed.entries[i].key == key)
-        {
-            self.window.send(LIST, LB_SETTOPINDEX, index, 0);
-        }
-        if visible {
-            self.window.send(LIST, 0xb, 1, 0);
-        }
-        unsafe {
-            InvalidateRect(self.window.child(LIST), std::ptr::null(), 1);
-        }
-        if !keep_detail {
-            self.details();
-        }
-        room::feed_changed(self.window.0);
-    }
-    fn details(&self) {
-        self.window
-            .enable(READ, !self.loading && self.feed.selected.is_some());
-
-        let text = match self.feed.selected {
-            Some(i) => &self.feed.detail(&self.feed.entries[i]),
-            None if self.feed.entries.is_empty() => "No updates to show.",
-            None => "No matches. Press Esc to clear your search.",
-        };
-        self.window.document(transcript::Document::summary(text));
-        if self.feed.selected.is_none() && self.expanded && !self.reading {
-            self.window.repaint(&[LIST]);
-        }
+        self.window.note("Opening your stead…");
+        self.reader.send("refresh")?;
+        // Where pictures he has not sent yet are saved; the reader says only when asked.
+        self.reader.send("drafts")
     }
     fn consume(&mut self, reply: Reply) -> Outcome<bool> {
         match reply {
-            Reply::Blocks(revision, serial, frame) => return self.blocks(revision, serial, frame),
+            Reply::Blocks(revision, serial, frame, point) => {
+                return self.blocks(revision, serial, frame, point);
+            }
+            Reply::Ahead(revision, serial, k, at, point, picture) => {
+                self.ahead(revision, serial, k, at, point, picture);
+            }
             Reply::Town(revision, people) => {
                 self.residents(revision, people);
                 self.draw_blocks()?;
-                if self.town.revision == revision {
-                    self.first_conversation()?;
-                }
-                if self.check
-                    && self.sample
-                    && revision == self.feed.revision
-                    && revision > 1
-                    && revision == self.town.revision
-                {
-                    return self.check_feed();
+                return self.check_step();
+            }
+            Reply::Talk(event) => {
+                self.handle_chat(event)?;
+                return self.check_step();
+            }
+            Reply::Wake(revision) => {
+                if revision == self.town.revision && !self.check {
+                    self.town.camera.wake();
+                    self.draw_blocks()?;
                 }
             }
-            Reply::Talk(event) => return self.handle_chat(event),
             Reply::Malformed(kind) => {
-                if kind == "feed" {
+                // The build's own check fails on any line it cannot read, whatever the line is.
+                if self.check {
+                    return Err("Could not read an update.");
+                }
+                if kind == "jobs" {
                     self.loading = false;
-                    self.window.enable(READ, self.feed.selected.is_some());
                 } else if kind == "blocks" {
                     self.town.camera.discard_pending();
                     self.schedule_town();
                 }
-                let message = "Could not read an update. Try again (F5).";
-                self.window.text(STATUS, message);
-                if !self.reading && !self.reviewing() {
-                    self.window.note(message);
+                if !self.reviewing() {
+                    self.window.failure("Could not read an update.");
                 }
             }
             Reply::Lost => return Err(READER_OFFLINE),
-            Reply::Dates(revision, times) => {
-                if revision == self.feed.revision && times.len() == self.feed.entries.len() {
-                    self.feed.dates = times;
-                }
-            }
             Reply::Status(text) => {
-                if !self.reading || text.starts_with("Feed updated") {
-                    self.window.text(STATUS, &text);
+                if !self.reviewing() {
+                    self.window.note(&text);
                 }
             }
-            Reply::Unavailable(revision) => {
-                if self.check {
+            Reply::Unavailable(revision, reason) => {
+                if self.check && reason.is_some() {
                     return Err("Could not read the requested workspace.");
                 }
-                if self.feed.replace(revision, vec![]) {
-                    self.connected = false;
-                    self.clear_town();
-                    self.chat_disconnected();
-                    self.back()?;
-                    self.loading = false;
-                    self.show(None, false);
-                    self.page = Page::default();
-                    self.window.document(transcript::Document::summary(
-                        "This workspace is unavailable. Start its Stead server and try again (F5).",
-                    ));
-                    self.window.text(STATUS, READER_OFFLINE);
-                }
-            }
-            Reply::Requests(revision, entries) => {
-                if revision == self.feed.revision {
-                    self.announce_updates(&entries);
-                    self.feed.held_requests = Some(entries);
-                }
-            }
-            Reply::Feed(revision, entries) => {
-                let top = self.window.send(LIST, LB_GETTOPINDEX, 0, 0) as usize;
-                let anchor = self
-                    .feed
-                    .shown
-                    .get(top)
-                    .map(|&i| self.feed.entries[i].key.clone());
-                let previous = self.feed.selected.map(|i| self.feed.entries[i].clone());
-                let reset_content = self.reading || self.loading;
-                if revision > self.feed.revision {
-                    self.announce_updates(&entries);
-                }
-                if !self.feed.replace(revision, entries) {
+                if revision < self.jobs.revision {
                     return Ok(false);
                 }
-                self.back()?;
+                self.connected = false;
                 self.loading = false;
-                if self.page.steps > 0 {
-                    self.page.steps -= 1;
-                    if self.page.steps > 0 {
-                        self.loading = true;
-                        self.reader.send("refresh")?;
-                        return Ok(false);
-                    }
-                    let key = self.page.reopen.take();
-                    if let Some(index) = self
-                        .feed
-                        .entries
-                        .iter()
-                        .position(|e| Some(&e.key) == key.as_ref())
-                    {
-                        if !self.feed.shown.contains(&index) {
-                            self.window.text(SEARCH, "");
-                            self.feed.filter(String::new());
-                        }
-                        self.feed.selected = Some(index);
-                    }
+                self.away = reason.is_none();
+                let Some(reason) = reason else {
+                    // It comes back by itself: the town, the jobs, the conversation and his words
+                    // stay as they are, and only sending waits.
+                    self.release_pointer();
+                    self.chat_waits();
+                    self.window.note(COMING_BACK);
+                    return self.check_step();
+                };
+                self.jobs = Jobs {
+                    revision,
+                    ..Jobs::default()
+                };
+                self.clear_town();
+                self.chat_disconnected();
+                self.show_jobs();
+                self.window.failure(&reason);
+            }
+            Reply::Drafts(folder, ready) => {
+                self.chat.folder = folder;
+                self.chat.sample_pictures = ready;
+            }
+            Reply::Workspace(title) => {
+                self.sample = false;
+                unsafe {
+                    SetWindowTextW(self.window.0, wide(&title).as_ptr());
                 }
-                let keep = !reset_content
-                    && previous.is_some()
-                    && previous.as_ref() == self.feed.selected.map(|i| &self.feed.entries[i]);
-                self.show(anchor, keep);
+            }
+            Reply::Folder(title) => self.choose(&title)?,
+            Reply::News(news) => self.tell(news),
+            Reply::Gate(serial, gate) => {
+                self.set_gate(serial, gate)?;
+                return self.check_step();
+            }
+            Reply::Lists(lists) => {
+                self.lists = lists;
+                rail::bind_lists(&self.lists);
+                if let Err(reason) = rail::name_lists(&self.names) {
+                    self.window.note(reason);
+                }
+                self.compose();
+            }
+            Reply::Plans(plans) => {
+                self.plans = plans;
+                self.show_gauges();
+            }
+            Reply::Signs(revision, signs) => {
+                self.signs = (revision, signs);
+                self.show_signs();
+            }
+            Reply::Jobs(jobs) => {
+                let fresh = jobs.revision > self.jobs.revision;
+                if fresh {
+                    self.announce_updates(&jobs);
+                }
+                if !self.jobs.replace(jobs) {
+                    return Ok(false);
+                }
                 self.connected = true;
-                if self.town.open {
+                let away = std::mem::take(&mut self.away);
+                if self.loading || away {
+                    self.loading = false;
+                    self.window.note("");
                     self.draw_town();
+                    self.sync_controls();
                 }
-
-                if self.chat.open && self.chat.reconnecting {
-                    self.load_chat()?;
-                }
-                if let Some(file) = self.page.restore_file.take() {
-                    self.open()?;
-                    self.page.restore_file = Some(file);
-                }
-                if self.check && !self.sample {
-                    return self.check_feed();
-                }
-            }
-            Reply::Hint(request, text) => {
-                if self.reading
-                    && request == self.request
-                    && text.starts_with("Preview unavailable")
-                {
-                    self.window.text(STATUS, &text);
-                }
-            }
-            Reply::Back(revision, index, request) => {
-                if self.reading && request == self.request && self.feed.current(revision, index) {
-                    self.back()?;
-                }
-            }
-            Reply::Reading(revision, index, request, count, body) => {
-                if self.reading && request == self.request && self.feed.current(revision, index) {
-                    self.read_page(index, count, &body)?;
-                    if self.check {
-                        return self.check_reading(count);
-                    }
-                }
+                self.show_jobs();
+                self.visit_wanted()?;
+                return self.check_step();
             }
         }
         Ok(false)
     }
 }
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn InvalidateRect(w: Handle, area: *const Rect, erase: i32) -> i32;
+/// What stands under the message box while the engine is looked for again.
+const COMING_BACK: &str = "Stead's engine is starting again…";
+
+/// The folder chooser, reached by its key and from the project picker.
+const WORKSPACE: i32 = 111;
+
+/// What Ctrl and a key does, named by the control that does the same with the pointer.
+fn shortcut(key: usize, shift: bool) -> Option<i32> {
+    Some(match (key, shift) {
+        (0x41, true) => PICK + 4,
+        (_, true) => return None,
+        (0x31, _) => SKY,
+        (0x32, _) => LIST,
+        (0x33, _) => chat::DRAFT,
+        (0x44, _) => CHANGES,
+        (0x45, _) => PICK + 3,
+        (0x46, _) => SEARCH,
+        (0x48, _) => HOME_MARK,
+        (0x4b, _) => PICK + 2,
+        (0x4c, _) => TAB_LOG,
+        (0x4e, _) => NEW,
+        (0x4f, _) => WORKSPACE,
+        (0x50, _) => PICK,
+        (0x52, _) => PICK + 1,
+        (0x54, _) => room::BETWEEN,
+        (0x55, _) => GAUGE,
+        (0xbe, _) => chat::STOP,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1566,7 +1921,7 @@ mod input_tests {
 
     #[test]
     fn dialog_letters_and_vertical_arrows_stay_in_fields_and_lists() {
-        for id in [SKY, camera::LEFT, town::FIRST, WORKSPACE, chat::CANCEL] {
+        for id in [SKY, camera::LEFT, town::FIRST, NEW, chat::CANCEL] {
             assert!(!dialog_input(0x102, b's' as usize, id));
             assert!(!dialog_input(KEY_DOWN, 0x26, id));
             assert!(!dialog_input(KEY_DOWN, 0x28, id));
@@ -1576,10 +1931,16 @@ mod input_tests {
         for id in [
             SEARCH,
             LIST,
-            DETAIL,
+            HOME,
+            LAST_HOME,
+            FILES,
+            DIFF,
+            LOG,
+            POP_FIND,
+            POP_LIST,
+            ANSWERS,
             chat::DRAFT,
             chat::HISTORY,
-            chat::ROSTER,
         ] {
             assert!(dialog_input(0x102, b's' as usize, id));
             assert!(dialog_input(KEY_DOWN, 0x28, id));
@@ -1587,16 +1948,78 @@ mod input_tests {
     }
 
     #[test]
-    fn enter_keeps_special_handling_for_creatures_and_fields() {
-        for id in [
-            WORKSPACE,
-            camera::MAP,
-            READ,
+    fn a_cards_keys_answer_bare_on_the_card_and_with_alt_from_everywhere_else() {
+        // The card has the keyboard on its box, its answers, a question's choices and Answer.
+        let card = [
+            chat::REVIEW,
+            chat::ASK,
+            chat::ASK + 3,
+            chat::LAST_ASK,
+            QUESTION,
+            ANSWERS,
+            REPLY,
+        ];
+        // Everywhere else: his fields, the lists, the conversation, the town, nothing at all.
+        let away = [
+            chat::DRAFT,
+            SEARCH,
+            POP_FIND,
+            GATE_NAME,
+            LIST,
+            HOME,
+            FILES,
+            DIFF,
+            LOG,
+            chat::HISTORY,
             chat::SEND,
             chat::CANCEL,
-            chat::ALLOW,
-            chat::DENY,
-            chat::ASK_SHOW,
+            SKY,
+            town::FIRST,
+            NEW,
+            0,
+        ];
+        for id in card {
+            assert!(on_card(id), "{id}");
+            // Bare and with Alt, a letter or a digit answers.
+            assert!(card_key(false, false, on_card(id)));
+            assert!(card_key(true, false, on_card(id)));
+            // The card is no field: nothing there is typed.
+            assert!(!field(id));
+        }
+        for id in away {
+            assert!(!on_card(id), "{id}");
+            // A bare letter is never an answer there: in a field it is his word, in the town
+            // its own key. With Alt it answers.
+            assert!(!card_key(false, false, on_card(id)), "{id}");
+            assert!(card_key(true, false, on_card(id)), "{id}");
+        }
+        // With Ctrl held nothing answers: those are the window's own keys.
+        for on in [false, true] {
+            assert!(!card_key(false, true, on) && !card_key(true, true, on));
+        }
+        // Enter in the message box sends his words and never presses an answer; on an answer
+        // that has the ring, Enter presses it.
+        assert!(!enter_click(chat::DRAFT));
+        assert!(enter_click(chat::ASK) && enter_click(chat::LAST_ASK) && enter_click(chat::REVIEW));
+        // A held key answers once: an answer is never one of the buttons that repeat.
+        assert!(!repeat_press(chat::ASK) && !repeat_press(chat::LAST_ASK));
+    }
+
+    #[test]
+    fn enter_keeps_special_handling_for_creatures_and_fields() {
+        for id in [
+            NEW,
+            HOME_MARK,
+            SIGN,
+            PICK,
+            CHANGES,
+            PANEL_SHUT,
+            REPLY,
+            camera::MAP,
+            chat::SEND,
+            chat::CANCEL,
+            chat::ASK,
+            chat::LAST_ASK,
         ] {
             assert!(enter_click(id));
         }
@@ -1605,9 +2028,10 @@ mod input_tests {
             town::LAST,
             SKY,
             LIST,
+            HOME,
             SEARCH,
+            POP_FIND,
             chat::DRAFT,
-            chat::ROSTER,
         ] {
             assert!(!enter_click(id));
         }
@@ -1615,18 +2039,43 @@ mod input_tests {
 
     #[test]
     fn repeat_presses_keep_native_double_clicks_for_text_lists_and_decisions() {
-        for id in [camera::STYLE, PREV_FILE, town::AFTER, SKY] {
+        for id in [camera::STYLE, NEW, TAB_LOG, town::AFTER, SKY] {
             assert!(repeat_press(id));
         }
         for id in [
             LIST,
-            DETAIL,
+            HOME,
+            DIFF,
             chat::DRAFT,
-            chat::ROSTER,
-            chat::DENY,
-            chat::ALLOW,
+            chat::HISTORY,
+            chat::ASK,
+            chat::ASK + 1,
+            chat::LAST_ASK,
+            GAUGE,
+            LAST_GAUGE,
         ] {
             assert!(!repeat_press(id));
+        }
+    }
+
+    #[test]
+    fn every_act_with_a_key_has_a_control_the_pointer_reaches() {
+        let mut named = Vec::new();
+        for shift in [false, true] {
+            for key in 0x30..=0xff {
+                named.extend(shortcut(key, shift));
+            }
+        }
+        for id in named {
+            // The rest stand for a control of another kind: the town, the fields, the folder in
+            // the project picker, and Send while it stops.
+            assert!(
+                button(id)
+                    || field(id)
+                    || list(id)
+                    || matches!(id, SKY | WORKSPACE | room::BETWEEN | chat::STOP),
+                "{id}"
+            );
         }
     }
 }

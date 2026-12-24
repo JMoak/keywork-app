@@ -1,7 +1,20 @@
 use super::*;
-use crate::blocks::Frame;
+use crate::blocks::Picture;
 
 pub(super) const BAND: i32 = 30;
+/// The camera moves in whole steps this far apart.
+/// How long a turn is told to the reader: past its last step the town stands at its new side.
+const GLIDE_LIFE: u128 = 1_000;
+/// How many pictures the reader may draw ahead of time for one request.
+const AHEAD: u32 = 16;
+/// Keys for one request's pictures: the request's serial times this, plus the picture's place.
+/// The reader keys what it sent alike (blocks.ts, aheadLimit).
+const AHEAD_KEYS: u32 = 64;
+/// How far the pointer travels across the town before a drag turns it or lifts the eye, in
+/// logical pixels.
+const DRAG_STEP: i32 = 40;
+/// While the window is covered the town only looks, this often, for being shown again.
+const COVERED_POLL: u32 = 1_000;
 pub(super) const FLAT: i32 = 144;
 pub(super) const ISO: i32 = 145;
 pub(super) const MAP: i32 = 146;
@@ -24,7 +37,7 @@ pub(super) fn controls(t: &mut Template) {
         (LIGHT, "Night"),
         (MAP, "Map"),
     ] {
-        t.add(id, 0x80, label, 0x10000, false);
+        t.press(id, label, true);
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,10 +157,12 @@ unsafe extern "system" {
 struct Drag {
     x: i32,
     y: i32,
-    turn: f32,
     down: Option<scene::Hit>,
     revision: u64,
-    delta: Option<f32>,
+    /// Past a press's give: no longer a click.
+    moved: bool,
+    /// Past the turning step: this drag has turned the town or lifted the eye once.
+    turned: bool,
 }
 struct Glide {
     start: Instant,
@@ -172,15 +187,44 @@ struct View {
     greeting: (usize, u8),
     chosen: usize,
     animate: bool,
+    /// The window is in front: the town's ambient art runs at its quicker rate.
+    active: bool,
+    /// Milliseconds since a turn began, while it glides; `turn` and `lift` are then where it
+    /// began, and the reader eases toward `facing` and `eye`.
+    glide: Option<u32>,
     forced: Option<[u32; 4]>,
 }
 
+thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The window was brought forward or left behind.
+pub(super) fn set_active(active: bool) {
+    ACTIVE.set(active);
+}
+
 impl View {
-    fn packet(self, revision: u64, serial: u64) -> String {
+    /// The same view, whatever the time and however far its turn has glided.
+    fn same(self, other: View) -> bool {
+        let plain = |view: View| View {
+            time: 0,
+            glide: view.glide.map(|_| 0),
+            ..view
+        };
+        plain(self) == plain(other)
+    }
+    /// The request for this view's picture; `held` names the picture the window holds, so the
+    /// reader can send only what changed since, and `ahead` how many pictures it may draw ahead.
+    fn packet(self, revision: u64, serial: u64, held: u64, ahead: u32) -> String {
+        let glide = self.glide.map_or("-".to_owned(), |since| since.to_string());
         let mut packet = format!(
-            "blocks {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            "blocks {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             revision,
             serial,
+            held,
+            ahead,
+            glide,
             self.width,
             self.height,
             self.turn,
@@ -194,7 +238,12 @@ impl View {
             self.sky_height,
             self.facing,
             self.eye,
-            u8::from(self.animate),
+            // Motion: 0 still, 1 in front, 2 behind (the ambient art slows).
+            match (self.animate, self.active) {
+                (false, _) => 0,
+                (true, true) => 1,
+                (true, false) => 2,
+            },
             self.greeting.0,
             self.greeting.1,
             self.chosen
@@ -231,10 +280,36 @@ pub(super) struct Camera {
     origin: Instant,
     greeted: Option<(usize, Instant)>,
     animate: bool,
-    cadence: Option<u32>,
+    /// When the reader said the town next changes, in ms of `origin`; None while it is settled.
+    due: Option<u32>,
     last: Option<View>,
     serial: u64,
     pending: Option<(u64, View)>,
+    /// The picture the town shows, 0 for none: its request's serial times 64, plus its place
+    /// among the pictures drawn ahead for it.
+    held: u64,
+    /// Pictures drawn ahead for the request `queued`, each shown at its time without asking.
+    queue: std::collections::VecDeque<Ahead>,
+    queued: u64,
+    /// The place of the picture shown among its request's.
+    played: u32,
+    /// Where the turn under way stands in the picture shown, as the reader drew it.
+    shown: Option<[f32; 2]>,
+}
+
+/// A picture the reader drew ahead: its place among the request's pictures, the town's time to
+/// show it, and the turn and eye it shows.
+struct Ahead {
+    at: u32,
+    k: u32,
+    point: [f32; 2],
+    /// Packed: a turn's whole pictures are large once drawn out.
+    picture: Vec<u8>,
+}
+
+/// A turn and eye as the reader writes them (thousandths) as the camera holds them.
+fn point_from([turn, eye]: [u32; 2]) -> [f32; 2] {
+    [turn as f32 / 1000., eye as f32 / 1000.]
 }
 
 impl Default for Camera {
@@ -259,10 +334,15 @@ impl Default for Camera {
             origin: Instant::now(),
             greeted: None,
             animate: paint::motion(),
-            cadence: None,
+            due: None,
             last: None,
             serial: 0,
             pending: None,
+            held: 0,
+            queue: std::collections::VecDeque::new(),
+            queued: 0,
+            played: 0,
+            shown: None,
         }
     }
 }
@@ -275,42 +355,51 @@ impl Camera {
     pub(super) fn set_motion(&mut self, animate: bool) {
         if self.animate != animate {
             self.animate = animate;
-            self.cadence = None;
+            self.due = None;
             self.glide = None;
             self.greeted = None;
             self.pending = None;
             self.last = None;
+            self.queue.clear();
         }
     }
-    fn needs_frame(&self, mut view: View, moving: bool) -> bool {
+    /// A new picture is needed when the view changed, or the town's next change is due.
+    fn needs_frame(&self, view: View) -> bool {
         if self.pending.is_some() {
             return false;
         }
         let Some(last) = self.last else { return true };
-        if moving && self.cadence.is_none() && view.greeting.1 == 0 {
-            view.time = last.time;
+        !last.same(view) || self.due.is_some_and(|due| view.time >= due)
+    }
+    /// Something the town plays changed between frames: the next frame is due now.
+    pub(super) fn wake(&mut self) {
+        if self.animate {
+            self.due = Some(0);
+            self.queue.clear();
         }
-        last != view
     }
     fn timer_delay(&self) -> Option<u32> {
         if self.pending.is_some() {
             return None;
         }
+        let light = (self.light == Light::Clock).then(|| until_light_change(local_time()));
         if self.animate {
-            if self.drag.is_none()
-                && self
-                    .last
-                    .is_some_and(|v| v.mode == 0 && (v.turn != v.facing || v.lift != v.eye))
-            {
-                return Some(32);
+            let elapsed = self.origin.elapsed().as_millis() as u32;
+            // The next picture drawn ahead is shown at its own time.
+            if let Some(next) = self.queue.front() {
+                return Some(next.at.saturating_sub(elapsed).max(1));
             }
             let greeting = self.greeting().1 != 0 || self.last.is_some_and(|v| v.greeting.1 != 0);
-            if let Some(step) = if greeting { Some(50) } else { self.cadence } {
-                let elapsed = self.origin.elapsed().as_millis() as u32;
-                return Some(step - elapsed % step);
+            let due = if greeting {
+                Some(50 - elapsed % 50)
+            } else {
+                self.due.map(|due| due.saturating_sub(elapsed).max(1))
+            };
+            if let Some(due) = due {
+                return Some(light.map_or(due, |light| light.min(due)));
             }
         }
-        (self.light == Light::Clock).then(|| until_light_change(local_time()))
+        light
     }
     pub(super) fn description(&self) -> String {
         if self.map {
@@ -322,6 +411,30 @@ impl Camera {
             ["front", "right", "back", "left"][self.pose.quarter.rem_euclid(4) as usize]
         };
         format!("the stead seen from the {side}; left and right arrows turn it")
+    }
+    /// How the town is seen in a pane this wide, and how many live in it, as one number that
+    /// changes with any of them: never 0. Whatever the town's pictures showed of its creatures'
+    /// size holds while it stays the same.
+    fn stands(&self, width: i32) -> u64 {
+        let pose = self.pose;
+        let quarter = pose.quarter.rem_euclid(4) as u64;
+        1 | quarter << 1
+            | u64::from(pose.corner) << 3
+            | u64::from(pose.raised) << 4
+            | u64::from(self.map) << 5
+            | (self.style as u64) << 6
+            | (width as u64) << 12
+            | (scene::roster() as u64) << 32
+    }
+    /// Whether the town is seen in a way no street cuts across: as the map of his machines, or
+    /// from above, where the streets lie behind one another; and on the way to or from above. A
+    /// strip then shows the whole of it, fitted, as a low town always did.
+    fn seen_whole(&self) -> bool {
+        self.map || self.pose.raised || self.gliding().is_some_and(|(from, _)| from[1] > 0.)
+    }
+    /// The town has been drawn as it is now seen.
+    pub(super) fn drawn(&self) -> bool {
+        self.last.is_some() && self.pending.is_none()
     }
     pub(super) fn mapped(&self) -> bool {
         self.map
@@ -344,38 +457,31 @@ impl Camera {
     pub(super) fn new_revision(&mut self, same_roster: bool) {
         self.last = None;
         self.pending = None;
-        self.cadence = None;
+        self.due = None;
+        self.queue.clear();
         if !same_roster {
             self.greeted = None;
             scene::change_roster();
         }
     }
+    /// Where the view is going: a turn begun mid-glide starts from here. The glide's steps are
+    /// the reader's (glide.ts), drawn ahead.
     fn point(&self) -> [f32; 2] {
-        let to = self.pose.point();
-        if let Some(drag) = &self.drag
-            && let Some(delta) = drag.delta
-        {
-            return [drag.turn + delta, to[1]];
-        }
-        let Some(glide) = &self.glide else { return to };
-        let elapsed = glide.start.elapsed().as_secs_f32();
-        let turn = if (glide.from[0] - to[0]).abs() > 0.5 {
-            0.620
-        } else {
-            0.380
-        };
-        std::array::from_fn(|i| {
-            let t = (elapsed / [turn, 0.420][i]).min(1.);
-            let ease = if t < 0.5 {
-                4. * t.powi(3)
-            } else {
-                1. - 4. * (1. - t).powi(3)
-            };
-            glide.from[i] + (to[i] - glide.from[i]) * ease
-        })
+        self.pose.point()
+    }
+    /// Where the view stands now: mid-turn, the step on screen.
+    fn now_point(&self) -> [f32; 2] {
+        self.gliding()
+            .map_or(self.pose.point(), |(from, _)| self.shown.unwrap_or(from))
+    }
+    /// The turn under way, if any: where it began and how long ago.
+    fn gliding(&self) -> Option<([f32; 2], u32)> {
+        let glide = self.glide.as_ref()?;
+        let since = glide.start.elapsed().as_millis();
+        (self.animate && since < GLIDE_LIFE).then_some((glide.from, since as u32))
     }
     fn adjust(&mut self, id: i32) {
-        let from = self.point();
+        let from = self.now_point();
         let old = self.pose;
         match id {
             MAP => self.map = !self.map,
@@ -477,36 +583,34 @@ impl Camera {
         if unsafe { GetClientRect(window.child(SKY), &mut r) } == 0 || r.right < 1 || r.bottom < 1 {
             return None;
         }
-        let [turn, lift] = self.point();
+        let glide = self.gliding();
+        let [turn, lift] = glide.map_or(self.point(), |(from, _)| from);
         let ms = if self.animate {
             self.origin.elapsed().as_millis() as u32
         } else {
             0
         };
-        let mut client = Rect::default();
-        unsafe {
-            GetClientRect(window.0, &mut client);
-        }
         let dpi = unsafe { GetDpiForWindow(window.0) }.max(96) as i32;
-        let stacked = client.right * 96 / dpi < 760;
+        // The picture is the pane's own, but: while the seam moves it is drawn for where it
+        // stops, or held as it was; and a strip over a job is cut from a taller one.
+        seam::seen(self.stands(r.right), self.seen_whole());
+        let town = r.bottom * 96 / dpi;
+        let pictured = seam::picture(town);
+        let height = if pictured == town && !seam::moving() {
+            r.bottom
+        } else {
+            (pictured * dpi + 48) / 96
+        };
+        let inset = (seam::INSET * dpi + 48) / 96;
         let dimension = |n: i32| n.clamp(1, 8192);
         let [facing, eye] = self.pose.point();
-        let cadence = self.cadence.unwrap_or(125);
         Some(View {
             width: dimension(r.right),
-            height: dimension(r.bottom),
-            room: dimension(r.bottom - (room::PLACE_LINE * dpi + 48) / 96),
-            fade: if stacked {
-                0
-            } else {
-                dimension(120 * dpi / 96) as usize
-            },
-            sky_width: dimension(client.right.max(r.right)),
-            sky_height: if stacked {
-                dimension(r.bottom)
-            } else {
-                dimension(client.bottom.max(r.bottom))
-            },
+            height: dimension(height),
+            room: dimension(height - inset),
+            fade: 0,
+            sky_width: dimension(r.right),
+            sky_height: dimension(height),
             facing: ((facing * 1000.).round() as i32).rem_euclid(4000),
             eye: (eye * 1000.) as i32,
             turn: ((turn * 1000.).round() as i32).rem_euclid(4000),
@@ -518,12 +622,36 @@ impl Camera {
             mode: u8::from(self.map),
             style: self.style,
             day: self.day,
-            time: ms / cadence * cadence,
+            time: ms,
             greeting: self.greeting(),
-            chosen: scene::chosen_resident(),
+            // While he picks who should work with him, that is the creature that steps forward.
+            chosen: match gate::picked() {
+                0 => scene::chosen_resident(),
+                picked => picked,
+            },
             animate: self.animate,
+            active: ACTIVE.get(),
+            glide: glide.map(|(_, since)| since),
             forced: paint::forced_colors(),
         })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum DragStep {
+    /// The town turns a quarter: LEFT or RIGHT.
+    Turn(i32),
+    /// The eye rises (true) or lowers.
+    Eye(bool),
+}
+
+/// What a drag past its step does: the town follows the hand sideways (a drag to the left brings
+/// its right side round), and a drag up lifts the eye.
+fn drag_step(dx: i32, dy: i32) -> DragStep {
+    if dx.abs() >= dy.abs() {
+        DragStep::Turn(if dx < 0 { RIGHT } else { LEFT })
+    } else {
+        DragStep::Eye(dy < 0)
     }
 }
 
@@ -541,7 +669,7 @@ impl App {
             && !self.reviewing()
             && self.connected
             && !self.loading
-            && self.town.revision == self.feed.revision
+            && self.town.revision == self.jobs.revision
             && self.town.camera.last.is_some()
     }
 
@@ -551,11 +679,22 @@ impl App {
             self.town.camera.drag = None;
         }
         if msg.hwnd != sky || !matches!(msg.kind, 0x200..=0x202) {
+            if msg.kind == 0x200 && scene::hover(None, false) {
+                self.window.repaint(&[SKY]);
+            }
             return Ok(false);
         }
         let x = msg.l as i16 as i32;
         let y = (msg.l >> 16) as i16 as i32;
         let ready = self.town_ready();
+        // The hand is answered at once: the creature under it is ringed in its coat, and the
+        // ring thickens while a button is down on it.
+        let under = if ready { scene::hit(sky, x, y) } else { None };
+        let held = msg.kind == 0x201 || (msg.kind == 0x200 && msg.w & 0x13 != 0);
+        let lit = under.filter(|hit| matches!(hit, scene::Hit::Resident(_) | scene::Hit::Plan(_)));
+        if scene::hover(lit, held && msg.kind != 0x202) {
+            self.window.repaint(&[SKY]);
+        }
         let camera = &mut self.town.camera;
         if msg.kind == 0x201 {
             self.window.focus(SKY);
@@ -566,36 +705,31 @@ impl App {
                 x,
                 y,
                 down: if ready { scene::hit(sky, x, y) } else { None },
-                turn: camera.point()[0],
                 revision: self.town.revision,
-                delta: None,
+                moved: false,
+                turned: false,
             });
             return Ok(true);
         }
         let Some(drag) = &mut camera.drag else {
             return Ok(false);
         };
-        let dpi = unsafe { GetDpiForWindow(sky) }.max(96) as f32;
-        if drag.delta.is_some() || (x - drag.x).abs().max((y - drag.y).abs()) as f32 > dpi / 20. {
-            drag.delta = Some((drag.x - x) as f32 * 96. / (dpi * 200.));
-        }
+        let dpi = unsafe { GetDpiForWindow(sky) }.max(96) as i32;
+        let (dx, dy) = (x - drag.x, y - drag.y);
+        drag.moved |= dx.abs().max(dy.abs()) * 20 > dpi;
+        // Past the step, once a drag: sideways turns the town a quarter that way, up or down
+        // lifts or lowers the eye.
+        let step = if !drag.turned && dx.abs().max(dy.abs()) * 96 > DRAG_STEP * dpi {
+            drag.turned = true;
+            Some(drag_step(dx, dy))
+        } else {
+            None
+        };
         if msg.kind == 0x202 {
             let click = drag.down.take();
             let revision = drag.revision;
-            let moved = drag.delta.is_some();
-            if moved {
-                let from = camera.point();
-                camera.pose.quarter =
-                    (from[0] - if camera.pose.corner { 0.5 } else { 0. }).round() as i32;
-                camera.glide = camera.animate.then(|| Glide {
-                    start: Instant::now(),
-                    from,
-                });
-            }
+            let moved = drag.moved;
             self.release_pointer();
-            if moved {
-                self.name_town();
-            }
             if !moved
                 && ready
                 && revision == self.town.revision
@@ -605,8 +739,20 @@ impl App {
                 self.scene_press(click)?;
             }
         }
-        self.draw_blocks()?;
+        match step {
+            Some(DragStep::Turn(id)) => self.move_camera(id)?,
+            Some(DragStep::Eye(up)) => self.lift_eye(up)?,
+            None => {}
+        }
         Ok(true)
+    }
+    /// Raises or lowers the eye one step, as the drag up or down says.
+    fn lift_eye(&mut self, up: bool) -> Outcome {
+        let camera = &self.town.camera;
+        if camera.map || camera.pose.raised == up {
+            return Ok(());
+        }
+        self.lens_key(0x45)
     }
     fn town_visible(&self) -> bool {
         self.town.open
@@ -614,28 +760,102 @@ impl App {
                 || unsafe {
                     paint::IsIconic(self.window.0) == 0
                         && IsWindowVisible(self.window.child(SKY)) != 0
+                        && !paint::covered(self.window.child(SKY))
                 })
     }
     pub(super) fn schedule_town(&self) {
         if self.check || moving() {
             return;
         }
+        let shown = self.town.open
+            && unsafe {
+                paint::IsIconic(self.window.0) == 0 && IsWindowVisible(self.window.child(SKY)) != 0
+            };
         unsafe {
             if self.town_visible()
                 && let Some(delay) = self.town.camera.timer_delay()
             {
                 SetTimer(self.window.0, town::CLOCK, delay, 0);
+            } else if shown && self.town.camera.animate && !self.town_visible() {
+                // Covered by other windows: nothing is painted, but look again for being shown.
+                SetTimer(self.window.0, town::CLOCK, COVERED_POLL, 0);
             } else {
                 KillTimer(self.window.0, town::CLOCK);
             }
         }
     }
     pub(super) fn town_tick(&mut self) -> Outcome {
-        self.draw_blocks()?;
+        if !self.play_ahead()? {
+            self.draw_blocks()?;
+        }
         self.schedule_town();
         Ok(())
     }
+    /// Shows the next picture drawn ahead once its time has come. True while pictures drawn
+    /// ahead are still to come for this view, so nothing need be asked of the reader.
+    fn play_ahead(&mut self) -> Outcome<bool> {
+        let camera = &mut self.town.camera;
+        let Some(at) = camera.queue.front().map(|next| next.at) else {
+            return Ok(false);
+        };
+        let still = camera.last.zip(camera.view(&self.window));
+        let Some((view, now)) = still.filter(|(last, now)| last.same(*now)) else {
+            camera.queue.clear();
+            return Ok(false);
+        };
+        if now.time < at {
+            return Ok(true);
+        }
+        let Some(next) = camera.queue.pop_front() else {
+            return Ok(false);
+        };
+        let key = camera.queued * u64::from(AHEAD_KEYS) + u64::from(next.k);
+        let view = View {
+            time: next.at,
+            ..view
+        };
+        let picture = Picture::unpack(&next.picture);
+        if picture.is_none() {
+            camera.queue.clear();
+        }
+        self.show_picture(key, view, picture, Some(next.point))?;
+        Ok(true)
+    }
+    /// A picture drawn ahead for the request `serial`: queued to be shown at its time.
+    pub(super) fn ahead(
+        &mut self,
+        revision: u64,
+        serial: u64,
+        k: u32,
+        at: u32,
+        point: [u32; 2],
+        picture: Option<Vec<u8>>,
+    ) {
+        let camera = &mut self.town.camera;
+        let next = camera
+            .queue
+            .back()
+            .map_or(camera.played + 1, |last| last.k + 1);
+        match picture {
+            Some(picture)
+                if revision == self.town.revision
+                    && serial == camera.queued
+                    && camera.pending.is_none()
+                    && k == next =>
+            {
+                camera.queue.push_back(Ahead {
+                    at,
+                    k,
+                    point: point_from(point),
+                    picture,
+                });
+                self.schedule_town();
+            }
+            _ => camera.queue.clear(),
+        }
+    }
     pub(super) fn move_camera(&mut self, id: i32) -> Outcome {
+        self.close_stall_plan();
         let camera = &mut self.town.camera;
         camera.adjust(id);
         camera.sync(&self.window);
@@ -646,6 +866,7 @@ impl App {
         self.draw_blocks()
     }
     pub(super) fn lens_key(&mut self, key: usize) -> Outcome {
+        self.close_stall_plan();
         let camera = &mut self.town.camera;
         if key == 0x49 && (!camera.pose.isometric() || camera.map) {
             return self.move_camera(ISO);
@@ -683,10 +904,11 @@ impl App {
         if !self.town_visible()
             || !self.connected
             || self.loading
-            || self.town.revision != self.feed.revision
+            || self.town.revision != self.jobs.revision
         {
             return Ok(());
         }
+        self.fit_strip();
         let camera = &mut self.town.camera;
         if camera.light == Light::Clock {
             camera.refresh_light(&self.window);
@@ -694,19 +916,41 @@ impl App {
         let Some(v) = camera.view(&self.window) else {
             return Ok(());
         };
-        if !camera.needs_frame(v, moving()) {
+        if !camera.needs_frame(v) {
             return Ok(());
         }
         camera.serial += 1;
         camera.pending = Some((camera.serial, v));
+        camera.queue.clear();
+        let ahead = if self.check || !camera.animate {
+            1
+        } else {
+            AHEAD
+        };
         self.reader
-            .send(v.packet(self.town.revision, camera.serial))
+            .send(v.packet(self.town.revision, camera.serial, camera.held, ahead))
     }
+    /// With a job open, the picture the town holds is measured against the strip: one whose
+    /// creatures are too large to stand whole in it gives way to a shorter one (seam.rs, `fit`).
+    /// True when another picture must be asked for.
+    fn fit_strip(&mut self) -> bool {
+        let camera = &self.town.camera;
+        let Some(last) = camera.last.filter(|_| camera.pending.is_none()) else {
+            return false;
+        };
+        let mut pane = Rect::default();
+        unsafe { GetClientRect(self.window.child(SKY), &mut pane) };
+        seam::seen(camera.stands(pane.right), camera.seen_whole());
+        scene::creature_pixel()
+            .is_some_and(|pixel| seam::fit(self.window.0, pixel, [last.height, last.room]))
+    }
+
     pub(super) fn blocks(
         &mut self,
         revision: u64,
         serial: u64,
-        data: Option<Frame>,
+        data: Option<Picture>,
+        point: Option<[u32; 2]>,
     ) -> Outcome<bool> {
         let camera = &mut self.town.camera;
         let Some((id, view)) = camera.pending else {
@@ -716,7 +960,7 @@ impl App {
             return Ok(false);
         }
         camera.pending = None;
-        if revision != self.feed.revision || self.loading {
+        if revision != self.jobs.revision || self.loading {
             return Ok(false);
         }
         if view.forced != paint::forced_colors()
@@ -727,53 +971,231 @@ impl App {
             self.draw_blocks()?;
             return Ok(false);
         }
-        let data = data.and_then(|f| f.for_pane(view.width as usize, view.height as usize));
+        camera.queued = serial;
+        camera.played = 0;
+        self.show_picture(
+            serial * u64::from(AHEAD_KEYS),
+            view,
+            data,
+            point.map(point_from),
+        )
+    }
+
+    /// Shows a picture for `view`, whole or the changed parts over the one held; `key` names it
+    /// for the next request.
+    fn show_picture(
+        &mut self,
+        key: u64,
+        view: View,
+        data: Option<Picture>,
+        point: Option<[f32; 2]>,
+    ) -> Outcome<bool> {
+        self.town.camera.shown = point;
+        self.town.camera.played = (key % u64::from(AHEAD_KEYS)) as u32;
+        let (width, height) = (view.width as usize, view.height as usize);
+        let data = match data {
+            Some(Picture::Part(part)) => return self.blocks_part(key, view, part),
+            Some(Picture::Whole(frame)) => (*frame).for_pane(width, height),
+            None => None,
+        };
+        // A picture whose creatures would not stand whole in the strip is never shown there: the
+        // town asks for the shorter one that draws them smaller.
+        if let Some(pixel) = data.as_ref().and_then(scene::pixel_of)
+            && seam::fit(self.window.0, pixel, [view.height, view.room])
+        {
+            self.town.camera.queue.clear();
+            self.draw_blocks()?;
+            return Ok(false);
+        }
+        let camera = &mut self.town.camera;
+        camera.held = if data.is_some() { key } else { 0 };
         if self.check
             && scene::resident_key(0)
-                .and_then(|key| data.as_ref()?.marker_for(&key))
-                .is_none()
+                .is_some_and(|key| data.as_ref().and_then(|f| f.marker_for(&key)).is_none())
         {
             return Err("Habitat did not draw Pip or the workshop.");
         }
+        // The hidden check drives the window itself: the town draws only when its view changes.
+        camera.due = data
+            .as_ref()
+            .and_then(|f| f.due)
+            .filter(|_| !self.check)
+            .map(|due| view.time.saturating_add(due));
+        camera.last = Some(view);
+        if scene::set_frame(data, view.room as usize, view.day, view.fade) {
+            room::track_names();
+            self.window.repaint(&[SKY]);
+        }
+        self.pan_town();
+        seam::picture_shown(self.window.0, view.height);
+        if scene::take_portrait_change() {
+            self.window.repaint(&[FIGURE]);
+        }
+        self.after_frame(view)
+    }
+
+    /// The changed areas of a picture, drawn over the one the town holds; when they do not fit
+    /// it, the town asks for the picture whole.
+    fn blocks_part(&mut self, key: u64, view: View, part: crate::blocks::Part) -> Outcome<bool> {
+        let camera = &mut self.town.camera;
         let sky_changed = camera
             .last
             .is_none_or(|old| old.sky() != view.sky() || old.forced != view.forced);
-        if sky_changed && let Some(frame) = &data {
-            paint::sky(self.window.0, scene::sky_top(frame));
+        let fits = camera.held != 0 && u64::from(part.base) == camera.held % (1 << 32);
+        let pane = scene::size_of_stage(self.window.child(SKY));
+        let dirty = part
+            .for_pane(view.width as usize, view.height as usize)
+            .filter(|_| fits && !sky_changed)
+            .and_then(|part| {
+                scene::apply_part(
+                    part,
+                    view.room as usize,
+                    view.day,
+                    view.fade,
+                    [pane.w, pane.h],
+                    pane.dpi,
+                )
+            });
+        let Some(dirty) = dirty else {
+            camera.held = 0;
+            camera.last = None;
+            camera.queue.clear();
+            self.draw_blocks()?;
+            return Ok(false);
+        };
+        camera.held = key;
+        if self.check && scene::resident_key(0).is_some_and(|key| scene::marker_of(&key).is_none())
+        {
+            return Err("Habitat did not draw Pip or the workshop.");
         }
-        camera.cadence = data.as_ref().and_then(|f| f.cadence);
+        camera.due = scene::due()
+            .filter(|_| !self.check)
+            .map(|due| view.time.saturating_add(due));
         camera.last = Some(view);
-        if scene::set_frame(data, view.room as usize, view.day, view.fade) {
-            if self.town.tools {
-                room::track_names();
-                self.window.repaint(CONTROLS);
+        if !dirty.is_empty() {
+            room::track_names();
+            // The names and signs follow what they stand by in the same paint.
+            if !room::fit_labels(self) {
+                for area in dirty {
+                    self.window.repaint_area(SKY, area);
+                }
             }
-            self.window.repaint(&[SKY]);
         }
+        if scene::take_portrait_change() {
+            self.window.repaint(&[FIGURE]);
+        }
+        self.pan_town();
+        self.after_frame(view)
+    }
+
+    /// The strip is on its way to another street: the interface's frames carry it there.
+    fn pan_town(&self) {
+        if scene::panning() {
+            motion::running(self.window.0);
+        }
+    }
+
+    fn after_frame(&mut self, view: View) -> Outcome<bool> {
+        self.forget_candidate();
         // A timer tick during rasterization is coalesced. Queue the next turn immediately
         // while the camera is moving, keeping at most one outstanding frame.
         if self.town.open
             && !moving()
-            && camera.view(&self.window).is_some_and(|next| {
-                View {
-                    time: view.time,
-                    ..next
-                } != view
-            })
+            && self
+                .town
+                .camera
+                .view(&self.window)
+                .is_some_and(|next| !next.same(view))
         {
             self.draw_blocks()?;
         }
         self.schedule_town();
-        if self.check && self.sample && revision == 1 {
-            return self.check_feed();
-        }
-        Ok(false)
+        self.check_step()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_names_the_picture_held_the_pictures_it_may_take_ahead_and_the_turn_under_way() {
+        let still = View::default();
+        let fields = |view: View, held: u64, ahead: u32| -> Vec<String> {
+            view.packet(3, 9, held, ahead)
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        };
+        let line = fields(still, 8, 1);
+        assert_eq!(&line[..6], ["blocks", "3", "9", "8", "1", "-"]);
+        // Motion sits after the eye: 0 still, 1 in front, 2 behind.
+        assert_eq!(line[19], "0");
+        let front = View {
+            animate: true,
+            active: true,
+            ..still
+        };
+        assert_eq!(fields(front, 0, AHEAD)[4], "16");
+        assert_eq!(fields(front, 0, AHEAD)[19], "1");
+        let behind = View {
+            active: false,
+            ..front
+        };
+        assert_eq!(fields(behind, 0, 1)[19], "2");
+        // A turn under way says how long it has glided; the reader draws its steps.
+        let turning = View {
+            glide: Some(120),
+            ..front
+        };
+        assert_eq!(fields(turning, 0, AHEAD)[5], "120");
+        // However far it has glided, and whatever the time, it is the same view.
+        assert!(turning.same(View {
+            glide: Some(300),
+            time: 900,
+            ..turning
+        }));
+        assert!(!turning.same(front));
+    }
+
+    #[test]
+    fn a_drag_past_its_step_turns_the_town_toward_the_hand_or_lifts_the_eye() {
+        assert_eq!(drag_step(-60, 10), DragStep::Turn(RIGHT));
+        assert_eq!(drag_step(60, -10), DragStep::Turn(LEFT));
+        assert_eq!(drag_step(10, -60), DragStep::Eye(true));
+        assert_eq!(drag_step(-10, 60), DragStep::Eye(false));
+    }
+
+    #[test]
+    fn pictures_drawn_ahead_are_shown_at_their_time_until_something_changes() {
+        let mut camera = Camera {
+            animate: true,
+            ..Camera::default()
+        };
+        let now = camera.origin.elapsed().as_millis() as u32;
+        let picture = crate::blocks::bytes_of(&solid_picture()).unwrap();
+        camera.queue.push_back(Ahead {
+            at: now + 250,
+            k: 1,
+            point: [0., 0.],
+            picture,
+        });
+        // The window waits for the next picture drawn ahead, not for the reader.
+        assert!(
+            camera
+                .timer_delay()
+                .is_some_and(|delay| (230..=250).contains(&delay))
+        );
+        camera.wake();
+        assert!(camera.queue.is_empty());
+    }
+
+    /// A whole picture of one pixel: no sky patches, faces or lights.
+    fn solid_picture() -> String {
+        let mut bytes = vec![1, 0, 1, 0, 0x20, 0x30, 0x40, 0xff];
+        bytes.extend([0, 0, 0, 0, 0, 0]);
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
 
     #[test]
     fn contrast_changes_redraw_even_a_still_town_and_preserve_the_normal_packet() {
@@ -786,26 +1208,26 @@ mod tests {
             last: Some(normal),
             ..Camera::default()
         };
-        assert_eq!(normal.packet(1, 2).split_whitespace().count(), 20);
+        assert_eq!(normal.packet(1, 2, 0, 1).split_whitespace().count(), 23);
         assert_eq!(
-            forced.packet(1, 2),
-            format!("{} 1 15 16777215 1193046 2105376", normal.packet(1, 2))
+            forced.packet(1, 2, 0, 1),
+            format!(
+                "{} 1 15 16777215 1193046 2105376",
+                normal.packet(1, 2, 0, 1)
+            )
         );
-        assert!(camera.needs_frame(forced, false));
+        assert!(camera.needs_frame(forced));
         camera.last = Some(forced);
-        assert!(!camera.needs_frame(forced, false));
-        assert!(camera.needs_frame(
-            View {
-                forced: Some([0, 1, 2, 3]),
-                ..forced
-            },
-            false
-        ));
-        assert!(camera.needs_frame(normal, false));
+        assert!(!camera.needs_frame(forced));
+        assert!(camera.needs_frame(View {
+            forced: Some([0, 1, 2, 3]),
+            ..forced
+        }));
+        assert!(camera.needs_frame(normal));
     }
 
     #[test]
-    fn a_move_advances_animation_and_a_resize_coalesces_to_the_latest_pane() {
+    fn only_a_due_change_advances_animation_and_a_resize_coalesces_to_the_latest_pane() {
         let first = View {
             width: 800,
             height: 500,
@@ -817,9 +1239,12 @@ mod tests {
             last: Some(first),
             ..Camera::default()
         };
-        assert!(!camera.needs_frame(tick, true));
-        camera.cadence = Some(125);
-        assert!(camera.needs_frame(tick, true));
+        // Time alone draws nothing: only the change the reader said is due.
+        assert!(!camera.needs_frame(tick));
+        camera.due = Some(126);
+        assert!(!camera.needs_frame(tick));
+        camera.due = Some(125);
+        assert!(camera.needs_frame(tick));
         camera.pending = Some((1, tick));
         let latest = View {
             width: 920,
@@ -827,19 +1252,22 @@ mod tests {
             room: 530,
             ..tick
         };
-        assert!(!camera.needs_frame(latest, true));
+        assert!(!camera.needs_frame(latest));
         camera.last = camera.pending.take().map(|(_, view)| view);
-        camera.cadence = None;
-        assert!(camera.needs_frame(latest, true));
+        camera.due = None;
+        assert!(camera.needs_frame(latest));
         camera.last = Some(latest);
-        assert!(!camera.needs_frame(latest, false));
-        assert!(camera.needs_frame(
-            View {
-                width: 921,
-                ..latest
-            },
-            false
-        ));
+        assert!(!camera.needs_frame(View {
+            time: 90_000,
+            ..latest
+        }));
+        assert!(camera.needs_frame(View {
+            width: 921,
+            ..latest
+        }));
+        // Something the town plays changed between frames: it is due at once.
+        camera.wake();
+        assert!(camera.needs_frame(latest));
     }
 
     #[test]
@@ -873,14 +1301,18 @@ mod tests {
             ..Camera::default()
         };
         assert_eq!(camera.timer_delay(), None);
-        for cadence in [50, 125] {
-            camera.cadence = Some(cadence);
+        // The window sleeps until the reader's next change, however far off, and no longer.
+        for ahead in [50, 125, 4_217, 600_000] {
+            let now = camera.origin.elapsed().as_millis() as u32;
+            camera.due = Some(now + ahead);
             assert!(
                 camera
                     .timer_delay()
-                    .is_some_and(|delay| (1..=cadence).contains(&delay))
+                    .is_some_and(|delay| (ahead - 20..=ahead).contains(&delay))
             );
         }
+        camera.due = Some(0);
+        assert_eq!(camera.timer_delay(), Some(1));
         camera.new_revision(true);
         assert_eq!(camera.timer_delay(), None);
         camera.greet(0);

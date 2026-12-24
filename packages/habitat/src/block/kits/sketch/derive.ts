@@ -1,6 +1,6 @@
 import { mixHex } from "../../colour.ts";
 import type { KitColours } from "../../kit.ts";
-import { gold, metals } from "./colours.ts";
+import { asksAmber, gold, metals } from "./colours.ts";
 
 export interface SketchColours {
   readonly bg: string;
@@ -31,6 +31,7 @@ export interface SketchColours {
   readonly sky: readonly string[];
   readonly orb: string | undefined;
   readonly orbSlit?: boolean;
+  readonly orbRays?: boolean;
   readonly pool: string | undefined;
   readonly haze: number;
   readonly shadow: number;
@@ -57,7 +58,8 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     castShadow: toward(toward(base.slate, base.accent, 0.32), base.path, 0.36),
     moonDust: toward(base.orb ?? paper, base.accent, 0.21),
     moonStone: toward(base.orb ?? paper, base.accent, 0.4),
-    cloud: toward(paper, base.sky[0] ?? paper, 0.31),
+    moonLimb: toward(base.orb ?? paper, base.slate, 0.22),
+    ...cloudsOf(base, night),
     soil: base.soil,
     soilLo: toward(base.soil, ink, 0.2),
     rock: base.rock,
@@ -82,6 +84,9 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     lamp: base.lamp,
     lampHi: toward(base.lamp, paper, 0.6),
     accent: base.accent,
+    // What needs the keeper: the window's amber on a plate of the kit's ink.
+    asks: asksAmber,
+    asksPlate: ink,
     err: base.err,
     leaf: base.leaf,
     leafHi: night ? toward(base.leaf, paper, 0.25) : toward(base.leaf, base.lamp, 0.4),
@@ -106,9 +111,24 @@ export function derived(base: SketchColours, night: boolean): KitColours {
     sky: base.sky,
     orb: base.orb,
     orbSlit: base.orbSlit === true,
+    orbRays: base.orbRays === true,
     star: base.star,
     pool: base.pool,
     haze: base.haze,
     shadow: base.shadow,
+  };
+}
+
+function cloudsOf(base: SketchColours, night: boolean): Record<string, string> {
+  const { paper } = base;
+  if (night) {
+    const air = base.sky[0] ?? base.bg;
+    return { cloud: mixHex(air, base.slate, 0.16), cloudLit: mixHex(air, base.slate, 0.3) };
+  }
+  const air = base.sky.at(-1) ?? base.bg;
+  return {
+    cloud: mixHex(paper, base.sky[0] ?? paper, 0.31),
+    cloudLit: paper,
+    cloudLo: mixHex(mixHex(paper, air, 0.7), base.slate, 0.12),
   };
 }

@@ -1,3 +1,11 @@
+export type {
+  OutsideAgentReport,
+  OutsideMode,
+  OutsideModel,
+  OutsideStanding,
+  PlanReading,
+  PlanWindow,
+} from "./agents.ts";
 export * from "./campaigns.ts";
 export {
   type ChildFinished,
@@ -45,6 +53,7 @@ export {
   type ModelReading,
   type ModelReference,
   type ModelSwitch,
+  type ModeReading,
   type OtherSessionFiles,
   type PresetName,
   type PresetReading,
@@ -81,6 +90,7 @@ export type {
   CreatureProjectLink,
   ProjectDiscussionInput,
   ProjectThreadInput,
+  ProjectThreadStart,
   ProjectWorkRequest,
   WorkspaceSessionRef,
 } from "./creature-projects.ts";
@@ -128,6 +138,7 @@ export {
   type ModelPolicy,
   type ModelPolicySlot,
   type OverturnOutcome,
+  type ProgramOrigin,
   type PromoteOutcome,
   type Promotion,
   type PromotionRefusal,
@@ -260,6 +271,7 @@ export {
   type SteadHonourKind,
   steadHonourKinds,
 } from "./honours.ts";
+export { type Job, type JobKind, type JobProject, type JobsReport, jobRoutes } from "./jobs.ts";
 export {
   type CreatureLedgerAbout,
   type CreatureLedgerChange,
@@ -501,6 +513,7 @@ export {
   isAskRefusal,
   isGrantAheadRefusal,
   isGrantRefusal,
+  type OfferedAnswer,
   onceOnlyTools,
   type PermissionEffect,
   type PermissionRule,
@@ -528,6 +541,7 @@ export {
   type RepairEpisode,
   type RepairOutcome,
 } from "./promises.ts";
+export type { AnswerChoice, Question, QuestionAnswers, QuestionRefusal } from "./questions.ts";
 export {
   contractMajorOf,
   contractVersion,
@@ -638,6 +652,7 @@ export {
   type ModelChangeEntry,
   type OutcomeMark,
   type PendingAsk,
+  type PictureReading,
   type PromptInjection,
   type PromptOutcome,
   type QueueCancelReading,
@@ -654,6 +669,7 @@ export {
   type SessionEntries,
   type SessionEntry,
   type SessionInfoEntry,
+  type SessionPicture,
   type SessionRow,
   type SessionSummary,
   type SetAsideReading,

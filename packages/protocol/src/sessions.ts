@@ -9,7 +9,8 @@ import type {
   Usage,
 } from "./events.ts";
 import type { LedgerEntryRef } from "./ledger.ts";
-import type { AskRefusal, PermissionRule } from "./permissions.ts";
+import type { AskRefusal, OfferedAnswer, PermissionRule } from "./permissions.ts";
+import type { Question } from "./questions.ts";
 import type { FileSlice } from "./workspace.ts";
 
 export interface SessionSummary {
@@ -21,6 +22,7 @@ export interface SessionSummary {
   model?: string;
   thinking?: boolean;
   effort?: EffortLevel;
+  mode?: string;
   costNanos?: number;
   arc?: string;
   bot?: string;
@@ -133,6 +135,15 @@ export interface SpillSlice extends Omit<FileSlice, "path"> {
 
 export type SpillReading = SpillSlice | "missing" | "gone" | "binary";
 
+/** One picture of a session as the server answers it: the bytes themselves, and what kind they are. */
+export interface SessionPicture {
+  mediaType: string;
+  bytes: Uint8Array;
+}
+
+/** `missing` when no message of the session holds that picture any more, or its file is gone. */
+export type PictureReading = SessionPicture | "missing";
+
 export interface PromptInjection {
   text: string;
   client: string;
@@ -156,6 +167,11 @@ export interface PendingAsk {
   rules?: readonly PermissionRule[];
   preview?: ToolPreview;
   carried?: boolean | undefined;
+  questions?: readonly Question[];
+  /** Why an agent program asks, in its own words. */
+  reason?: string;
+  /** The answers that program takes, in its order. A carried request has none. */
+  choices?: readonly OfferedAnswer[];
 }
 
 export type AskVerdict = "granted" | "denied";

@@ -85,8 +85,9 @@ export function box(
 export type TopPaint = (brush: Brush, across: number, deep: number, grid: Grid) => void;
 
 export function topPainted(key: string, across: number, deep: number, paint: TopPaint): FacePaint {
+  // A texel of a roof covers two units one way: an odd roof ends in a whole texel, never a half.
   const seen = (grid: Grid): IndexedTexture =>
-    textureOf(`top|${key}`, across / grid.x, deep / grid.z, (brush) =>
+    textureOf(`top|${key}`, Math.ceil(across / grid.x), Math.ceil(deep / grid.z), (brush) =>
       paint(onGrid(brush, grid), across, deep, grid),
     );
   return { texture: seen(frontOnGrid), sideOn: seen(sideOnGrid) };

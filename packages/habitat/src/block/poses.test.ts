@@ -10,6 +10,7 @@ import { firstKit } from "./kits/index.ts";
 import { finial } from "./kits/sketch/deco.ts";
 import { antenna, flag, fountain } from "./kits/sketch/props.ts";
 import { placed } from "./kits/sketch/shapes.ts";
+import type { BlockWorld } from "./model.ts";
 import { poseFrame } from "./poses.ts";
 import { blockScene, nextSceneChange } from "./scene.ts";
 import { noon, sketchTown, slugOf } from "./testing.ts";
@@ -144,4 +145,51 @@ it("carries one crate to the porch, sets it down once and then stays there", () 
   expect(moves(delivery.world, walker.arrives + 4000)).toBe(false);
   expect(delivery.frame(trip + 4000)).toBe(delivery.pose(20));
   expect(deliveriesAt(delivery.world)).toBe(deliveriesAt(delivery.world, noon + 86400000));
+});
+
+it("looks round through each figure's own turnaround, the beat past both sheets", async () => {
+  const { figureNames } = await import("./figure-art.ts");
+  const { poseSprite } = await import("./poses.ts");
+  for (const name of figureNames) {
+    // Beat 24 + n is aspect n of the turnaround, coloured with the figure's own legend.
+    const front = poseFrame(name, 24);
+    const back = poseFrame(name, 28);
+    expect(front.key).not.toBe(back.key);
+    expect(front.roles.every((role) => !role.startsWith("pose."))).toBe(true);
+    expect(() => poseFrame(name, 32)).toThrow(`Missing ${name} turn 8`);
+    // The look clip draws one turnaround frame for each gaze turn, all from the same figure.
+    const look = poseSprite(name, "look", false);
+    expect(look.frames).toHaveLength(8);
+    expect(new Set(look.frames.map((frame) => frame.key)).size).toBe(8);
+  }
+});
+
+it("holds a cued tick still and does not count it as moving", () => {
+  const { world } = actor({ ...reading, state: "idle", carrier: undefined });
+  const member = world.cast[0];
+  if (!member) throw new Error("Missing resident");
+  const at = noon + 5000;
+  const held = {
+    ...world,
+    walkers: [],
+    transfers: [],
+    cells: [],
+    cast: [{ ...member, cue: { pose: "idle" as const, from: at - 1000, until: at + 1, index: 8 } }],
+  };
+  const stand = new Map([[slug, { x: 0, z: 0, heading: 0 }]]);
+  const shown = (tick: number) => {
+    const body = castItems(held, stand, squareOn, at, tick)[0]?.parts[0];
+    if (!body || !("sprite" in body)) throw new Error("Missing body");
+    return body.sprite.frames[frameIndex(body.sprite, tick)]?.key;
+  };
+  // Tick 8 of the rest clip is its blink, whatever the clock says.
+  expect(shown(40)).toBe(shown(41));
+  expect(shown(40)).toBe(poseFrame(critterOf(member.parts)?.figure.name as FigureName, 1).key);
+  expect(moves(held, at)).toBe(false);
+  // The same clip left running moves the town again.
+  const running: BlockWorld = {
+    ...held,
+    cast: [{ ...member, cue: { pose: "idle", from: at - 1000, until: at + 1 } }],
+  };
+  expect(moves(running, at)).toBe(true);
 });

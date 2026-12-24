@@ -1,4 +1,3 @@
-import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useProductProfile } from "../chrome/product.ts";
 import { themeName } from "../chrome/root-attributes.ts";
@@ -6,12 +5,13 @@ import { relativeAge } from "../chrome/telemetry.ts";
 import { describeFailure, type HostPort, type WorkspaceFailure } from "../host/port.ts";
 import { ModelSetup } from "../model-setup/index.tsx";
 import { OpeningNote } from "../page/opening-note.tsx";
+import { OpenFailure } from "./open-failure.tsx";
 import {
   notOpenedLine,
-  OpenFailure,
   type OpenFailureView,
   setUpModelWord,
-} from "./open-failure.tsx";
+  startingLine,
+} from "./opening-words.ts";
 
 export interface OpenScreenProps {
   host: HostPort;
@@ -22,10 +22,6 @@ export interface OpenScreenProps {
 }
 
 export const notNowWord = "Not now";
-
-export function startingLine(path: string, profile: ProductProfile = keyworkProfile): string {
-  return `starting ${profile.name} in ${path}`;
-}
 
 export function OpenScreen(props: OpenScreenProps) {
   const profile = useProductProfile();

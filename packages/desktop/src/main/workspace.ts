@@ -558,6 +558,24 @@ export function contractRefusal(
   };
 }
 
+export type PublicFailure =
+  | Exclude<ServeFailure, { kind: "unreachable" | "contract-mismatch" }>
+  | { kind: "unreachable"; ticket: { url: string }; detail: string };
+
+export function publicFailure(
+  failure: ServeFailure,
+  profile: ProductProfile = keyworkProfile,
+): PublicFailure {
+  switch (failure.kind) {
+    case "unreachable":
+      return { kind: "unreachable", ticket: { url: failure.ticket.url }, detail: failure.detail };
+    case "contract-mismatch":
+      return { kind: "unresolved", ...contractRefusal(failure, profile) };
+    default:
+      return failure;
+  }
+}
+
 export function versionOfLine(line: string): string | undefined {
   return line.trim().match(/^keywork (\S+)(?: · contract \S+)?$/)?.[1];
 }

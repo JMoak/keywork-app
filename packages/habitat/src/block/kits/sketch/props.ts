@@ -117,7 +117,8 @@ export function vane(): SpriteArt {
 
 export function bell(state: BellState): SpriteArt {
   if (state === "wrapped") return spriteOf([wrappedBell()]);
-  const colour: Role = state === "ringing" ? "accent" : "trimLo";
+  // A ringing bell asks for the keeper: amber inside its ink rim.
+  const colour: Role = state === "ringing" ? "asks" : "trimLo";
   const drawn = (swing: number) =>
     anchored(`bell|${colour}|${swing}`, -3, 0, 7, 8, (put) => {
       put(0, 0, 1, 2, "ink");

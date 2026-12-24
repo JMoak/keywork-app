@@ -1,10 +1,13 @@
 use super::*;
 
 pub(super) fn install(window: &Window) {
-    for id in [chat::HISTORY, DETAIL] {
-        unsafe {
-            SetWindowSubclass(window.child(id), context_menu, id as usize, 0);
-        }
+    unsafe {
+        SetWindowSubclass(
+            window.child(chat::HISTORY),
+            context_menu,
+            chat::HISTORY as usize,
+            0,
+        );
     }
 }
 

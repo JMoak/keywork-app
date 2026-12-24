@@ -61,6 +61,7 @@ export {
   honourRoutes,
   honoursAfter,
 } from "./honours.ts";
+export { type JobsClient, jobOperations, jobsRoutes } from "./jobs.ts";
 export {
   type ModelWaitsClient,
   modelWaitChangeOf,
@@ -137,7 +138,7 @@ export {
   lineageOfProjection,
   lineageState,
 } from "./projection/lineage.ts";
-export { detailLineLimit, project, projectAll } from "./projection/project.ts";
+export { detailLineLimit, endingLines, project, projectAll } from "./projection/project.ts";
 export {
   emptyReview,
   hunkDigest,

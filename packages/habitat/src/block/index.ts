@@ -13,6 +13,7 @@ export {
   type SideName,
   sideNameOf,
   sideNames,
+  stopsBeside,
 } from "./camera.ts";
 export {
   aspectShown,
@@ -93,6 +94,7 @@ export {
   aspects,
   type CreatureRounding,
   creatureRounding,
+  figureMatrix,
   figurePixel,
   front,
 } from "./figure-art.ts";
@@ -141,6 +143,7 @@ export {
   withLineRects,
 } from "./green.ts";
 export {
+  croppedFit,
   evenCrop,
   gridOffset,
   minimumFit,
@@ -148,9 +151,11 @@ export {
   rasterView,
   sideMargin,
   townFit,
+  townWhole,
   wholeScale,
 } from "./grid.ts";
 export {
+  crossingMs,
   droppedPairTakesItsRoadUp,
   type HandoffTally,
   handoffsFor,
@@ -172,8 +177,11 @@ export {
   type GroundSpec,
   type HouseSpec,
   identityCount,
+  jarsPerStall,
   type Kit,
   type KitColours,
+  type MarketConstruction,
+  type MarketSpec,
   type MillSpec,
   type MonumentTier,
   type PorchMark,
@@ -188,7 +196,11 @@ export {
   type ShedSpec,
   type ShedSpot,
   type SpriteArt,
+  type StallName,
+  type StallSpec,
+  type StallStanding,
   type StorehouseSpec,
+  stallNames,
   type WallMeaning,
   type WorkshopConstruction,
   type WorkshopSpec,
@@ -262,6 +274,7 @@ export {
   rectOfPlace,
   samePlace,
 } from "./places.ts";
+export { figureReach } from "./poses.ts";
 export { deviceMatrix, type Picture, rasterizePicture } from "./raster.ts";
 export {
   type Doorway,
@@ -297,6 +310,7 @@ export {
   wallsAround,
 } from "./scene.ts";
 export { paintOrder } from "./seen-through.ts";
+export { type Silhouette, silhouetteOf } from "./silhouette.ts";
 export {
   directoriesIn,
   floorCap,
@@ -312,7 +326,15 @@ export {
   worksiteKey,
   worksitesAfter,
 } from "./sites.ts";
-export { type Backdrop, backdropOf, firefliesOf, type Light, skyPixel } from "./sky.ts";
+export {
+  type Backdrop,
+  backdropKey,
+  backdropOf,
+  checkerPaints,
+  firefliesOf,
+  type Light,
+  skyPixel,
+} from "./sky.ts";
 export {
   type Manner,
   mannerOf,
@@ -330,3 +352,14 @@ export {
   textureFromRows,
 } from "./texture.ts";
 export { type ToolArt, toolArts, toolMetals } from "./tools.ts";
+export {
+  type MarketNow,
+  nextShelfChange,
+  nextTradeStep,
+  type Sale,
+  type Supply,
+  saleMs,
+  shelvesAt,
+  supplyMs,
+  trading,
+} from "./trade.ts";

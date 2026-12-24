@@ -4,7 +4,7 @@ import type { Affine, DrawList, Quad } from "./draw-list.ts";
 import { onTheRim, outlined } from "./forced.ts";
 import type { BlockPalette } from "./palette.ts";
 import { paintOrder } from "./seen-through.ts";
-import { type Backdrop, type Light, skyPixel } from "./sky.ts";
+import { type Backdrop, checkerPaints, type Light, skyPixel } from "./sky.ts";
 
 export interface Picture {
   readonly list: DrawList;
@@ -98,7 +98,7 @@ function paintRect(
     rect.alpha === undefined ? undefined : Math.round(Math.min(1, Math.max(0, rect.alpha)) * 255);
   for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y += 1) {
     for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x += 1) {
-      if (rect.dither && Math.floor(x / scale) % 2 !== Math.floor(y / scale) % 2) continue;
+      if (rect.dither && !checkerPaints(rect, scale, x, y)) continue;
       const at = (y * width + x) * 4;
       if (opacity === undefined) rgba.set(colour, at);
       else {

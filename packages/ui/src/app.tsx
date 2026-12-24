@@ -58,13 +58,9 @@ import {
   createNotificationSource,
   type KeeperNotifications,
 } from "./shell/notifications.ts";
-import {
-  type OpenFailureNotice,
-  type OpenFailureView,
-  openFailureView,
-  plainOpenFailure,
-} from "./shell/open-failure.tsx";
+import type { OpenFailureNotice } from "./shell/open-failure.tsx";
 import { OpenScreen } from "./shell/open-screen.tsx";
+import { type OpenFailureView, openFailureView, plainOpenFailure } from "./shell/opening-words.ts";
 import {
   type ServerStanding,
   serverUp,

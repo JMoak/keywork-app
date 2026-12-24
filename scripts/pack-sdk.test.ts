@@ -73,7 +73,9 @@ describe("the SDK release asset", () => {
     expect(workflow).toContain(
       `bun scripts/pack-sdk.ts --expect-tag '\${{ needs.plan.outputs.tag }}'`,
     );
-    expect(workflow).toContain("needs: [plan, verify]");
+    // The checks run in the same workflow and report; a release does not wait for them.
+    expect(workflow).toContain("uses: ./.github/workflows/ci.yml");
+    expect(workflow).toMatch(/\n {2}reserve:\r?\n {4}needs: \[plan\]\r?\n/);
     expect(workflow).toContain("needs: [plan, build, sdk]");
     expect(workflow).toContain("needs: [plan, sdk]");
   });

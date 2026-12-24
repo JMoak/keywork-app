@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto";
-import { access, readFile, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
 import {
   type ConsoleClient,
   type Fetch,
@@ -10,6 +6,7 @@ import {
 } from "@keywork-app/client";
 import {
   contractVersion,
+  effortLevels,
   type FeedItem,
   feedListsAtMost,
   isServedRefusal,
@@ -21,51 +18,84 @@ import {
   nothingHeld,
   onTheFeed,
 } from "../../ui/src/feed/order.ts";
-import type { ResultReader } from "../../ui/src/small-stead/native-result-reader.ts";
+import { notOpenedLine } from "../../ui/src/shell/opening-words.ts";
 import { liveServerOf } from "../src/main/ticket.ts";
-import { readTicket } from "../src/main/workspace.ts";
-import { locateTickets } from "../src/main/workspace-identity.ts";
+import type { KeptPicks } from "./kept.ts";
+import { arePictures, mediaTypes, mostBytes, type PromptImage, referencesIn } from "./pictures.ts";
+import type { Door, ProjectServers } from "./servers.ts";
 import type { TalkClient } from "./talk.ts";
 
+/** The creatures' home as the window found it, and the ways from there to everything it holds. */
 export interface Snapshot {
   items: readonly FeedItem[];
-  reader: ResultReader;
   live?: Pick<ConsoleClient, "events" | "feedItems">;
+  work?: WorkClient;
   talk?: TalkClient;
+  setup?: SetupClient;
   census?: ConsoleClient["meshPeers"];
   cursor?: number;
+  projects?: ProjectServers;
+  kept?: KeptPicks;
+  /** The folder he had open last in Stead, for the first time he opens this window. */
+  last?: string | undefined;
 }
 
-export async function workspaceSnapshot(folder: string): Promise<Snapshot> {
-  if (!isAbsolute(folder)) throw new Error("Absolute folder required");
-  const workspace = await realpath(folder);
-  const tickets = await locateTickets(workspace, {
-    home: homedir(),
-    platform: process.platform,
-    exists: (file) =>
-      access(file).then(
-        () => true,
-        () => false,
-      ),
-  });
-  for (const path of tickets.files) {
-    const ticket = await readTicket(path, (file) => readFile(file, "utf8").catch(() => undefined));
-    if (!ticket) continue;
-    const connection = await workspaceClients(ticket, tickets.identity);
-    if (connection) {
-      const { client, talk } = connection;
-      const feed = await readFeed(client);
-      return {
-        items: activeRows(feed),
-        cursor: feed.seq,
-        reader: { client, workspace },
-        live: client,
-        census: client.meshPeers,
-        talk,
-      };
-    }
+/** Every job wherever it is held, and the models and programs to give one to. */
+export type WorkClient = Pick<ConsoleClient, "jobs" | "models">;
+
+/** What only a press of his sets up: a creature, a folder to work in, a job there. */
+export type SetupClient = Pick<
+  ConsoleClient,
+  "createCreature" | "updateCreature" | "bindCreatureProject" | "trustWorkspace"
+> & {
+  /** As the client's own, and with the pictures that ride with the words that start the job. */
+  startCreatureProjectThread(
+    slug: string,
+    project: string,
+    input: ThreadStart,
+  ): ReturnType<StartThread>;
+};
+
+type StartThread = ConsoleClient["startCreatureProjectThread"];
+export type ThreadStart = Parameters<StartThread>[2] & { readonly images?: readonly PromptImage[] };
+
+export interface Server {
+  readonly client: ConsoleClient;
+  readonly talk: TalkClient;
+  readonly setup: SetupClient;
+}
+
+export class NotOpened extends Error {
+  readonly lines: readonly string[];
+  constructor(lines: readonly string[]) {
+    super(lines.join(" · "));
+    this.lines = lines;
   }
-  throw new Error("No compatible running workspace");
+}
+
+/** Connects to the server of a folder, once it proves to be the one that serves it. */
+export async function serverOf(
+  folder: string,
+  door: Pick<Door, "open" | "identity">,
+  transport?: Fetch,
+): Promise<Server> {
+  const ticket = await door.open(folder);
+  const server = await workspaceClients(ticket, await door.identity(folder), transport);
+  if (!server) throw new NotOpened([notOpenedLine(folder), "its engine did not answer"]);
+  return server;
+}
+
+export async function homeSnapshot({ client, talk, setup }: Server): Promise<Snapshot> {
+  const feed = await readFeed(client);
+  return {
+    items: activeRows(feed),
+    cursor: feed.seq,
+    live: client,
+    work: client,
+    census: client.meshPeers,
+    talk,
+    setup,
+  };
 }
 
 export async function connect(ticket: ServerTicket, identity: string, transport: Fetch = fetch) {
@@ -76,7 +106,7 @@ export async function workspaceClients(
   ticket: ServerTicket,
   identity: string,
   transport: Fetch = fetch,
-) {
+): Promise<Server | undefined> {
   if (
     !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(ticket.url) ||
     !ticket.token ||
@@ -86,10 +116,11 @@ export async function workspaceClients(
   const base = ticket.url.replace(/\/$/, "");
   const local: Fetch = async (url, options = {}) => {
     if (!url.startsWith(`${base}/`)) throw new Error("Unexpected workspace address");
+    const path = url.slice(base.length);
     const signal =
-      new URL(url).pathname === "/events" && options.signal
+      path.split("?")[0] === "/events" && options.signal
         ? options.signal
-        : AbortSignal.timeout(5000);
+        : AbortSignal.timeout(patienceFor(path, options.method, options.body));
     return transport(url, { ...options, redirect: "error", signal });
   };
   try {
@@ -107,45 +138,171 @@ export async function workspaceClients(
         return local(url, options);
       },
     });
-    const { creatures, creature, session, events, asks } = client;
-    const { prompt, answerAsk } = keyworkClient(ticket, {
-      fetch(url, options) {
-        if (options?.method !== "POST" || !conversationPost(url.slice(base.length), options.body))
-          throw new Error("Unsupported conversation request");
-        return local(url, options);
+    // The client's own `prompt` carries words alone. Pictures join its body here, before the list
+    // of allowed acts reads it, so they pass the same list as everything else he sends; and the
+    // engine's answer, which names the pictures it took, is read here before the client has it.
+    const sending = (images?: readonly PromptImage[], answered?: (answer: Response) => void) =>
+      keyworkClient(ticket, {
+        async fetch(url, options = {}) {
+          const sent = images ? { ...options, body: withPictures(options.body, images) } : options;
+          if (!allowed(sent.method ?? "GET", url.slice(base.length), sent.body))
+            throw new Error("Unsupported conversation request");
+          const answer = await local(url, sent);
+          answered?.(answer.clone());
+          return answer;
+        },
+      });
+    const acting = sending();
+    const { creatures, creature, session, events, asks, changes, changedFile } = client;
+    const { prompt, abort, setModel, setEffort, setMode } = acting;
+    const { answerAsk, answerWith, answerQuestions } = acting;
+    const { createCreature, updateCreature, trustWorkspace } = acting;
+    const { bindCreatureProject, startCreatureProjectThread } = acting;
+    return {
+      client,
+      talk: {
+        ...{ creatures, creature, session, events, asks, changes, changedFile },
+        ...{ prompt, abort, setModel, setEffort, setMode },
+        ...{ answerAsk, answerWith, answerQuestions },
+        async promptWith(id, text, images) {
+          let answer: Response | undefined;
+          const carrying = sending(images, (given) => {
+            answer = given;
+          });
+          const outcome = await carrying.prompt(id, text, "queue");
+          const told: unknown = await answer?.json().catch(() => undefined);
+          return { outcome, images: referencesIn(imagesIn(told)) };
+        },
+        // A picture of a conversation is read by the name the engine gave it and by nothing
+        // else, and only one of the four kinds, no larger than a picture may be, is taken.
+        async picture(id, named) {
+          if (!pictureName.test(named) || !isIdentifier(encodeURIComponent(id)))
+            throw new Error("Unsupported conversation request");
+          const read = await client.picture(id, named);
+          if (read === "missing") return read;
+          const kind = read.mediaType.split(";")[0]?.trim();
+          if (!mediaTypes.some((known) => known === kind) || read.bytes.length > mostBytes)
+            throw new Error("No picture came");
+          return read;
+        },
       },
-    });
-    const talk: TalkClient = { creatures, creature, session, events, asks, prompt, answerAsk };
-    return { client, talk };
+      setup: {
+        ...{ createCreature, updateCreature, trustWorkspace },
+        ...{ bindCreatureProject, startCreatureProjectThread },
+      },
+    };
   } catch {
     return;
   }
 }
 
-function conversationPost(path: string, body: RequestInit["body"]) {
-  if (typeof body !== "string") return false;
-  const fields: unknown = JSON.parse(body);
-  if (!fields || typeof fields !== "object") return false;
-  const [, resource, segment, action, ...rest] = path.split("/");
-  if (!path.startsWith("/") || !segment || rest.length > 0) return false;
+/**
+ * Asking the agent programs how they stand, handing work to a project, and sending pictures take
+ * the engine longer.
+ */
+function patienceFor(path: string, method = "GET", body?: RequestInit["body"]) {
+  if (path === "/models") return 30_000;
+  if (typeof body === "string" && body.length > 1_000_000) return 30_000;
+  return method !== "GET" && path.startsWith("/creatures") ? 30_000 : 5_000;
+}
+
+function withPictures(body: RequestInit["body"], images: readonly PromptImage[]) {
+  return JSON.stringify({ ...(JSON.parse(String(body)) as Fields), images });
+}
+
+/** What the engine's answer to a prompt says of the pictures it took. */
+function imagesIn(answer: unknown): unknown {
+  return typeof answer === "object" && answer !== null && "images" in answer
+    ? answer.images
+    : undefined;
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+type Rule = readonly [method: string, path: RegExp, holds: (fields: Fields) => boolean];
+
+const segment = "[^/?#]+";
+/** The name the engine gives a picture: 32 hexadecimal digits. */
+const pictureName = /^[0-9a-f]{32}$/;
+const words = (value: unknown) => typeof value === "string" && value.trim() !== "";
+const only = (fields: Fields, ...names: readonly string[]) =>
+  Object.keys(fields).every((name) => names.includes(name));
+/** His words, or pictures with or without words; never neither, and never pictures out of shape. */
+const said = ({ text, images }: Fields) =>
+  images === undefined
+    ? words(text)
+    : typeof text === "string" && arePictures(images) && (words(text) || images.length > 0);
+
+/**
+ * The only acts of the window's that reach the engine: queue his words and the pictures that ride
+ * with them, answer one request, stop the work, choose how the open conversation works, and set up
+ * a creature, a folder and a job.
+ */
+const acts: readonly Rule[] = [
+  [
+    "POST",
+    new RegExp(`^/sessions/(${segment})/prompt$`),
+    (fields) =>
+      only(fields, "text", "behavior", "images") && said(fields) && fields.behavior === "queue",
+  ],
+  ["POST", new RegExp(`^/sessions/(${segment})/abort$`), (fields) => only(fields)],
+  [
+    "POST",
+    new RegExp(`^/sessions/(${segment})/model$`),
+    (fields) =>
+      only(fields, "reference") &&
+      typeof fields.reference === "string" &&
+      /^[^\s\p{Cc}]{1,400}$/u.test(fields.reference),
+  ],
+  [
+    "POST",
+    new RegExp(`^/sessions/(${segment})/effort$`),
+    (fields) => only(fields, "level") && effortLevels.some((level) => level === fields.level),
+  ],
+  [
+    "POST",
+    new RegExp(`^/sessions/(${segment})/mode$`),
+    (fields) => only(fields, "mode") && words(fields.mode),
+  ],
+  ["POST", new RegExp(`^/asks/(${segment})$`), answersOnce],
+  [
+    "POST",
+    /^\/creatures$/,
+    (fields) => only(fields, "name", "skin", "temperament") && words(fields.name),
+  ],
+  ["PATCH", new RegExp(`^/creatures/(${segment})$`), (fields) => only(fields, "body")],
+  ["PUT", new RegExp(`^/creatures/(${segment})/projects/(${segment})$`), (fields) => only(fields)],
+  [
+    "POST",
+    new RegExp(`^/creatures/(${segment})/projects/(${segment})/threads$`),
+    (fields) =>
+      only(fields, "requestId", "text", "images", "model", "effort", "mode") &&
+      words(fields.requestId) &&
+      said(fields),
+  ],
+  ["POST", /^\/workspace\/trust$/, (fields) => only(fields)],
+];
+
+/** Once and no further, unless the program that asks offers more itself. */
+function answersOnce(fields: Fields) {
+  const { verdict, choice, scope, answers } = fields;
+  if (verdict !== "granted" && verdict !== "denied") return false;
+  if (words(choice)) return only(fields, "verdict", "choice", "note");
+  if (verdict === "denied") return only(fields, "verdict", "note");
+  if (answers !== undefined) return only(fields, "verdict", "answers");
+  return only(fields, "verdict", "scope") && scope === "once";
+}
+
+function allowed(method: string, path: string, body: RequestInit["body"]) {
+  const fields = body ? (JSON.parse(String(body)) as Fields) : {};
+  return acts.some(([verb, shape, holds]) => {
+    const named = verb === method ? shape.exec(path)?.slice(1) : undefined;
+    return named?.every(isIdentifier) && holds(fields);
+  });
+}
+
+function isIdentifier(segment: string) {
   const id = decodeURIComponent(segment);
-  if (id === "." || id === ".." || /[\\/%?#\p{Cc}]/u.test(id)) return false;
-  const count = Object.keys(fields).length;
-  if (resource === "sessions" && action === "prompt") {
-    return (
-      count === 2 &&
-      "text" in fields &&
-      typeof fields.text === "string" &&
-      fields.text.trim() !== "" &&
-      "behavior" in fields &&
-      fields.behavior === "queue"
-    );
-  }
-  if (resource !== "asks" || action !== undefined || !("verdict" in fields)) return false;
-  if (fields.verdict === "denied") return count === 1;
-  return (
-    fields.verdict === "granted" && count === 2 && "scope" in fields && fields.scope === "once"
-  );
+  return id !== "." && id !== ".." && !/[\\/%?#\p{Cc}]/u.test(id);
 }
 
 const maxPages = 32;
@@ -179,47 +336,8 @@ export async function activeItems(client: Pick<ConsoleClient, "feedItems">) {
   return activeRows(await readFeed(client));
 }
 
-function clean(value: string, limit: number) {
+export function clean(value: string, limit: number) {
   return [...value.slice(0, limit * 2).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")]
     .slice(0, limit)
     .join("");
-}
-export function feedFrame(
-  revision: number,
-  items: readonly FeedItem[],
-  kind: "feed" | "requests" = "feed",
-) {
-  const rows = items.slice(0, 500).flatMap((item) => {
-    const key = createHash("sha256").update(item.id).digest("hex");
-    const name = clean(item.creature ?? "Activity", 130);
-    const title = clean(item.title, 1400);
-    const question = clean(item.line?.text ?? "", 1400);
-    const body = [
-      ...item.files.slice(0, 25).map((file) => `${file.path}   +${file.added}  −${file.deleted}`),
-      ...(item.state === "needs-you"
-        ? ["", "Check Chat for permission requests. Other requests need the full app."]
-        : []),
-    ];
-    const detail = body
-      .map((line) => clean(line, 1400))
-      .join("\x1f")
-      .slice(0, Math.max(0, 3000 - title.length - question.length));
-    const author = item.creature ? createHash("sha256").update(item.creature).digest("hex") : "";
-    return [key, name, item.state, title, question, Number(item.stale ?? false), detail, author];
-  });
-  return [kind, revision, rows.length / 8, ...rows].join("\t");
-}
-export function textFrame(
-  revision: number,
-  index: number,
-  request: number,
-  count: number,
-  value: string,
-) {
-  const text = value
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => clean(line, 65536))
-    .join("\x1f");
-  return ["reading", revision, index, request, count, text].join("\t");
 }

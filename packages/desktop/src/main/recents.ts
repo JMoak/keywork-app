@@ -57,6 +57,14 @@ export function recentStore(file: string, fs: FileSeams): RecentStore {
   };
 }
 
+export async function latestStillThere(
+  recents: readonly RecentWorkspace[],
+  isFolder: (path: string) => Promise<boolean>,
+): Promise<string | undefined> {
+  for (const { path } of recents) if (await isFolder(path)) return path;
+  return undefined;
+}
+
 function tryJson(text: string): unknown {
   try {
     return JSON.parse(text);

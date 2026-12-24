@@ -14,12 +14,16 @@ const CONTROLS: &[(i32, &str)] = &[
     (town::AFTER, "More creatures"),
     (camera::LEFT, "turn the stead a quarter to the left"),
     (camera::RIGHT, "turn the stead a quarter to the right"),
-    (chat::ROSTER, "Chat with"),
     (chat::HISTORY, "Conversation"),
-    (chat::DRAFT, "Message"),
-    (SEARCH, "Search feed"),
-    (LIST, "Feed updates"),
-    (DETAIL, "Result details"),
+    (chat::DRAFT, "What needs doing"),
+    (SEARCH, "Find a job"),
+    (LIST, "Jobs"),
+    (POP_FIND, "Type to find"),
+    (POP_LIST, "Choices"),
+    (FILES, "Changed files"),
+    (DIFF, "Changed lines"),
+    (LOG, "Log of what was done"),
+    (ANSWERS, "Answers to choose from"),
 ];
 
 const KEYS: &[(i32, &str)] = &[
@@ -29,7 +33,33 @@ const KEYS: &[(i32, &str)] = &[
     (camera::STYLE, "T"),
     (camera::LIGHT, "L"),
     (camera::MAP, "M"),
-    (chat::SEND, "Ctrl+Enter"),
+    (HOME_MARK, "Ctrl+H"),
+    (GAUGE, "Ctrl+U"),
+    (GAUGE + 1, "Ctrl+U"),
+    (LAST_GAUGE, "Ctrl+U"),
+    (NEW, "Ctrl+N"),
+    (SEARCH, "Ctrl+F"),
+    (LIST, "Ctrl+2"),
+    (chat::DRAFT, "Ctrl+3"),
+    (chat::SEND, "Enter"),
+    (CHANGES, "Ctrl+D"),
+    (TAB_CHANGES, "Ctrl+D"),
+    (TAB_LOG, "Ctrl+L"),
+    (PICK, "Ctrl+P"),
+    (PICK + 1, "Ctrl+R"),
+    (PICK + 2, "Ctrl+K"),
+    (PICK + 3, "Ctrl+E"),
+    (PICK + 4, "Ctrl+Shift+A"),
+    (REFRESH, "F5"),
+    (REPLY, "Ctrl+Enter"),
+    (SEAM, "Alt+Up, Alt+Down"),
+    (EDGE, "Alt+Left, Alt+Right"),
+    (SIGN, "Alt+1"),
+    (SIGN + 1, "Alt+2"),
+    (SIGN + 2, "Alt+3"),
+    (SIGN + 3, "Alt+4"),
+    (SIGN + 4, "Alt+5"),
+    (LAST_SIGN, "Alt+6"),
 ];
 
 impl Names {
@@ -53,7 +83,11 @@ impl Names {
         for &(id, key) in KEYS {
             names.string(id, SHORTCUT, key)?;
         }
-        names.string(chat::DRAFT, HELP, "Ctrl+Enter to send")?;
+        names.string(
+            chat::DRAFT,
+            HELP,
+            "Enter to send, Shift+Enter for a new line",
+        )?;
         names.pane(SKY)?;
         names.string(SKY, HELP, "Up and down arrows or J and K step through places. Enter opens a place. Left and right arrows turn the stead.")?;
         Ok(names)
@@ -61,6 +95,10 @@ impl Names {
 
     pub(super) fn label(&self, id: i32, name: &str) -> Outcome {
         self.string(id, NAME, name)
+    }
+
+    pub(super) fn shortcut(&self, id: i32, key: &str) -> Outcome {
+        self.string(id, SHORTCUT, key)
     }
 
     pub(super) fn description(&self, id: i32, line: &str) -> Outcome {
@@ -158,6 +196,12 @@ impl Drop for Names {
             for id in town::FIRST..=town::LAST {
                 self.clear(id, &[NAME, DESCRIPTION]);
             }
+            for id in HOME..=LAST_HOME {
+                self.clear(id, &[NAME]);
+            }
+            for id in (chat::ASK..=chat::LAST_ASK).chain([chat::REVIEW]) {
+                self.clear(id, &[SHORTCUT]);
+            }
             let release: unsafe extern "system" fn(*mut *const usize) -> u32 =
                 std::mem::transmute(*(*self.service).add(2));
             release(self.service);
@@ -233,13 +277,8 @@ pub(super) fn announce(window: Handle, message: &str, important: bool) {
 }
 
 impl App {
-    pub(super) fn announce_updates(&self, entries: &[crate::model::Entry]) {
-        for (label, important) in updates(
-            &self.feed,
-            entries,
-            self.current_question(),
-            self.live_chat(),
-        ) {
+    pub(super) fn announce_updates(&self, jobs: &Jobs) {
+        for (label, important) in updates(&self.jobs, jobs, self.open_key()) {
             if important || self.connected {
                 announce(self.window.0, &label, important);
             }
@@ -247,82 +286,49 @@ impl App {
     }
 }
 
-fn updates(
-    feed: &Feed,
-    entries: &[crate::model::Entry],
-    current: Option<(&str, &str)>,
-    live: Option<&str>,
-) -> impl Iterator<Item = (String, bool)> {
-    let prior: std::collections::HashMap<_, _> =
-        feed.entries.iter().map(|row| (&row.key, row)).collect();
-    let held = feed.held_requests.as_ref().map(|entries| {
-        entries
-            .iter()
-            .map(|row| (&row.key, row))
-            .collect::<std::collections::HashMap<_, _>>()
-    });
-    let mut urgent = Vec::new();
+/// What the jobs that came say that those before them did not: a job that needs him, each on its
+/// own; the rest that finished, one by name and several in one line. The open job speaks for
+/// itself in its conversation.
+fn updates(old: &Jobs, new: &Jobs, open: Option<&str>) -> Vec<(String, bool)> {
+    let mut said = Vec::new();
     let mut routine = Vec::new();
-    for entry in entries {
-        let state = entry.state.as_str();
-        let request = state == "needs-you";
-        if state == "replied" && live.is_some() && feed.conversation(entry) == live {
+    for job in &new.rows {
+        if open == Some(job.key.as_str()) {
             continue;
         }
-        let previous = if request {
-            held.as_ref().unwrap_or(&prior)
-        } else {
-            &prior
+        let news = match job.state.as_str() {
+            "needs-you" => true,
+            "delivered" | "replied" | "stopped" => old.revision > 0,
+            _ => false,
         };
-        if !request
-            && (feed.revision == 0
-                || !matches!(
-                    state,
-                    "delivered" | "replied" | "earned" | "stuck" | "stopped"
-                ))
-            || previous.get(&entry.key).is_some_and(|old| {
-                old.state == entry.state
-                    && old.name == entry.name
-                    && old.title == entry.title
-                    && old.author == entry.author
-                    && (!request || old.request_line() == entry.request_line())
-            })
+        if !news
+            || old
+                .get(&job.key)
+                .is_some_and(|before| before.state == job.state)
         {
             continue;
         }
-        let label = if request && let Some(line) = entry.request_line() {
-            let who = feed.name(entry);
-            format!("{who} {line}")
+        if job.needs {
+            said.push((format!("{} needs you: {}", job.short, job.title), true));
         } else {
-            feed.label(entry)
-        };
-        if request
-            && current
-                .is_some_and(|(key, text)| feed.conversation(entry) == Some(key) && text == label)
-        {
-            continue;
-        }
-        if request {
-            urgent.push((label, true));
-        } else {
-            routine.push((feed.name(entry), label));
+            routine.push(job);
         }
     }
-    if routine.len() == 1 {
-        urgent.push((routine.remove(0).1, false));
+    if let [job] = routine[..] {
+        said.push((format!("{} {}: {}", job.short, job.state, job.title), false));
     } else if !routine.is_empty() {
         let mut names = Vec::new();
-        for (name, _) in &routine {
-            if !names.contains(name) {
-                names.push(*name);
+        for job in &routine {
+            if !names.contains(&job.short.as_str()) {
+                names.push(job.short.as_str());
             }
         }
-        urgent.push((
+        said.push((
             format!("{} updates from {}", routine.len(), names.join(", ")),
             false,
         ));
     }
-    urgent.into_iter()
+    said
 }
 
 #[link(name = "uiautomationcore")]
@@ -346,94 +352,78 @@ unsafe extern "system" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Entry;
+    use crate::model::Job;
+
+    fn job(key: &str, short: &str, state: &str) -> Job {
+        Job {
+            key: key.into(),
+            short: short.into(),
+            title: "Garden".into(),
+            state: state.into(),
+            needs: state == "needs-you",
+            ..Job::default()
+        }
+    }
+    fn jobs(revision: u64, rows: Vec<Job>) -> Jobs {
+        Jobs {
+            revision,
+            total: rows.len(),
+            rows,
+            ..Jobs::default()
+        }
+    }
 
     #[test]
-    fn the_same_question_from_a_different_creature_is_still_announced() {
-        let mut feed = Feed::default();
-        let rows = ["pip", "pip-2"].map(|slug| Entry {
-            key: slug.into(),
-            author: slug.into(),
-            name: slug.into(),
-            state: "needs-you".into(),
-            title: "Garden".into(),
-            question: "asks to read a.md".into(),
-            stale: false,
-            detail: "Garden\r\n\r\nneeds you\r\n\r\nasks to read a.md".into(),
-        });
-        feed.replace(1, rows.to_vec());
-        feed.bind_authors(&[0, 1].map(|i| crate::model::Resident {
-            key: i.to_string(),
-            name: "Pip".into(),
-            state: "Needs you".into(),
-            title: "Garden".into(),
-            row: Some(i),
-            skin: i,
-            coat: 0,
-        }));
-        let mut next = rows;
-        for row in &mut next {
-            row.question = row.question.replace("a.md", "b.md");
-        }
-        let current = Some(("0", "Pip asks to read b.md"));
-        assert_eq!(updates(&feed, &next[..1], current, None).count(), 0);
-        assert_eq!(updates(&feed, &next, current, None).count(), 1);
-        feed.held_requests = Some(next.to_vec());
-        assert_eq!(updates(&feed, &next, None, None).count(), 0);
-        next[0].state = "replied".into();
-        assert_eq!(updates(&feed, &next, None, Some("0")).count(), 0);
-        assert_eq!(updates(&feed, &next, None, Some("1")).count(), 1);
+    fn a_job_that_needs_him_is_announced_whosever_it_is_and_the_open_one_is_not_said_twice() {
+        let old = jobs(
+            1,
+            vec![job("1", "Pip", "working"), job("2", "Pip", "working")],
+        );
+        let asks = |keys: &[&str]| {
+            jobs(
+                2,
+                keys.iter()
+                    .map(|key| job(key, "Pip", "needs-you"))
+                    .collect(),
+            )
+        };
+        // Two creatures of one name are two jobs still.
+        assert_eq!(updates(&old, &asks(&["1"]), Some("1")).len(), 0);
+        assert_eq!(updates(&old, &asks(&["1", "2"]), Some("1")).len(), 1);
+        assert_eq!(updates(&old, &asks(&["1", "2"]), None).len(), 2);
+        // Said once: the same rows again, resorted, say nothing.
+        assert!(updates(&asks(&["1", "2"]), &asks(&["2", "1"]), None).is_empty());
+        let replied = jobs(3, vec![job("1", "Pip", "replied")]);
+        assert_eq!(updates(&old, &replied, Some("1")).len(), 0);
+        assert_eq!(updates(&old, &replied, Some("2")).len(), 1);
         assert_eq!(spoken("Pip   ·   replied  ·  Garden"), "Pip replied Garden");
     }
 
     #[test]
-    fn a_new_request_in_the_same_work_names_the_new_subject() {
-        let mut feed = Feed::default();
-        let mut row = Entry {
-            key: "1".into(),
-            author: String::new(),
-            name: "Pip".into(),
-            state: "needs-you".into(),
-            title: "Garden".into(),
-            question: "asks to read a.md".into(),
-            stale: false,
-            detail: "Garden\r\n\r\nPip   ·   needs you\r\n\r\nasks to read a.md".into(),
-        };
-        feed.replace(1, vec![row.clone()]);
-        row.question = row.question.replace("a.md", "b.md");
-        assert_eq!(
-            updates(&feed, &[row], None, None).next(),
-            Some(("Pip asks to read b.md".into(), true))
+    fn announce_new_states_and_waiting_jobs_without_replaying_history() {
+        let old = jobs(
+            1,
+            vec![
+                job("1", "Pip", "delivered"),
+                job("2", "Pip", "needs-you"),
+                job("3", "Pip", "working"),
+            ],
         );
-    }
-
-    #[test]
-    fn announce_new_states_and_pending_requests_without_replaying_history() {
-        let row = |key: &str, state: &str| Entry {
-            key: key.into(),
-            author: String::new(),
-            name: "Pip".into(),
-            state: state.into(),
-            title: "Garden".into(),
-            ..Entry::default()
-        };
-        let mut feed = Feed::default();
-        let old = vec![
-            row("1", "delivered"),
-            row("2", "needs-you"),
-            row("3", "working"),
-        ];
         assert_eq!(
-            updates(&feed, &old, None, None).collect::<Vec<_>>(),
-            [("Pip   ·   needs you   ·   Garden".to_owned(), true)]
+            updates(&Jobs::default(), &old, None),
+            [("Pip needs you: Garden".to_owned(), true)]
         );
-        feed.replace(1, old.clone());
-        let mut next = old;
-        next[2] = row("3", "replied");
-        next.push(row("4", "delivered"));
+        let mut next = old.rows.clone();
+        next[2] = job("3", "Pip", "replied");
         assert_eq!(
-            updates(&feed, &next, None, None).collect::<Vec<_>>(),
-            [("2 updates from Pip".to_owned(), false)]
+            updates(&old, &jobs(2, next.clone()), None),
+            [("Pip replied: Garden".to_owned(), false)]
+        );
+        next.push(job("4", "Moss", "delivered"));
+        next.push(job("5", "Pip", "stopped"));
+        assert_eq!(
+            updates(&old, &jobs(2, next), None),
+            [("3 updates from Pip, Moss".to_owned(), false)]
         );
     }
 }

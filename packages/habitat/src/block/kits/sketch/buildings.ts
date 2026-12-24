@@ -3,6 +3,8 @@ import type {
   Construction,
   Crowning,
   HouseSpec,
+  MarketConstruction,
+  MarketSpec,
   MillSpec,
   PorchMark,
   ProjectSpec,
@@ -15,6 +17,7 @@ import type {
 import { along, type Footprint, type Part, type Side, wallLength } from "../../model.ts";
 import { mixedRole, type Role } from "../../texture.ts";
 import { bladeSign, corniceHeight, finial, steppedCap, sunburst } from "./deco.ts";
+import { market } from "./market.ts";
 import { project } from "./projects.ts";
 import {
   antenna,
@@ -52,6 +55,7 @@ export interface Builders {
   house(spec: HouseSpec): Construction;
   storehouse(spec: StorehouseSpec): Construction;
   mill(spec: MillSpec): Construction;
+  market(spec: MarketSpec): MarketConstruction;
   shed(spec: ShedSpec): Construction;
   project(spec: ProjectSpec): Construction;
 }
@@ -62,6 +66,7 @@ export function buildersOf(style: SketchStyle): Builders {
     house: (spec) => house(style, spec),
     storehouse: (spec) => storehouse(style, spec),
     mill: (spec) => mill(style, spec),
+    market: (spec) => market(style, spec),
     shed: (spec) => shed(style, spec),
     project: (spec) => project(style, spec),
   };

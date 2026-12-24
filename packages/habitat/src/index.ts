@@ -89,6 +89,7 @@ export {
   toolClip,
   workingBeat,
 } from "./creature/semantic.ts";
+export { type Step, stepOf, stepWords } from "./creature/steps.ts";
 export {
   isWorkshopFamily,
   type WorkshopFamily,

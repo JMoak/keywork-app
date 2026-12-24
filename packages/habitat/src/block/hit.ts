@@ -41,6 +41,13 @@ export function pointFor(
         : undefined;
     const [a, b, c, d, e, f] = quad.matrix;
     for (const area of areas ?? []) {
+      const own = quad.caption?.areas?.find(
+        (named) =>
+          named.x === area.x &&
+          named.y === area.y &&
+          named.width === area.width &&
+          named.height === area.height,
+      )?.line;
       for (let row = 0; row < area.height; row++) {
         for (let col = 0; col < area.width; col++) {
           const u = area.x + ((col + Math.floor(area.width / 2)) % area.width) + 0.5;
@@ -50,8 +57,7 @@ export function pointFor(
           if (x < 0 || y < 0 || x * scale >= width || y * scale >= height) continue;
           if (!covers(quad, x, y) || quadAt(list, x, y) !== quad) continue;
           const line = lineAt(list, x, y);
-          if (line && (whole || quad.caption?.areas?.some((area) => area.line === line)))
-            return { x, y, line };
+          if (line && (whole || line === own)) return { x, y, line };
         }
       }
     }

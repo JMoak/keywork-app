@@ -1,9 +1,5 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
-import { homedir, hostname, userInfo } from "node:os";
-import { dirname } from "node:path";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { app, type BrowserWindow, dialog, type MessageBoxOptions } from "electron";
-import { spawnChild } from "./child.ts";
 import {
   answerNodeRefusal,
   type ConsentCard,
@@ -13,12 +9,10 @@ import {
   type NodeUpgrade,
   offerNodeAtFirstRun,
   restartAnOlderNode,
-  type SidecarRun,
 } from "./node-consent.ts";
+import { localConsentSeams } from "./node-seams.ts";
 import type { ContractMismatch, ServeFailure } from "./serve-process.ts";
-import { bundledBinary, fileSeams } from "./system.ts";
-
-export const nodeInstallPatienceMs = 60_000;
+import { bundledBinary } from "./system.ts";
 
 export function prepareSharedRuntime(
   profile: ProductProfile = keyworkProfile,
@@ -61,28 +55,16 @@ function nodeSeams(
   folder: string | undefined,
   profile: ProductProfile,
 ): NodeConsentSeams {
-  return {
-    platform: process.platform,
+  return localConsentSeams({
     profile,
-    machine: hostname(),
-    account: userInfo().username,
     userData: app.getPath("userData"),
     sidecar: bundledBinary(process.resourcesPath),
     folder,
-    exists,
-    modifiedAt,
-    readText: fileSeams.readText,
-    writeText: async (path, text) => {
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, text, "utf8");
-    },
     ask: async (card) => (await showBox(parent, consentBox(card))).response === 0,
     tell: async (card) => {
       await showBox(parent, failureBox(card));
     },
-    run: runSidecar,
-    now: () => new Date(),
-  };
+  });
 }
 
 function consentBox(card: ConsentCard): MessageBoxOptions {
@@ -106,49 +88,4 @@ function showBox(parent: BrowserWindow | null, options: MessageBoxOptions) {
   return parent === null || parent.isDestroyed()
     ? dialog.showMessageBox(options)
     : dialog.showMessageBox(parent, options);
-}
-
-async function runSidecar(
-  binary: string,
-  args: readonly string[],
-  cwd: string = homedir(),
-): Promise<SidecarRun> {
-  const child = spawnChild(binary, args, cwd);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const gaveUp = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      child.signal("SIGKILL");
-      resolve(null);
-    }, nodeInstallPatienceMs);
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    Promise.race([child.exited, gaveUp]),
-    collect(child.stdout),
-    collect(child.stderr),
-  ]);
-  clearTimeout(timer);
-  return { code, output: code === 0 || stderr.trim() === "" ? stdout : stderr };
-}
-
-async function collect(chunks: AsyncIterable<string>): Promise<string> {
-  let text = "";
-  for await (const chunk of chunks) text += chunk;
-  return text;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function modifiedAt(path: string): Promise<number | undefined> {
-  try {
-    return (await stat(path)).mtimeMs;
-  } catch {
-    return undefined;
-  }
 }

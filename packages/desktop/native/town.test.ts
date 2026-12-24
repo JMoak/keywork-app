@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { keyworkClientOver } from "@keywork-app/client";
 import { session } from "./bridge.ts";
+import { stretch } from "./practice.ts";
 import { sampleSnapshot } from "./sample.ts";
-import { contactBook, townFrame } from "./town.ts";
+import { lastOf, rowsOf, until } from "./testing.ts";
+import { contactBook, sampleResidents, shortNames, townFrame } from "./town.ts";
 
-test("town uses live slugs and newest visible state while keeping the exact feed index", async () => {
+test("town uses live slugs and the newest visible state, and a creature without work is at home", async () => {
   const creatures = [
     { name: "Pip\t\n\u202e", slug: "pip", conversation: "pip-private", skin: "hippo" },
     { name: "pip", slug: "moss", conversation: "moss-private" },
@@ -40,27 +42,38 @@ test("town uses live slugs and newest visible state while keeping the exact feed
     "Pip",
     "Delivered",
     "Check this ",
-    "1",
     "8",
     "0",
+    // "Pip" and "pip" share their first word, so both keep their whole names as short ones.
+    "Pip",
     key,
     "pip",
     "At home",
     "",
-    "-1",
     "0",
     "1",
+    "pip",
   ]);
 });
 
-test("a delayed roster cannot block the feed or replace a refreshed town", async () => {
+test("short names are first words unless two creatures share one", () => {
+  expect(shortNames(["Moss of the Hush", "Pip", "Osk Tidewright"])).toEqual(["Moss", "Pip", "Osk"]);
+  expect(shortNames(["Moss of the Hush", "moss two", "Pip"])).toEqual([
+    "Moss of the Hush",
+    "moss two",
+    "Pip",
+  ]);
+  expect(shortNames(["  Wren  Lark ", "Wren"])).toEqual(["  Wren  Lark ", "Wren"]);
+  expect(shortNames(["  Wren  Lark "])).toEqual(["Wren"]);
+});
+
+test("a delayed roster claims nothing and cannot replace a refreshed town", async () => {
   const late = Promise.withResolvers<Response>();
   const original = keyworkClientOver(() => late.promise);
   const replacement = keyworkClientOver(async () => Response.json({ creatures: [] }));
   let calls = 0;
   const lines: string[] = [];
   const channel = session(
-    "",
     "folder",
     (line) => lines.push(line),
     async () => ({
@@ -71,7 +84,8 @@ test("a delayed roster cannot block the feed or replace a refreshed town", async
   try {
     channel.receive("refresh");
     await Bun.sleep(0);
-    expect(lines[0]).toStartWith("feed\t1\t");
+    // Whose jobs there are is not known yet, so the window is not told that there are none.
+    expect(lines).toEqual([]);
     channel.receive("refresh");
     await Bun.sleep(0);
     late.resolve(
@@ -79,42 +93,87 @@ test("a delayed roster cannot block the feed or replace a refreshed town", async
     );
     await Bun.sleep(0);
     expect(lines.filter((line) => line.startsWith("town\t"))).toEqual(["town\t2\t0"]);
+    expect(lines.filter((line) => line.startsWith("jobs\t"))).toEqual([
+      "jobs\t2\t0\tNo jobs yet.\t0",
+    ]);
   } finally {
     channel.dispose();
   }
 });
 
-test("each sample resident opens its own conversation and delivery with a shared opaque key", async () => {
+test("each sample resident's job opens its own conversation and delivers under one opaque key", async () => {
   const lines: string[] = [];
-  const channel = session("", undefined, (line) => lines.push(line));
+  // The sample's stretch of work after a send, five hundred times as fast.
+  const pace = 0.002;
+  const channel = session("", (line) => lines.push(line), undefined, undefined, { pace });
   try {
     channel.receive("refresh");
-    channel.receive("talk 1");
     await Bun.sleep(0);
-    const town = lines.find((line) => line.startsWith("town\t"))?.split("\t");
-    const roster = lines.find((line) => line.startsWith("roster\t"))?.split("\t");
-    if (!town || !roster) throw new Error("Expected town and chat");
+    const town = lastOf(lines, "town").split("\t");
     expect(town[2]).toBe("3");
     for (const [index, name] of ["Pip", "Moss", "Osk"].entries()) {
-      expect(town[3 + 7 * index]).toBe(roster[3 + 2 * index]);
-      expect(town[4 + 7 * index]).toBe(name);
-      expect(town[7 + 7 * index]).toBe(String(index));
-      expect(town[8 + 7 * index]).toBe(String([7, 6, 2][index]));
-      expect(town[9 + 7 * index]).toBe(String([7, 3, 0][index]));
-      channel.receive(`talk-pick 1 ${index + 1} ${index}`);
-      expect(lines.at(-1)).not.toContain("earlier message");
-      const hex = Buffer.from(`earlier message for ${name}`).toString("hex");
-      channel.receive(`talk-send 1 ${index + 1} 1 ${hex}`);
-      expect(lines.at(-1)).toBe(`replied\t1\t${index + 1}`);
-      const chat = lines.at(-2)?.split("\t");
-      expect(chat?.slice(0, 4)).toEqual(["chat", "1", String(index + 1), "1"]);
-      expect(chat?.slice(4, 7)).toEqual([name, "3", "assistant"]);
-      expect(chat?.slice(8, 11)).toEqual(["user", `earlier message for ${name}`, "assistant"]);
-      expect(chat?.[11]).toBeTruthy();
+      // Seven fields a resident: key, name, state, title, skin, coat, short.
+      const lives = town.slice(3 + 7 * index, 10 + 7 * index);
+      expect(lives[1]).toBe(name);
+      expect(lives.slice(4)).toEqual([String([7, 6, 2][index]), String([7, 3, 0][index]), name]);
+      const turn = index + 1;
+      const jobs = rowsOf(lastOf(lines, "jobs")).rows;
+      const job = jobs.find((row) => row.creature === lives[0] && row.state !== "working");
+      if (!job) throw new Error("Every creature has work that is over");
+      expect(job.short).toBe(name);
+      channel.receive(`job-open ${turn} ${job.key}`);
+      const before = lines.length;
+      const said = () => lastOf(lines, "chat").split("\t");
+      expect(said().slice(0, 4)).toEqual(["chat", String(turn), "1", name]);
+      expect(said().join(" ")).not.toContain("earlier message");
+      const stood = Number(said()[4]);
+
+      const words = `earlier message for ${name}`;
+      channel.receive(`talk-send ${turn} 1 ${Buffer.from(words).toString("hex")}`);
+      // The message shows at once; the reply comes after a stretch of work, then the delivery.
+      expect(said()[4]).toBe(String(stood + 1));
+      expect(said().slice(-3)).toEqual(["user", "qnow", words]);
+      expect(lines.slice(before).some((line) => line.startsWith("replied\t"))).toBe(false);
+      await until(lines, (line) => line === `replied\t${turn}`);
+      const at = lines.lastIndexOf(`replied\t${turn}`);
+      const answer = sampleResidents()[index]?.example?.answer ?? "";
+      expect(answer).toBeTruthy();
+      const reply = lastOf(lines.slice(0, at), "chat").split("\t");
+      expect(reply.slice(-3)).toEqual(["assistant", "qClaude Opus 5.6", answer]);
+      // On the way it read the invitation and ran a check, each a line of its own while at it.
+      const doing = lines
+        .slice(before, at)
+        .filter((line) => line.startsWith("chat\t"))
+        .map((line) => line.split("\t").slice(-3))
+        .filter(([role]) => role === "doing")
+        .map(([, , text]) => text)
+        .filter((text, i, all) => text !== all[i - 1]);
+      expect(doing).toEqual(["Reading invitation.md", "Running bun test"]);
+      // Each line of work carries the place of its step in the log after its tail (`s1`),
+      // which differs with how much the job had done before; the two steps are neighbours.
+      const [read = [], ran = []] = [reply.slice(-9, -6), reply.slice(-6, -3)];
+      const spans = (tail = "") => tail.split("\x1e").filter(Boolean);
+      const placed = (tail = "") => Number(spans(tail).at(-1)?.replace(/^s/, ""));
+      const shown = (tail = "") => spans(tail).slice(0, -1).join("\x1e");
+      expect([read[0], shown(read[1]), read[2]]).toEqual(["did", "", "Read invitation.md"]);
+      expect([ran[0], shown(ran[1]), ran[2]]).toEqual(["did", "q12 passed", "Ran bun test"]);
+      expect(placed(ran[1])).toBe(placed(read[1]) + 1);
+      await Bun.sleep(stretch.deliver * pace + 20);
+      const row = rowsOf(lastOf(lines, "jobs")).rows.find(({ key }) => key === job.key);
+      expect(row).toMatchObject({ state: "delivered", age: "now", list: "3", place: "0" });
+      // The town shows the newest work of each, which is this one now.
+      const lot = lastOf(lines, "town")
+        .split("\t")
+        .slice(3 + 7 * index, 7 + 7 * index);
+      expect(lot).toEqual([lives[0] ?? "", name, "Delivered", job.title]);
     }
-    channel.receive("talk-pick 1 4 0");
-    expect(lines.at(-1)).toContain("earlier message for Pip");
-    expect(lines.at(-1)).not.toContain("earlier message for Osk");
+    const [pip] = town.slice(3);
+    const again = rowsOf(lastOf(lines, "jobs")).rows.find(
+      (row) => row.creature === pip && row.state === "delivered",
+    );
+    channel.receive(`job-open 4 ${again?.key}`);
+    expect(lastOf(lines, "chat")).toContain("earlier message for Pip");
+    expect(lastOf(lines, "chat")).not.toContain("earlier message for Osk");
   } finally {
     channel.dispose();
   }

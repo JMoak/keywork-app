@@ -6,6 +6,7 @@ import type { Illumination } from "./illumination.ts";
 import type { FrontMap } from "./map/front.ts";
 import type { Detail, TownWords } from "./meanings.ts";
 import type { IndexedTexture, Role } from "./texture.ts";
+import type { Trade } from "./trade.ts";
 
 export const cellPitch = 56;
 export const plaque = 16;
@@ -77,6 +78,7 @@ export type Target =
   | { readonly kind: "house" }
   | { readonly kind: "storehouse" }
   | { readonly kind: "mill"; readonly mill: string }
+  | { readonly kind: "market" }
   | { readonly kind: "monument" }
   | { readonly kind: "council"; readonly directory: string };
 
@@ -96,6 +98,7 @@ export interface Item {
   readonly crown?: readonly CrownPart[];
   readonly ramp?: RampKey;
   readonly target?: Target;
+  readonly lights?: readonly Emitter[];
 }
 
 export interface Walker {
@@ -120,7 +123,13 @@ export interface Plot {
 }
 
 export interface CastMember {
-  readonly cue?: { pose: PoseName; from: number; until: number; putDown?: number } | undefined;
+  /**
+   * A pose played from `from` until `until`. With `index` the clip holds that tick of its
+   * sequence instead of running, and the creature is not counted as moving.
+   */
+  readonly cue?:
+    | { pose: PoseName; from: number; until: number; putDown?: number; index?: number }
+    | undefined;
   readonly slug: Slug;
   readonly order: number;
   readonly home: Plot;
@@ -134,6 +143,8 @@ export interface CastMember {
 
 export interface Stand extends Point {
   readonly stride?: number;
+  /** Seen along the street, it is drawn exactly where it stands: nobody makes room for another. */
+  readonly loose?: boolean;
 }
 
 export type Standing = ReadonlyMap<Slug, Stand>;
@@ -143,6 +154,8 @@ export interface Staging {
   readonly now?: number | undefined;
   readonly standing?: Standing | undefined;
   readonly lifts?: ReadonlyMap<string, number> | undefined;
+  /** The ambient art's own tick (the mill, the pennants), when it runs slower than the town's. */
+  readonly ambient?: number | undefined;
 }
 
 export interface Cell {
@@ -170,6 +183,17 @@ export interface WorldBounds {
   readonly skyline?: readonly Tall[] | undefined;
 }
 
+export interface Spot extends Point {
+  readonly y: number;
+}
+
+/** A light and how far it reaches. */
+export interface Emitter extends Spot {
+  readonly colour: Role;
+  readonly reach: number;
+  readonly strength: number;
+}
+
 export interface Transfer {
   readonly line?: string;
   readonly path: readonly Point[];
@@ -182,6 +206,7 @@ export interface Transfer {
 export interface BlockWorld {
   readonly words?: TownWords;
   readonly transfers?: readonly Transfer[];
+  readonly trade?: Trade | undefined;
   readonly mapFront?: FrontMap;
   readonly illumination?: Illumination;
   readonly roots?: number;
@@ -191,10 +216,13 @@ export interface BlockWorld {
     readonly style: string;
     readonly depth: number;
     readonly rise: number;
+    /** How far the market stands past the right end of `width`. */
+    readonly overhang?: number | undefined;
   };
   readonly cells: readonly Cell[];
   readonly walkers: readonly Walker[];
   readonly cast: readonly CastMember[];
+  /** The town a view is framed on. The market stands outside it, past its right end. */
   readonly bounds: WorldBounds;
 }
 

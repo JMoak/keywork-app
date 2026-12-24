@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { atRest, levelEye, quarterTurn, raisedEye, restCamera } from "./camera.ts";
 import { drawList, viewOf } from "./draw-list.ts";
+import { figurePixel } from "./figure-art.ts";
 import { firstKit, kits } from "./kits/index.ts";
 import { deviceMatrix } from "./raster.ts";
 import { blockScene } from "./scene.ts";
@@ -32,9 +33,7 @@ describe("whole pixels at rest", () => {
               const stretched = list.quads.filter((quad) => {
                 if (!quad.figure) return !quad.matrix.slice(0, 4).every(Number.isInteger);
                 const [a, b, c, d] = deviceMatrix(quad, view.scale, true);
-                return (
-                  a !== Math.max(1, Math.floor(view.scale / 2)) || a !== d || b !== 0 || c !== 0
-                );
+                return a !== figurePixel(view.scale) || a !== d || b !== 0 || c !== 0;
               });
               expect(off.length + stretched.length, `${kit.id} ${count} q${quarter} k${eye}`).toBe(
                 0,
@@ -69,7 +68,7 @@ describe("whole pixels at rest", () => {
       expect(bodies.length).toBeGreaterThanOrEqual(3);
       for (const q of bodies) {
         const [a, b, c, d, x, y] = deviceMatrix(q, scale, list.atRest);
-        const pixel = Math.max(1, Math.floor(scale / 2));
+        const pixel = figurePixel(scale);
         expect([a, b, c, d]).toEqual([pixel, 0, 0, pixel]);
         expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true);
         expect(q.matrix[0] * scale).toBeCloseTo(pixel);

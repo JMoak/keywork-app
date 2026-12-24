@@ -1,4 +1,4 @@
-import { type Axes, axesOf, betweenStops, type Camera } from "./camera.ts";
+import { type Axes, axesOf, betweenStops, type Camera, raisedEye } from "./camera.ts";
 import { carriersAt } from "./carrier.ts";
 import { castItems, standingFor, walkerParts } from "./cast.ts";
 import { deliveriesAt, deliveryTick } from "./delivery.ts";
@@ -34,10 +34,12 @@ import {
   type Walker,
   type WorldBounds,
 } from "./model.ts";
-import type { PlaceRects } from "./places.ts";
+import type { ArtRect, PlaceRects } from "./places.ts";
 import { seenThrough } from "./seen-through.ts";
+import type { Silhouette } from "./silhouette.ts";
 import { streetProjectors } from "./street-cast.ts";
 import { type IndexedTexture, paintTexture, textureMemo } from "./texture.ts";
+import { tradeAt, trading } from "./trade.ts";
 
 const windDuringActivity = true;
 
@@ -76,6 +78,10 @@ export interface View {
   readonly slab: number;
   readonly corners?: boolean | undefined;
   readonly offset?: ArtOffset | undefined;
+  /** The room left beside and below the town, in art units, for what stands past its end. */
+  readonly spare?: ArtOffset | undefined;
+  /** The town as it really stands from here. Without it, a view leaves the room any turn could need. */
+  readonly seen?: Silhouette | undefined;
 }
 
 // How far the town is drawn from the middle of the view, in art units, for a view that shows
@@ -95,6 +101,8 @@ export interface Framing {
   readonly margin?: number | undefined;
   readonly scale?: number | undefined;
   readonly offset?: ArtOffset | undefined;
+  readonly spare?: ArtOffset | undefined;
+  readonly seen?: Silhouette | undefined;
 }
 
 export const townMargin = 6;
@@ -107,6 +115,9 @@ export interface Pivot {
 
 export interface DrawList {
   readonly beyond?: PlaceRects;
+  // Creatures a cropped view would have cut at its edge, left out of the drawing and kept here
+  // just past that edge, so their marks still point to them.
+  readonly beyondFigures?: ReadonlyMap<string, ArtRect>;
   readonly view: View;
   readonly pivot: Pivot;
   readonly quads: readonly Quad[];
@@ -149,6 +160,8 @@ export function viewOf(
     offset,
     pan,
     step: framing.step,
+    spare: framing.spare,
+    seen: framing.seen,
   };
 }
 
@@ -227,17 +240,39 @@ export function pivotOf(world: BlockWorld, camera: Camera, view: View): Pivot {
   }
   const { c, s, k } = axesOf(camera);
   const rest = (c === 0 || s === 0) && (k === 0 || k === 0.5);
-  const top =
-    -riseOf(world.bounds, view.depth, k, view.corners) - (k === 0 ? (world.street?.rise ?? 0) : 0);
-  const bottom = view.slab + (view.depth / 2) * k;
-  const x = view.width / view.scale / 2 + (view.offset?.x ?? 0);
-  const y = view.height / view.scale / 2 - (top + bottom) / 2 + (view.offset?.y ?? 0);
+  const top = view.seen
+    ? -view.seen.above
+    : -riseOf(world.bounds, view.depth, k, view.corners) -
+      (k === 0 ? (world.street?.rise ?? 0) : 0);
+  const bottom = view.seen?.below ?? view.slab + (view.depth / 2) * k;
+  const aside = asideOf(world, { c, s, k }, view.spare);
+  const x = view.width / view.scale / 2 + (view.offset?.x ?? 0) - aside.x;
+  const y =
+    view.height / view.scale / 2 -
+    (top + bottom) / 2 +
+    (view.offset?.y ?? 0) -
+    (view.seen ? 0 : aside.y);
   const snap = rest || (k === 0 && world.street !== undefined);
   if (!snap) return { x, y, rest };
   const origin = view.offset
     ? gridOffset({ x, y }, view.scale)
     : { x: Math.round(x), y: Math.round(y) };
   return { ...origin, rest };
+}
+
+/**
+ * How far the town gives way to the market past its end, so that both stand in the middle of a view
+ * with room for them. It takes only spare room: in a pane without any, the town stands where it
+ * would with no market, and the market is what the edge crops.
+ */
+function asideOf(world: BlockWorld, { c, s, k }: Axes, spare: ArtOffset | undefined): ArtOffset {
+  const { street } = world;
+  if (!street?.overhang || !spare) return { x: 0, y: 0 };
+  const raised = Math.min(1, k / raisedEye);
+  const level = Math.min(street.overhang, spare.x) * c ** 5;
+  const across = Math.min(cellPitch * Math.abs(c), spare.x) * Math.sign(c);
+  const down = Math.min(cellPitch * Math.abs(s) * k, spare.y) * Math.sign(s);
+  return { x: (level + (across - level) * raised) / 2, y: (down * raised) / 2 };
 }
 
 export function drawList(
@@ -283,7 +318,8 @@ export function drawUnits(
   const axes = axesOf(camera);
   const point = projectorOf(world, camera, view);
   const cells = cellOrder(world.cells, axes);
-  const windTick = windDuringActivity && tick && moves(world, staging.now) ? tick : 0;
+  const ambient = staging.ambient ?? tick;
+  const windTick = windDuringActivity && ambient && moves(world, staging.now) ? ambient : 0;
   const pivot = pivotOf(world, camera, view);
   const street = streetOf(world, pivot, axes, view.slab);
   const standing = staging.standing ?? standingFor(world, camera, view.scale);
@@ -348,6 +384,7 @@ export function drawUnits(
             tick,
             view.scale,
             windTick,
+            ambient,
           );
         }
         for (const crowned of crownOrder(item.crown ?? [], axes)) {
@@ -362,6 +399,7 @@ export function drawUnits(
             tick,
             view.scale,
             windTick,
+            ambient,
           );
         }
         captionQuads(quads, world.words, cell, item);
@@ -378,6 +416,11 @@ export function drawUnits(
   if (staging.now !== undefined && world.transfers?.length && cells[0]) {
     const quads = carriersAt(world, staging.now, point, street ? pivot.x : undefined, view.scale);
     if (quads.length) units.push({ cell: cells[0], item: undefined, quads });
+  }
+  if (staging.now !== undefined && world.trade && cells[0]) {
+    const { behind, before } = tradeAt(world.trade, staging.now, point, view, axes.k === 0);
+    if (behind.length) units.unshift({ cell: cells[0], item: undefined, quads: behind });
+    if (before.length) units.push({ cell: cells[0], item: undefined, quads: before });
   }
   const lifted = staging.lifts === undefined ? units : raised(units, staging.lifts);
   return seenThrough(lifted);
@@ -495,6 +538,7 @@ export function frameIndex(sprite: Sprite, tick: number): number {
 export function moves(world: BlockWorld, now?: number): boolean {
   if (now !== undefined && world.transfers?.some((t) => t.sent <= now && now < t.sent + crossingMs))
     return true;
+  if (now !== undefined && trading(world.trade, now)) return true;
   world = deliveriesAt(world, now);
   if (world.walkers.length > 0 && !world.mapFront) return true;
   const animated = (part: Part): boolean => "sprite" in part && part.sprite.ambient === true;
@@ -505,7 +549,11 @@ export function moves(world: BlockWorld, now?: number): boolean {
     world.cast.some(
       ({ parts, cue }) =>
         parts.some(stirring) ||
-        (cue && now !== undefined && (cue.putDown ?? cue.from) <= now && now < cue.until),
+        (cue &&
+          cue.index === undefined &&
+          now !== undefined &&
+          (cue.putDown ?? cue.from) <= now &&
+          now < cue.until),
     )
   )
     return true;
@@ -664,6 +712,7 @@ function pushPart(
   tick: number,
   scale: number,
   windTick = 0,
+  ambient = tick,
 ): void {
   if ("box" in part) {
     pushBox(quads, point, axes, part.box, fog, haze, part.box.ramp ?? item.ramp, item.target);
@@ -674,7 +723,7 @@ function pushPart(
     sprite.frames[
       frameIndex(
         sprite,
-        sprite.wind ? windTick : sprite.ambient || item.what === "creature" ? tick : 0,
+        sprite.wind ? windTick : sprite.ambient ? ambient : item.what === "creature" ? tick : 0,
       )
     ];
   if (texture === undefined) return;
@@ -728,11 +777,13 @@ function pushBox(
     const paint = box.faces[key];
     if (paint === undefined || width <= 0 || height <= 0) return;
     const grid = key === "top" ? topGridSeen(axes) : wallGrid;
+    const seen = paintSeen(paint, grid);
+    const texels = "texture" in seen ? seen.texture : undefined;
     quads.push({
       matrix: [u[0] * grid.x, u[1] * grid.x, v[0] * grid.z, v[1] * grid.z, origin[0], origin[1]],
-      width: width / grid.x,
-      height: height / grid.z,
-      paint: paintSeen(paint, grid),
+      width: texels?.width ?? width / grid.x,
+      height: texels?.height ?? height / grid.z,
+      paint: seen,
       ramp,
       light: key,
       fog,

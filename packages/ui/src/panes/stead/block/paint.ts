@@ -93,12 +93,19 @@ export function paintPicture(
     context.globalAlpha = rect.alpha ?? 1;
     if (rect.dither) {
       const step = skyPixel(view);
-      const strip = checks(context, colour, step);
       const left = Math.max(0, rect.x);
       const width = Math.min(rect.x + rect.width, view.width) - left;
+      // The checker belongs to the sky's lattice (`checkerPaints`): whole cells counted from the
+      // rect's first. The strip's first row has its cells on even cells, its second on odd ones.
+      const from = left - rect.x;
+      const strip = checks(context, colour, step, from + width);
       if (strip && width > 0) {
-        const row = ((rect.y / step) & 1) * step;
-        context.drawImage(strip, left, row, width, step, left, rect.y, width, step);
+        for (let line = 0; line * step < rect.height; line++) {
+          const row = ((line + (rect.odd ? 1 : 0)) & 1) * step;
+          const y = rect.y + line * step;
+          const tall = Math.min(step, rect.height - line * step);
+          context.drawImage(strip, from, row, width, tall, left, y, width, tall);
+        }
         continue;
       }
     }
@@ -140,13 +147,14 @@ export function paintPicture(
 
 const patterns = new WeakMap<Context2D, Map<string, HTMLCanvasElement>>();
 
-function checks(context: CanvasRenderingContext2D, colour: string, step: number) {
+function checks(context: CanvasRenderingContext2D, colour: string, step: number, across: number) {
   const known = patterns.get(context) ?? new Map<string, HTMLCanvasElement>();
   patterns.set(context, known);
   const key = `${colour}|${step}`;
   const held = known.get(key);
-  if (held && held.width >= context.canvas.width) return held;
-  const tile = documentCanvas(context.canvas.width, step * 2);
+  const wide = Math.max(context.canvas.width, across);
+  if (held && held.width >= wide) return held;
+  const tile = documentCanvas(Math.ceil(wide / (step * 2)) * step * 2, step * 2);
   const paint = tile.getContext("2d");
   if (!paint) return;
   paint.fillStyle = colour;

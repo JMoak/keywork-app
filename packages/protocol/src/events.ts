@@ -28,8 +28,9 @@ import type {
   NotificationSettingsChanged,
   QuietChanged,
 } from "./notifications.ts";
-import type { AskScope, DenyReason, PermissionRule } from "./permissions.ts";
+import type { AskScope, DenyReason, OfferedAnswer, PermissionRule } from "./permissions.ts";
 import type { CreaturePromises } from "./promises.ts";
+import type { Question, QuestionAnswers } from "./questions.ts";
 import type { RoutineChecked, RoutineFinished, RoutineFired, RoutineNeeds } from "./routines.ts";
 import type { SceneChange } from "./scenes.ts";
 import type { CompactionEntry } from "./sessions.ts";
@@ -93,6 +94,7 @@ export const serverEventTypes = [
   "workshop.changed",
   "workshop.raising",
   "models.changed",
+  "jobs.changed",
   "mesh.listener",
   "mesh.pairing",
   "mesh.pair",
@@ -164,6 +166,7 @@ export interface ServerPayloads {
   "workshop.changed": WorkshopChange;
   "workshop.raising": WorkshopRaise;
   "models.changed": ModelsChanged;
+  "jobs.changed": Readonly<Record<never, never>>;
   "mesh.listener": MeshListenerChange;
   "mesh.pairing": MeshPairingChange;
   "mesh.pair": MeshPairChange;
@@ -357,6 +360,11 @@ export interface Usage {
   cacheCreationInputTokens?: number;
   cacheReadInputTokens?: number;
   costUsd?: number;
+  /**
+   * `plan`: covered by a plan the keeper already pays for, so it has no price of its own.
+   * `unknown`: its program did not say how it is paid (since contract 1.48). Left out otherwise.
+   */
+  billed?: "plan" | "unknown";
 }
 
 export interface QueuedPrompt {
@@ -373,7 +381,14 @@ export interface SpillReference {
   elidedTo: number;
 }
 
-export type PermissionGate = "policy" | "default" | "user" | "headless" | "trusted" | "quiet";
+export type PermissionGate =
+  | "policy"
+  | "default"
+  | "user"
+  | "headless"
+  | "trusted"
+  | "quiet"
+  | "outside";
 
 export interface PermissionDecision {
   tool: string;
@@ -384,16 +399,20 @@ export interface PermissionDecision {
   asked?: boolean;
   reason?: DenyReason;
   note?: string;
+  answers?: QuestionAnswers;
 }
 
 export interface PermissionAsk {
   tool: string;
   callId: string;
   arguments: unknown;
-  rule: "policy" | "default" | "trusted";
+  rule: "policy" | "default" | "trusted" | "outside";
   rules?: readonly PermissionRule[];
   preview?: ToolPreview;
   carried?: boolean | undefined;
+  questions?: readonly Question[];
+  reason?: string;
+  choices?: readonly OfferedAnswer[];
 }
 
 export interface ToolPreview {

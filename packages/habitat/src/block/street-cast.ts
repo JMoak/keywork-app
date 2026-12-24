@@ -58,6 +58,7 @@ export function streetProjectors(
     for (const item of items) {
       if (item.target?.kind !== "creature") continue;
       const slug = item.target.creature;
+      if (standing.get(slug)?.loose) continue;
       const member = standing.get(slug)?.stride === undefined ? cast.get(slug) : undefined;
       const home =
         !!member && !member.seat && cellKey(member.home.cell) === cellKey(member.stands.cell);

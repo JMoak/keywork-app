@@ -19,6 +19,7 @@ export interface SessionState {
   model?: string;
   thinking: boolean;
   effort?: EffortLevel;
+  mode?: string;
   title: string;
   leafId: string | null;
   arc?: string;
@@ -239,6 +240,7 @@ export type SessionVerbReading<Answer> = Answer | ControlRefusal | "missing";
 export type ModelReading = SessionVerbReading<ModelSwitch>;
 export type ThinkingReading = SessionVerbReading<ThinkingSwitch>;
 export type EffortReading = SessionVerbReading<EffortSwitch>;
+export type ModeReading = SessionVerbReading<{ mode: string }>;
 export type CompactReading = SessionVerbReading<Compacted>;
 export type UndoReading = SessionVerbReading<Undone>;
 export type RedoReading = SessionVerbReading<Redone>;

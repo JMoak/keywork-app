@@ -1,3 +1,5 @@
+import type { ActivePreset } from "./controls.ts";
+
 export type PermissionEffect = "allow" | "ask" | "deny";
 
 export interface PermissionRule {
@@ -19,6 +21,14 @@ export const denyReasons: readonly DenyReason[] = ["unsafe", "not-now", "other"]
 export interface AskRefusal {
   refused: "write-once" | "nothing-to-remember";
   detail: string;
+}
+
+/** An answer the program that asks takes, in its words. The program keeps what it promises, not the engine. */
+export interface OfferedAnswer {
+  id: string;
+  label: string;
+  note?: string;
+  verdict: "granted" | "denied";
 }
 
 export const onceOnlyTools: ReadonlySet<string> = new Set(["write", "edit"]);
@@ -46,6 +56,7 @@ export interface PermissionsView {
   workspace: PermissionRule[];
   session: Record<string, PermissionRule[]>;
   quiet?: string[];
+  preset?: ActivePreset;
 }
 
 export interface GrantRevoked {

@@ -9,6 +9,7 @@ export function originLabel(origin: PromptOrigin): string | undefined {
     case "keeper":
     case "answer":
     case "reach":
+    case "program":
       return undefined;
   }
 }

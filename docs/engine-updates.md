@@ -39,7 +39,7 @@ again, before anything is pushed.
 The commit goes straight to `main`. If `main` moved while the release was being verified,
 the run holds and the next one adopts against the new `main`. A push made with the workflow
 token does not start other workflows, so the updater then starts `release.yml` on `main`
-itself. That run is the ordinary release: the full check suite gates it, and the `fix(deps)`
+itself. That run is the ordinary release: the full check suite runs in it and reports, and the `fix(deps)`
 commit selects at least a patch version. If starting the release fails after the push, run
 `release.yml` by hand; the pin is already in place.
 

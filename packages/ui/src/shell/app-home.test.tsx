@@ -11,7 +11,7 @@ import { App } from "../app.tsx";
 import { browserHost } from "../host/browser.ts";
 import type { HostPort, NeedsYouTrigger, OpenedWorkspace } from "../host/port.ts";
 import { fakeClient, noServerAnswers } from "./client-testing.ts";
-import { connectFix } from "./open-failure.tsx";
+import { connectFix } from "./opening-words.ts";
 
 afterEach(() => {
   cleanup();

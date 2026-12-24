@@ -2,13 +2,8 @@ import { keyworkProfile, steadProfile } from "@keywork-app/product";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceFailure } from "../host/port.ts";
-import {
-  connectFix,
-  notOpenedLine,
-  OpenFailureCard,
-  type OpenFailureNotice,
-  openFailureView,
-} from "./open-failure.tsx";
+import { OpenFailureCard, type OpenFailureNotice } from "./open-failure.tsx";
+import { connectFix, notOpenedLine, openFailureView } from "./opening-words.ts";
 
 afterEach(cleanup);
 

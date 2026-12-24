@@ -1,47 +1,42 @@
 import { existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { keyworkClient, type ServerTicket } from "@keywork-app/client";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { app, BrowserWindow, clipboard, dialog, shell, type WebContents } from "electron";
 import { z } from "zod";
 import { type EditorOpened, hostChannels, type KeybindingsWatch } from "../shared/channels.ts";
 import { type AppIpc, trustedIpc } from "./app-page.ts";
-import { freePort, spawnChild } from "./child.ts";
 import { type EditorSeams, openInEditor, startDetached } from "./editor.ts";
 import { trackedFileCounter } from "./git-index.ts";
 import { followKeybindingFiles, keybindingFileSeams, keybindingFilesFor } from "./keybindings.ts";
+import { localWorkspaceSeams } from "./local-workspaces.ts";
 import { showToast } from "./native.ts";
-import { type SidecarRun, sidecarNodeServing } from "./node-consent.ts";
+import { sidecarNodeServing } from "./node-consent.ts";
 import { answerTheNodeRefusal, retrySharedRuntime } from "./node-consent-electron.ts";
+import { nodeVerbPatienceMs, sidecarRunner } from "./node-seams.ts";
 import { isNotice, shouldNotify } from "./notify.ts";
 import { editorVerdict, externalVerdict } from "./open-external.ts";
 import { registerPtyHandlers } from "./pty-ipc.ts";
-import { recentStore } from "./recents.ts";
 import { saveAs } from "./save-as.ts";
-import { type ServeFailure, superviseServer } from "./serve-process.ts";
+import type { ServeFailure } from "./serve-process.ts";
 import { type ServerRelay, serverRelay } from "./server-relay.ts";
 import type { DesktopShell } from "./shell.ts";
 import {
   appRepoRoot,
   bundledBinary,
-  fileSeams,
   keyworkOnPath,
-  keyworkTickets,
   siblingCheckout,
   siblingKeyworkRepo,
 } from "./system.ts";
-import { probeTicket } from "./ticket.ts";
 import {
   chooseEngine,
-  contractRefusal,
   type EngineLaunch,
   type EngineSeams,
   launchableEngine,
   type NodeServing,
   type OpenedWorkspace,
-  type WorkspaceClock,
+  publicFailure,
   type WorkspaceHost,
   workspaceHost,
 } from "./workspace.ts";
@@ -57,66 +52,24 @@ export function aboutInfo(): HostAbout {
 }
 
 export function createWorkspaces(profile: ProductProfile = keyworkProfile): WorkspaceHost {
-  const fetchDocument = (ticket: ServerTicket) => keyworkClient(ticket).document();
-  return workspaceHost({
-    profile,
-    homePath: managedHomePath,
-    locateTickets: keyworkTickets,
-    readText: fileSeams.readText,
-    removeFile: (path) => rm(path, { force: true }),
-    probeTicket: (ticket) => probeTicket(ticket, fetch),
-    fetchDocument,
-    supervise: (spec) =>
-      superviseServer(spec, {
-        spawn: spawnChild,
-        delay: sleep,
-        freePort,
-        fetchDocument,
-        platform: process.platform,
-        giveUpAfter: sleep,
-      }),
-    engine: announcedEngine,
-    recents: recentStore(join(app.getPath("userData"), "recents.json"), fileSeams),
-    clock: wallClock,
-    node: app.isPackaged ? theNode(profile) : undefined,
-  });
+  return workspaceHost(
+    localWorkspaceSeams({
+      profile,
+      homePath: managedHomePath,
+      userData: app.getPath("userData"),
+      engine: announcedEngine,
+      node: app.isPackaged ? theNode(profile) : undefined,
+    }),
+  );
 }
-
-export const nodeVerbPatienceMs = 30_000;
 
 function theNode(profile: ProductProfile): NodeServing {
   return sidecarNodeServing({
     sidecar: bundledBinary(process.resourcesPath),
-    run: runSidecarVerb,
+    run: sidecarRunner(nodeVerbPatienceMs),
     consolePid: process.pid,
     profile,
   });
-}
-
-async function runSidecarVerb(
-  binary: string,
-  args: readonly string[],
-  cwd: string = homedir(),
-): Promise<SidecarRun> {
-  const child = spawnChild(binary, args, cwd);
-  const patience = new AbortController();
-  const gaveUp = sleep(nodeVerbPatienceMs, patience.signal).then(() => {
-    if (!patience.signal.aborted) child.signal("SIGKILL");
-    return null;
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    Promise.race([child.exited, gaveUp]),
-    collected(child.stdout),
-    collected(child.stderr),
-  ]);
-  patience.abort();
-  return { code, output: code === 0 || stderr.trim() === "" ? stdout : stderr };
-}
-
-async function collected(chunks: AsyncIterable<string>): Promise<string> {
-  let text = "";
-  for await (const chunk of chunks) text += chunk;
-  return text;
 }
 
 export function engineSeams(): EngineSeams {
@@ -382,21 +335,6 @@ function publicView(opened: OpenedWorkspace) {
   };
 }
 
-function publicFailure(failure: ServeFailure, profile: ProductProfile): PublicFailure {
-  switch (failure.kind) {
-    case "unreachable":
-      return { kind: "unreachable", ticket: { url: failure.ticket.url }, detail: failure.detail };
-    case "contract-mismatch":
-      return { kind: "unresolved", ...contractRefusal(failure, profile) };
-    default:
-      return failure;
-  }
-}
-
-type PublicFailure =
-  | Exclude<ServeFailure, { kind: "unreachable" | "contract-mismatch" }>
-  | { kind: "unreachable"; ticket: { url: string }; detail: string };
-
 const userMemoryVault = join(homedir(), ".keywork", "memory");
 const managedHomePath = join(homedir(), ".keywork", "home");
 
@@ -462,32 +400,4 @@ function isKeybindingsWatch(request: unknown): request is KeybindingsWatch {
     (workspace === undefined || typeof workspace === "string") &&
     typeof projectTrusted === "boolean"
   );
-}
-
-const wallClock: WorkspaceClock = {
-  every: (ms, beat) => {
-    let beating = false;
-    const timer = setInterval(() => {
-      if (beating) return;
-      beating = true;
-      void beat().finally(() => {
-        beating = false;
-      });
-    }, ms);
-    return () => clearInterval(timer);
-  },
-  wait: (ms) => sleep(ms),
-};
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const timer = setTimeout(finish, ms);
-    signal?.addEventListener("abort", finish, { once: true });
-    function finish(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", finish);
-      resolve();
-    }
-  });
 }

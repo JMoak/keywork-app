@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type FileSeams, recentLimit, recentStore } from "./recents.ts";
+import { type FileSeams, latestStillThere, recentLimit, recentStore } from "./recents.ts";
 
 function memoryFs(
   initial: Record<string, string> = {},
@@ -50,5 +50,23 @@ describe("recentStore", () => {
       "/data/recents.json": JSON.stringify({ version: 2, workspaces: [{ path: "/x" }] }),
     });
     expect(await recentStore("/data/recents.json", fs).list()).toEqual([]);
+  });
+});
+
+describe("latestStillThere", () => {
+  const opened = (...paths: string[]) =>
+    paths.map((path) => ({ path, openedAt: "2026-12-21T10:00:00.000Z" }));
+  const present =
+    (...paths: string[]) =>
+    async (path: string) =>
+      paths.includes(path);
+
+  it("finds nothing when no workspace was opened or the only one is gone", async () => {
+    expect(await latestStillThere([], present("/a"))).toBeUndefined();
+    expect(await latestStillThere(opened("/gone"), present())).toBeUndefined();
+  });
+
+  it("passes over a folder that is gone to the newest one still there", async () => {
+    expect(await latestStillThere(opened("/gone", "/b", "/c"), present("/b", "/c"))).toBe("/b");
   });
 });

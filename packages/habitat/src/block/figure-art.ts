@@ -37,7 +37,7 @@ export const aspects = [
 export type Aspect = (typeof aspects)[number];
 
 export const front = 0;
-export const creatureRounding: CreatureRounding = "down";
+export const creatureRounding: CreatureRounding = "up";
 export const grid = pixelGrid(creatureRounding);
 export const { figurePixel } = grid;
 

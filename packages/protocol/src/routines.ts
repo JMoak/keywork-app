@@ -14,6 +14,8 @@ export type RoutineNeedAction = { verb: "accept"; digest: string } | { verb: "an
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
+  /** Tokens a plan covered, which the chore's dollar budget cannot measure. */
+  planTokens?: number;
 }
 
 export interface RunNotice {

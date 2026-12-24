@@ -11,8 +11,8 @@ import {
   rectOfPlace,
 } from "./places.ts";
 
-export { evenCrop, minimumFit, sideMargin } from "./pixel-grid.ts";
-export const { rasterStep, townFit, wholeScale } = grid;
+export { croppedFit, evenCrop, minimumFit, sideMargin } from "./pixel-grid.ts";
+export const { rasterStep, townFit, townWhole, wholeScale } = grid;
 
 export function rasterView(view: View): View {
   const step = view.step ?? 1;
@@ -26,6 +26,7 @@ export function rasterView(view: View): View {
     height: Math.ceil(view.height / step),
     offset: view.offset && gridOffset(view.offset, scale),
     pan: view.pan && { x: view.pan.x / step, y: view.pan.y / step },
+    spare: view.spare && { x: view.spare.x * step, y: view.spare.y * step },
   };
 }
 
@@ -53,9 +54,34 @@ export function panToFocus(
   const centre = list.view.width / (2 * scale) + (offset?.x ?? 0);
   const left = Math.round((centre - half) * scale) / scale;
   const right = Math.round((centre + half) * scale) / scale;
+  // Creatures weigh like plots: the view prefers an edge that falls between them.
+  const figures = [...figureRectsOf(list, "body")].filter(([slug]) => slug !== focus);
   const shift = body
-    ? plotShift([...plots.values()], body, left, right, dx, Math.floor(pan.x) / scale, scale)
+    ? plotShift(
+        [...plots.values(), ...figures.map(([, rect]) => rect)],
+        body,
+        left,
+        right,
+        dx,
+        Math.floor(pan.x) / scale,
+        scale,
+      )
     : 0;
+  // A creature the edge would still cut in half is left out and kept just past that edge, so
+  // its mark points to it; the creature in focus always stands wholly in view.
+  const cut = new Map<string, ArtRect>();
+  for (const [slug, rect] of figures) {
+    const x = rect.x + shift;
+    const end = x + rect.width;
+    if ((x < left && end > left) || (x < right && end > right))
+      cut.set(slug, { ...rect, x: x < left ? left - rect.width : right, y: rect.y + dy });
+  }
+  const whole = (quad: DrawList["quads"][number]) => {
+    const target = quad.hit?.target;
+    return target?.kind !== "creature" || !cut.has(target.creature);
+  };
+  const kept = (shifted: DrawList): DrawList =>
+    cut.size ? { ...shifted, quads: shifted.quads.filter(whole), beyondFigures: cut } : shifted;
 
   // The two tiers need not share a gutter. Keep a clipped plot beyond the
   // edge with its fittings so its offscreen rect still drives marks and navigation.
@@ -68,7 +94,7 @@ export function panToFocus(
       beyond.set(key, { ...rect, x: x < left ? left - rect.width : right, y: rect.y + dy });
     }
   }
-  if (!beyond.size) return shiftedList(list, shift, dy);
+  if (!beyond.size) return kept(shiftedList(list, shift, dy));
   const omitted = (unit: DrawUnit) => {
     const target = unit.item?.target;
     const place = target && placeOfTarget(target);
@@ -79,7 +105,7 @@ export function panToFocus(
     if (!unit.item) return unit.quads;
     return (unit.item.target ? omitted(unit) : cells.has(unit.cell)) ? [] : unit.quads;
   });
-  return { ...shiftedList({ ...list, quads }, shift, dy), beyond };
+  return { ...kept(shiftedList({ ...list, quads }, shift, dy)), beyond };
 }
 
 function plotShift(

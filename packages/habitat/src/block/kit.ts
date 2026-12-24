@@ -1,5 +1,5 @@
 import type { MapKit } from "./map/kit.ts";
-import type { FaceKey, Footprint, Part, Side, Sprite } from "./model.ts";
+import type { Emitter, FaceKey, Footprint, Part, Side, Spot, Sprite } from "./model.ts";
 import type { Role } from "./texture.ts";
 
 export interface Kit {
@@ -12,6 +12,7 @@ export interface Kit {
   house(spec: HouseSpec): Construction;
   storehouse(spec: StorehouseSpec): Construction;
   mill(spec: MillSpec): Construction;
+  market(spec: MarketSpec): MarketConstruction;
   shed(spec: ShedSpec): Construction;
   project(spec: ProjectSpec): Construction;
   prop(spec: PropSpec): Construction;
@@ -29,6 +30,7 @@ export interface KitColours {
   readonly sky: readonly string[];
   readonly orb: string | undefined;
   readonly orbSlit: boolean;
+  readonly orbRays: boolean;
   readonly star: string | undefined;
   readonly pool: string | undefined;
   readonly haze: number;
@@ -42,6 +44,14 @@ export interface Construction {
   readonly reach: number;
   readonly foot?: Footprint;
   readonly glow?: readonly Glow[];
+  /** Light it casts beyond what its lit panes give off. */
+  readonly lights?: readonly Emitter[];
+}
+
+export interface MarketConstruction extends Construction {
+  /** Where each stall's jars stand, in the order they fill. */
+  readonly shelves: readonly (readonly Spot[])[];
+  readonly roof: Spot;
 }
 
 export interface WorkshopConstruction extends Construction {
@@ -96,6 +106,27 @@ export interface GroundSpec {
   readonly night: boolean;
   readonly pooled: boolean;
   readonly shadow: number;
+}
+
+export const jarsPerStall = 10;
+
+/** The market is one building with a stall per plan; it has room for as many as there are names here. */
+export const stallNames = ["firstStall", "secondStall", "thirdStall"] as const;
+
+export type StallName = (typeof stallNames)[number];
+
+export type StallStanding = "open" | "out" | "closed";
+
+export interface StallSpec {
+  readonly name: string;
+  readonly jars: number;
+  readonly standing: StallStanding;
+  /** What the stall says of its plan when it is pointed at. */
+  readonly line?: string | undefined;
+}
+
+export interface MarketSpec {
+  readonly stalls: readonly StallSpec[];
 }
 
 export type WallMeaning = "door" | "bench" | "shelf" | "board";

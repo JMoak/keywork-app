@@ -18,14 +18,19 @@ import {
   pathLength,
   pauseBeforeStrolling,
   pointAlong,
-  type Standing,
   standingFor,
   turnsToDawdle,
 } from "@keywork-app/habitat/block";
 
 export interface Troupe {
   town(world: BlockWorld, now: number, reduced: boolean): BlockWorld;
-  standing(town: BlockWorld, rest: Camera, now: number, reduced: boolean, scale?: number): Standing;
+  standing(
+    town: BlockWorld,
+    rest: Camera,
+    now: number,
+    reduced: boolean,
+    scale?: number,
+  ): ReadonlyMap<string, FacedStand>;
   nextStepAt(now: number): number | undefined;
 }
 
@@ -51,7 +56,7 @@ export function createTroupe(): Troupe {
         if (spot === undefined) continue;
         const to = reduced ? spot : nearerItsWork(member, spot);
         const prior = tracks.get(member.slug);
-        const snap = resized && prior?.walk === undefined && prior?.plot === member.stands;
+        const snap = resized && !walking(prior, now) && prior?.plot === member.stands;
         const track = headedFor(prior, member, to, now, reduced || snap);
         tracks.set(member.slug, track);
         standing.set(member.slug, reduced ? track.to : standAt(track, member, now));
@@ -63,7 +68,7 @@ export function createTroupe(): Troupe {
       let next = Infinity;
       for (const track of tracks.values()) {
         if (track.turning) next = Math.min(next, track.turnedAt + eighthMs);
-        if (!track.walk) continue;
+        if (!track.walk || !walking(track, now)) continue;
         const start = track.walk.startsAt;
         const steps = Math.floor(Math.max(0, now - start) / stepMs);
         next = Math.min(next, start + (steps + 1) * stepMs);
@@ -121,9 +126,9 @@ function headedFor(
       length: pathLength(path),
       startsAt:
         now +
-        (track.walk === undefined
-          ? manner.dawdle(turnOf(member.order)) * dawdleMs + pauseBeforeStrolling(member)
-          : 0),
+        (walking(track, now)
+          ? 0
+          : manner.dawdle(turnOf(member.order)) * dawdleMs + pauseBeforeStrolling(member)),
       gait: gaitOf(member, manner),
       bounces: manner.bounces,
     },
@@ -133,16 +138,22 @@ function headedFor(
 function standAt(track: Track, member: CastMember, now: number): FacedStand {
   const walk = track.walk;
   const travelled = walk === undefined ? 0 : travelledAt(walk, now);
-  if (walk === undefined || travelled >= walk.length) {
-    track.walk = undefined;
+  // A walk is kept once it is over: a picture drawn ahead may have been asked for first, and an
+  // earlier moment still finds the creature on its way.
+  if (walk === undefined || travelled >= walk.length)
     return { ...track.to, heading: turnedToward(track, headingAtRest(member, track.to), now) };
-  }
   const along = headingOnPath(walk.path, travelled) ?? headingAtRest(member, track.to);
   return {
     ...pointAlong(walk.path, travelled),
     stride: walk.bounces ? Math.floor(travelled / strideLength) : 0,
     heading: turnedToward(track, along, now),
   };
+}
+
+/** Whether the creature is on its way at `now`, or waiting to set off. */
+function walking(track: Track | undefined, now: number): boolean {
+  const walk = track?.walk;
+  return walk !== undefined && travelledAt(walk, now) < walk.length;
 }
 
 function placeAt(track: Track, now: number): Point {
@@ -160,7 +171,9 @@ function turnedToward(track: Track, wanted: Heading, now: number): Heading {
   const goal = eighthOf(wanted);
   const facing = track.facing ?? goal;
   const away = ((goal - facing + aspects.length * 1.5) % aspects.length) - aspects.length / 2;
-  const steps = Math.min(Math.abs(away), Math.floor((now - track.turnedAt) / eighthMs));
+  // A picture drawn ahead may have been asked for before this moment: a turn never runs backwards,
+  // so an earlier moment shows the creature as far round as it has already been drawn.
+  const steps = Math.min(Math.abs(away), Math.floor(Math.max(0, now - track.turnedAt) / eighthMs));
   track.facing = wrapped(facing + Math.sign(away) * steps);
   track.turning = track.facing !== goal;
   if (steps > 0 || !track.turning) track.turnedAt = now;

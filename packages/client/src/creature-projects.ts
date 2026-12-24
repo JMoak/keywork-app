@@ -1,7 +1,7 @@
 import type {
   CreatureProjectBinding,
   ProjectDiscussionInput,
-  ProjectThreadInput,
+  ProjectThreadStart,
   ProjectWorkRequest,
   WorkspaceSessionRef,
 } from "@keywork-app/protocol";
@@ -16,7 +16,7 @@ export interface CreatureProjectsClient {
   startCreatureProjectThread(
     slug: string,
     project: string,
-    input: ProjectThreadInput,
+    input: ProjectThreadStart,
   ): Promise<{ session: WorkspaceSessionRef }>;
   discussCreatureProjectSession(
     slug: string,

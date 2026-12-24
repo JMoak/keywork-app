@@ -14,6 +14,13 @@ export interface ProjectThreadInput {
   source?: WorkspaceSessionRef;
 }
 
+/** A thread with the model it is put on, as `provider/model`, how hard it thinks and the program's mode. */
+export interface ProjectThreadStart extends ProjectThreadInput {
+  model?: string;
+  effort?: string;
+  mode?: string;
+}
+
 export interface ProjectDiscussionInput extends ProjectThreadInput {
   source: WorkspaceSessionRef;
 }
@@ -42,6 +49,8 @@ export const projectThreadBody = [
   "source.workspace",
   "source.session",
 ] as const;
+
+export const projectThreadStartBody = [...projectThreadBody, "model", "effort", "mode"] as const;
 
 export const creatureProjectRoutes = [
   { method: "GET", path: "/creatures/{slug}/projects", operationId: "listCreatureProjects" },

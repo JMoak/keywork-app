@@ -58,15 +58,20 @@ import type {
   MemoryNotes,
   MemoryQuestion,
   ModelReading,
+  ModeReading,
+  OfferedAnswer,
   PendingAsk,
   PermissionRule,
   PermissionsView,
+  PictureReading,
   PresetName,
   PresetReading,
   PromptInjection,
   PromptOutcome,
   PurgedTrash,
+  QuestionAnswers,
   QuestionChoice,
+  QuestionRefusal,
   QueueCancelReading,
   QueuedPrompt,
   QueueMoveReading,
@@ -112,6 +117,7 @@ import { type CreatureProjectsClient, creatureProjectClient } from "./creature-p
 import { type DeliveriesClient, deliveryRoutes } from "./deliveries.ts";
 import { type FeedItemsClient, feedItemRoutes } from "./feed-items.ts";
 import { type HonoursClient, honourRoutes } from "./honours.ts";
+import { type JobsClient, jobsRoutes } from "./jobs.ts";
 import { type ModelWaitsClient, modelWaitRoutes } from "./model-waits.ts";
 import { type NotificationsClient, notificationRoutes } from "./notifications.ts";
 import { type PromisesClient, promiseRoutes } from "./promises.ts";
@@ -158,6 +164,8 @@ export interface KeyworkClient {
   setModel(id: string, reference: string): Promise<ModelReading>;
   setThinking(id: string, on: boolean): Promise<ThinkingReading>;
   setEffort(id: string, level: EffortLevel | null): Promise<EffortReading>;
+  /** Puts a session in one of its agent program's own modes, from the next message on. */
+  setMode(id: string, mode: string): Promise<ModeReading>;
   compact(id: string, focus?: string): Promise<CompactReading>;
   undo(id: string): Promise<UndoReading>;
   redo(id: string): Promise<RedoReading>;
@@ -171,6 +179,8 @@ export interface KeyworkClient {
   flush(id: string): Promise<FlushReading>;
   forget(id: string, entryId: string, replacement?: string): Promise<ForgetReading>;
   spill(id: string, spillId: string, range?: FileRange): Promise<SpillReading>;
+  /** One picture a message of the session holds, by the id the message tells it under. */
+  picture(id: string, imageId: string): Promise<PictureReading>;
   applyPreset(name: PresetName, confirmed?: boolean): Promise<PresetReading>;
   asks(): Promise<readonly PendingAsk[]>;
   routineNeeds(): Promise<readonly RoutineNeed[]>;
@@ -181,6 +191,13 @@ export interface KeyworkClient {
     reason?: DenyReason,
     note?: string,
   ): Promise<AnswerOutcome>;
+  /** Sends an agent program the one of its own answers that was picked. */
+  answerWith(callId: string, picked: OfferedAnswer, note?: string): Promise<AnswerOutcome>;
+  /** Answers an ask that carries `questions`. A refused answer leaves it open. */
+  answerQuestions(
+    callId: string,
+    answers: QuestionAnswers,
+  ): Promise<Exclude<AnswerOutcome, AskRefusal> | QuestionRefusal>;
   permissions(): Promise<PermissionsView>;
   grantWorkspaceRule(rule: PermissionRule): Promise<GrantOutcome>;
   grantSessionRule(sessionId: string, rule: PermissionRule): Promise<GrantOutcome>;
@@ -246,7 +263,8 @@ export type ConsoleClient = KeyworkClient &
   NotificationsClient &
   PromisesClient &
   DeliveriesClient &
-  FeedItemsClient;
+  FeedItemsClient &
+  JobsClient;
 
 export interface ServerDocument {
   version: string;
@@ -339,6 +357,14 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
+  const answer = async (callId: string, said: Record<string, unknown>): Promise<AnswerOutcome> => {
+    const response = await request("POST", `/asks/${encodeURIComponent(callId)}`, said);
+    if (response.status === 404) return "missing";
+    if (response.status === 409) return "already-settled";
+    if (response.status === 400) return askRefusalOf(response);
+    await json(response);
+    return "settled";
+  };
   return {
     url,
     document: async () => documentOf(await json<OpenApiShape>(await request("GET", "/doc"))),
@@ -450,18 +476,23 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
       );
       return Array.isArray(listed.items) ? listed.items : [];
     },
-    answerAsk: async (callId, verdict, scope, reason, note) => {
-      const denied = verdict === "denied";
-      const said = note?.trim() ?? "";
-      const response = await request("POST", `/asks/${encodeURIComponent(callId)}`, {
+    answerAsk: async (callId, verdict, scope, reason, note) =>
+      answer(callId, {
         verdict,
         ...(scope !== undefined && { scope }),
-        ...(denied && reason !== undefined && { reason }),
-        ...(denied && said !== "" && { note: said.slice(0, maxDenialNote) }),
+        ...(verdict === "denied" && reason !== undefined && { reason }),
+        ...denialNote(verdict, note),
+      }),
+    answerWith: async (callId, { id, verdict }, note) =>
+      answer(callId, { verdict, choice: id, ...denialNote(verdict, note) }),
+    answerQuestions: async (callId, answers) => {
+      const response = await request("POST", `/asks/${encodeURIComponent(callId)}`, {
+        verdict: "granted",
+        answers,
       });
       if (response.status === 404) return "missing";
       if (response.status === 409) return "already-settled";
-      if (response.status === 400) return askRefusalOf(response);
+      if (response.status === 400) return questionRefusalOf(response);
       await json(response);
       return "settled";
     },
@@ -480,6 +511,7 @@ function clientOver(url: string, transport: Fetch, seams: ClientSeams): ConsoleC
     ...promiseRoutes(request),
     ...deliveryRoutes(request),
     ...feedItemRoutes(request),
+    ...jobsRoutes(request),
     events: (options = {}) =>
       resumingEvents(
         options,
@@ -501,6 +533,7 @@ type SessionVerbRoutes = Pick<
   | "setModel"
   | "setThinking"
   | "setEffort"
+  | "setMode"
   | "compact"
   | "undo"
   | "redo"
@@ -514,6 +547,7 @@ type SessionVerbRoutes = Pick<
   | "flush"
   | "forget"
   | "spill"
+  | "picture"
   | "applyPreset"
 >;
 
@@ -529,6 +563,12 @@ function sessionVerbRoutes(request: Request): SessionVerbRoutes {
     },
     setThinking: async (id, on) => answered(await verb(id, "thinking", { on })),
     setEffort: async (id, level) => answered(await verb(id, "effort", { level })),
+    setMode: async (id, mode) => {
+      const response = await verb(id, "mode", { mode });
+      return response.status === 422
+        ? { refused: "invalid", detail: await refusalDetail(response) }
+        : answered(response);
+    },
     compact: async (id, focus) =>
       answered(await verb(id, "compact", focus === undefined ? {} : { focus })),
     undo: async (id) => answered(await verb(id, "undo")),
@@ -570,6 +610,18 @@ function sessionVerbRoutes(request: Request): SessionVerbRoutes {
       if (response.status === 404) return spillGoneOrMissing(response);
       if (response.status === 415) return "binary";
       return json<SpillSlice>(response);
+    },
+    picture: async (id, imageId) => {
+      const response = await request(
+        "GET",
+        `/sessions/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`,
+      );
+      if (response.status === 404) return "missing";
+      if (!response.ok) throw new ServerRefusal(response.status, await refusalDetail(response));
+      return {
+        mediaType: response.headers.get("content-type") ?? "application/octet-stream",
+        bytes: new Uint8Array(await response.arrayBuffer()),
+      };
     },
     applyPreset: async (name, confirmed = false) => {
       const response = await request("POST", "/preset", {
@@ -743,11 +795,27 @@ const askRefusalKinds: ReadonlyMap<string, AskRefusal["refused"]> = new Map([
   ["this call has nothing a grant could remember; approve it once", "nothing-to-remember"],
 ]);
 
+function denialNote(verdict: AskVerdict, note: string | undefined): { note?: string } {
+  const said = verdict === "denied" ? (note?.trim() ?? "") : "";
+  return said === "" ? {} : { note: said.slice(0, maxDenialNote) };
+}
+
 async function askRefusalOf(response: Response): Promise<AskRefusal> {
   const detail = await refusalDetail(response);
   const refused = askRefusalKinds.get(detail);
   if (refused === undefined) throw new ServerRefusal(400, detail);
   return { refused, detail };
+}
+
+async function questionRefusalOf(response: Response): Promise<QuestionRefusal> {
+  const said = (await response.json().catch(() => undefined)) as
+    | { error?: unknown; question?: unknown }
+    | undefined;
+  return {
+    refused: "answers",
+    detail: typeof said?.error === "string" ? said.error : "the server refused these answers",
+    ...(typeof said?.question === "string" && { question: said.question }),
+  };
 }
 
 type GrantRoutes = Pick<

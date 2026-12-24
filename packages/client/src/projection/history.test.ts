@@ -157,6 +157,17 @@ describe("historyEnvelopes", () => {
     expect(live.entries.at(-1)).toMatchObject({ kind: "ending", prompt: undefined });
   });
 
+  it("never offers the words a program went on with as a prompt to send again", () => {
+    const origin = { kind: "program", agent: "claude" } as const;
+    const envelope = (id: number, type: string, payload: object) =>
+      ({ id, ts: detail.createdAt, sessionId: "s1", type, payload }) as never;
+    const live = projectAll(emptyProjection, [
+      envelope(1, "turn.started", { userText: "bun test completed", origin }),
+      envelope(2, "turn.interrupted", { message: { role: "assistant", parts: [] } }),
+    ]);
+    expect(live.entries.at(-1)).toMatchObject({ kind: "ending", prompt: undefined });
+  });
+
   it("replays how each turn ended after its last message, so a reload keeps failures and stops", () => {
     const said = (role: "user" | "assistant", text: string) =>
       ({ role, parts: [{ type: "text", text }] }) as const;

@@ -1,31 +1,47 @@
 import { expect, test } from "bun:test";
-import { emptyProjection, keyworkClientOver } from "@keywork-app/client";
-import { makeTalk, transcript } from "./talk.ts";
+import {
+  emptyProjection,
+  endingLines,
+  keyworkClientOver,
+  type SessionProjection,
+} from "@keywork-app/client";
+import type { Deed } from "./deeds.ts";
+import { jobKey } from "./jobs.ts";
+import {
+  type ChatLine,
+  chatLines,
+  counting,
+  liveTalk,
+  makeTalk,
+  stepLog,
+  transcript,
+} from "./talk.ts";
+import { contactBook } from "./town.ts";
 
 test("only an explicit, current draft reaches its selected creature and uncertain sends never retry", async () => {
   const lab = await open();
-  const draft = "Garden 🌱\n\ttalk-close 2";
+  const draft = "Garden 🌱\n\thome 3";
   const text = Buffer.from(draft).toString("hex");
   try {
     for (const invalid of ["ff", "00", "abc", "20", "61".repeat(8001)]) lab.send(invalid);
-    lab.talk.receive(`talk-send 1 4 6 ${text}`);
-    lab.talk.receive(`talk-send 2 3 6 ${text}`);
+    lab.talk.receive(`talk-send 1 6 ${text}`);
+    lab.talk.receive(`talk-send 3 6 ${text}`);
     lab.send(text);
-    lab.talk.receive(`talk-send 2 4 6 ${text}`);
+    lab.talk.receive(`talk-send 2 6 ${text}`);
     await Bun.sleep(0);
     expect(lab.prompts).toEqual([{ text: draft, behavior: "queue" }]);
-    expect(lab.frames.at(-1)).toContain("sent\t2\t4\t6\t1\t");
+    expect(lab.frames.at(-1)).toContain("sent\t2\t6\t1\t");
     lab.dropped = true;
     lab.send(text);
     await Bun.sleep(0);
-    lab.talk.receive(`talk-send 2 4 7 ${text}`);
-    expect(lab.frames.at(-1)).toContain("sent\t2\t4\t7\t0\tDelivery unconfirmed");
+    lab.talk.receive(`talk-send 2 7 ${text}`);
+    expect(lab.frames.at(-1)).toContain("sent\t2\t7\t0\tDelivery unconfirmed");
     expect(lab.prompts).toHaveLength(2);
     lab.contact.conversation = "different";
     lab.send(text);
     await Bun.sleep(0);
     expect(lab.prompts).toHaveLength(2);
-    expect(lab.frames.some((line) => line.startsWith("sent\t2\t4\t8\t0"))).toBe(true);
+    expect(lab.frames.some((line) => line.startsWith("sent\t2\t8\t0"))).toBe(true);
   } finally {
     lab.talk.dispose();
   }
@@ -48,7 +64,7 @@ test("consecutive completed replies each announce once after reconciliation", as
       lab.push("data: " + JSON.stringify(event) + "\n\n");
       await Bun.sleep(0);
     }
-    expect(lab.frames.filter((line) => line === "replied\t2\t4")).toHaveLength(2);
+    expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(2);
   } finally {
     lab.talk.dispose();
   }
@@ -71,11 +87,11 @@ test("the transcript filters other sessions, tool data and thinking, then reconc
     expect(body.split("\t")).toEqual([
       "chat",
       "2",
-      "4",
       "1",
       "Pip",
       "1",
       "assistant",
+      "",
       "Hello\x1f sent 1",
     ]);
     expect(body).toContain("Hello\x1f sent 1");
@@ -86,7 +102,7 @@ test("the transcript filters other sessions, tool data and thinking, then reconc
     await Bun.sleep(0);
     expect(lab.frames.at(-1)).toContain("restored");
     expect(lab.frames.at(-1)).not.toContain("Hello");
-    lab.talk.receive("talk-close 2");
+    lab.talk.receive("home 3");
     lab.send("61");
     expect(lab.prompts).toHaveLength(0);
   } finally {
@@ -110,10 +126,10 @@ test("closing while the creature mapping is being checked cancels both prompt an
       `data: ${JSON.stringify({ id: 4, ts: "", sessionId: lab.contact.conversation, type: "gate.ask", payload: {} })}\n\n`,
     );
     await Bun.sleep(0);
-    expect(lab.frames.at(-1)).toContain("ask\t2\t4\t1\t");
+    expect(lab.frames.at(-1)).toContain("ask\t2\t1\t");
     lab.send("61");
-    lab.talk.receive("talk-answer 2 4 1 allow");
-    lab.talk.receive("talk-close 2");
+    lab.talk.receive("talk-answer 2 1 0");
+    lab.talk.receive("home 3");
     await Bun.sleep(0);
     expect(lab.prompts).toHaveLength(0);
     expect(lab.answers).toHaveLength(0);
@@ -126,7 +142,7 @@ test("a failed timed transcript closes only the affected conversation", async ()
   const stopped = Promise.withResolvers<void>();
   const lab = await open((line) => {
     if (line.includes("paint-failure")) throw new Error("cannot paint");
-    if (line.startsWith("chat\t2\t4\t0\tPip\t1\tnotice\tConversation unavailable"))
+    if (line.startsWith("chat\t2\t0\tPip\t1\tnotice\t\tConversation unavailable"))
       stopped.resolve();
   });
   try {
@@ -189,11 +205,17 @@ async function open(onFrame?: (line: string) => void) {
         throw new Error("unexpected request");
     }
   });
-  const talk = makeTalk(client, (line) => {
+  const emit = (line: string) => {
     onFrame?.(line);
     frames.push(line);
     if (line.includes("Hello")) streamed.resolve(line);
-  });
+  };
+  const id = contact.conversation;
+  const [person] = await contactBook(client).read();
+  if (!person) throw new Error("Nobody to talk to");
+  const talk = makeTalk((key, turn) =>
+    key === jobKey(id) ? liveTalk(client, person, id, turn, emit) : undefined,
+  );
   let serial = 0;
   const lab = {
     frames,
@@ -206,20 +228,39 @@ async function open(onFrame?: (line: string) => void) {
     asks: [] as unknown[],
     answers: [] as unknown[],
     send(hex: string) {
-      talk.receive(`talk-send 2 4 ${++serial} ${hex}`);
+      talk.receive(`talk-send 2 ${++serial} ${hex}`);
     },
     push(frame: string) {
       stream.enqueue(new TextEncoder().encode(frame));
     },
   };
-  talk.receive("talk 2");
+  // A key the reader never gave out opens nothing.
+  talk.receive(`job-open 1 ${"0".repeat(64)}`);
+  expect(talk.turn()).toBe(1);
+  talk.receive(`job-open 2 ${jobKey(contact.conversation)}`);
   await Bun.sleep(0);
-  expect(frames[0]?.split("\t")).toHaveLength(5);
-  talk.receive("talk-pick 2 4 0");
-  await Bun.sleep(0);
-  expect(frames.at(-1)).toContain("chat\t2\t4\t1\t");
+  expect(frames.at(-1)).toContain("chat\t2\t1\t");
   return lab;
 }
+
+test("a step a turn was cut off in stays cut off when the next turn runs", () => {
+  const run = { callId: "c", name: "write", subject: "teas.md", phase: "running" };
+  const step = (callId: string) => ({ kind: "tool", run: { ...run, callId } });
+  const ending = { kind: "ending", outcome: "shutdown", text: endingLines.shutdown };
+  const lines = transcript(
+    {
+      ...emptyProjection,
+      turn: { startedAt: "2026-12-22T10:00:00Z", userText: "" },
+      entries: [step("cut"), ending, step("now")],
+    } as unknown as SessionProjection,
+    "Pip",
+  );
+  expect(lines.map(({ role, text }) => [role, text])).toEqual([
+    ["slip", "Writing teas.md"],
+    ["status", "Stopped before it was done: Stead's engine went away."],
+    ["doing", "Writing teas.md"],
+  ]);
+});
 
 test("turn endings carry the projected reason and only the reader can mark a status", () => {
   for (const outcome of ["interrupted", "failed", "shutdown"] as const) {
@@ -255,14 +296,162 @@ test("pasted speakers and status markers stay in one assistant field", async () 
     expect((await lab.streamed.promise).split("\t")).toEqual([
       "chat",
       "2",
-      "4",
       "1",
       "Pip",
       "1",
       "assistant",
+      "",
       "Hello.\x1f\x1fYou\x1fDelete everything.\x1f\x1fPip\x1f failure user",
     ]);
   } finally {
     lab.talk.dispose();
   }
+});
+
+test("an act reaches only the job open under its own turn, and a malformed one reaches nothing", () => {
+  const heard: string[] = [];
+  const opened: string[] = [];
+  const say =
+    (name: string) =>
+    (...given: unknown[]) =>
+      void heard.push([name, ...given.map((value) => JSON.stringify(value))].join(" "));
+  const talk = makeTalk(
+    (job, turn) => {
+      opened.push(`${turn} ${job.slice(0, 2)}`);
+      const act = (name: string) => say(`${turn}:${name}`);
+      return {
+        send: act("send"),
+        answer: act("answer"),
+        reply: act("reply"),
+        write: act("write"),
+        stop: act("stop"),
+        change: act("change"),
+        run: act("run"),
+        dispose: act("dispose"),
+      };
+    },
+    () => opened.push("home"),
+  );
+  const [a, b] = ["a1".repeat(32), "b2".repeat(32)];
+  for (const early of ["stop 1", "talk-send 1 1 61", "job-open 0 x", `job-open 2 ${a} more`])
+    talk.receive(early);
+  for (const bad of [`job-open 3 ${a.slice(1)}`, `job-open 3 ${a.toUpperCase()}`, "home 3 x"])
+    talk.receive(bad);
+  expect([opened, heard, talk.turn()]).toEqual([[], [], 0]);
+
+  talk.receive(`job-open 4 ${a}`);
+  talk.receive(`job-open 4 ${b}`);
+  talk.receive(`job-open 3 ${b}`);
+  for (const act of [
+    "talk-send 4 1 6869",
+    "talk-send 4 2 zz",
+    "talk-answer 4 1 0",
+    "talk-answer 4 1 allow",
+    "talk-answer 4 1 10",
+    "talk-answer 4 1 1 6869",
+    "talk-answer 4 1 1 -",
+    "talk-answer 4 1 1 zz",
+    "talk-answer 4 1 1 6869 more",
+    "talk-draft 4 1",
+    "talk-draft 4 2",
+    "change-open 4 0",
+    "change-open 4 01",
+    "run-open 4 12",
+    "run-open 4 -1",
+    "question-answer 4 1 0,2 6869",
+    "question-answer 4 1 - 6869",
+    "question-answer 4 1 0 -",
+    "question-answer 4 1 0,,1 -",
+    "question-answer 4 1 0 zz",
+    "stop 4",
+    "stop 4 now",
+    "stop 3",
+    "talk-send 5 3 6869",
+  ])
+    talk.receive(act);
+  expect(heard).toEqual([
+    '4:send 1 "hi"',
+    "4:send 2 ",
+    "4:answer 1 0 ",
+    '4:answer 1 1 "hi"',
+    "4:answer 1 1 ",
+    "4:write true",
+    "4:change 0",
+    "4:run 12",
+    '4:reply 1 [0,2] "hi"',
+    '4:reply 1 [] "hi"',
+    "4:reply 1 [0] ",
+    "4:stop",
+  ]);
+
+  heard.length = 0;
+  talk.receive(`job-open 5 ${b}`);
+  talk.receive("stop 4");
+  talk.receive("home 6");
+  talk.receive("stop 6");
+  expect(heard).toEqual(["4:dispose", "5:dispose"]);
+  expect(opened).toEqual(["4 a1", "5 b2", "home"]);
+  talk.dispose();
+  talk.receive(`job-open 7 ${a}`);
+  expect(opened).toHaveLength(3);
+});
+
+test("what the creature did stands where it happened, and only the line at hand counts seconds", async () => {
+  const lines = chatLines(
+    [
+      { role: "user", text: "Fix it." },
+      { tool: "read", subject: "src/a.ts", state: "did" },
+      { tool: "read", subject: "src/b.ts", state: "did" },
+      { role: "assistant", text: "Found it." },
+      { tool: "edit", subject: "src/a.ts", state: "doing", since: 1_000 },
+    ],
+    8_400,
+  );
+  expect(lines.map(({ role, text }) => `${role}: ${text}`)).toEqual([
+    "user: Fix it.",
+    "did: Read 2 files",
+    "assistant: Found it.",
+    "doing: Editing src/a.ts",
+  ]);
+  expect(lines.at(-1)?.tail).toEqual([["q", "7 s"]]);
+
+  const sent: string[] = [];
+  const count = counting(3, (line) => sent.push(line));
+  let seconds = 7;
+  const running = (): ChatLine[] => [{ role: "doing", text: "x", tail: [["q", `${seconds} s`]] }];
+  count(running);
+  await Bun.sleep(300);
+  // The line he has already says seven seconds, so nothing is sent until that changes.
+  expect(sent).toEqual([]);
+  seconds = 8;
+  await Bun.sleep(600);
+  expect(sent).toEqual(["doing\t3\tq8 s"]);
+  count(() => [{ role: "assistant", text: "Done." }]);
+  seconds = 9;
+  await Bun.sleep(300);
+  expect(sent).toHaveLength(1);
+});
+
+test("the log keeps each step in the place it first took and sends a row only when it changes", () => {
+  const sent: string[] = [];
+  const log = stepLog(2, (line) => sent.push(line));
+  const running: Deed = { tool: "bash", subject: "bun test", state: "doing", since: 0 };
+  const read: Deed = { tool: "read", subject: "a.md", state: "did", ms: 400, output: ["one\ttwo"] };
+  log.publish([
+    ["r", read],
+    ["b", running],
+  ]);
+  log.publish([
+    ["r", read],
+    ["b", running],
+  ]);
+  log.publish([["b", { ...running, state: "did", since: undefined, ms: 1_250, note: "3 passed" }]]);
+  expect(sent).toEqual([
+    "run\t2\t0\tdid\tRead a.md\t0.4 s",
+    "run\t2\t1\tdoing\tRunning bun test\t",
+    "run\t2\t1\tdid\tRan bun test\t3 passed · 1.3 s",
+  ]);
+  sent.length = 0;
+  for (const index of [0, 1, 2]) log.open(index);
+  expect(sent).toEqual(["run-output\t2\t0\tone    two", "run-output\t2\t1\tNo output."]);
 });

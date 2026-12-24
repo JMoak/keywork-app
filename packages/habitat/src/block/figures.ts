@@ -9,7 +9,8 @@ import {
   figureNames,
   front,
 } from "./figure-art.ts";
-import { figureFixed, figureTurns } from "./figure-turns.ts";
+import { turnLegend } from "./figure-legend.ts";
+import { figureTurns } from "./figure-turns.ts";
 import type { Part, Sprite } from "./model.ts";
 import { poseSprite } from "./poses.ts";
 import type { ToolTier } from "./scene.ts";
@@ -186,33 +187,13 @@ function worn(sprite: Sprite, { figure, medal }: Critter, aspect: number): Sprit
   };
 }
 
-const figureLegend: Readonly<Record<string, string>> = {
-  o: "coat.o",
-  e: "coat.o",
-  d: "coat.d",
-  m: "coat.m",
-  b: "coat.b",
-  l: "coat.l",
-  h: "coat.h",
-  w: "coat.w",
-  k: "wood",
-  c: "slateDk",
-  a: "lamp",
-  g: "leafHi",
-};
-
 const memo = textureMemo(2048);
 
 function artOf(figure: FigureArt, aspect: number): IndexedTexture {
   const rows = figure.turns[aspect % aspects.length] ?? figure.rows;
-  return memo(`figure|${figure.name}|${aspect}`, () => {
-    const legend = { ...figureLegend };
-    for (const role of Object.keys(figureFixed)) {
-      const [, name, glyph] = role.split(".");
-      if (name === figure.name && glyph) legend[glyph] = role;
-    }
-    return textureFromRows(rows, legend);
-  });
+  return memo(`figure|${figure.name}|${aspect}`, () =>
+    textureFromRows(rows, turnLegend(figure.name)),
+  );
 }
 
 interface Frame {
@@ -394,12 +375,14 @@ function glyph(
   aspect: number,
 ): Sprite {
   const art = artOf(figure, aspect);
-  const top = 1 - art.height - (figure.hover + 9) * figureDensity;
+  // The asking mark stands on a plate one cell wider all round.
+  const pad = doing === "porch" ? 1 : 0;
+  const top = 1 - art.height - (figure.hover + 9) * figureDensity - 2 * pad;
   const frames = [0, 1, 2].map((lift) =>
     memo(`glyph|${doing}|${lift}`, () =>
-      paintTexture(10, 14, (brush) => {
+      paintTexture(10 + 4 * pad, 14 + 4 * pad, (brush) => {
         const put = (x: number, y: number, role: string): void =>
-          brush.rect((x + 2) * 2, (y + 2 - lift) * 2, 2, 2, role);
+          brush.rect((x + 2 + pad) * 2, (y + 2 + pad - lift) * 2, 2, 2, role);
         const marks =
           doing === "porch"
             ? [
@@ -428,7 +411,14 @@ function glyph(
                 [-2, 4],
                 [2, 4],
               ];
-        for (const [x = 0, y = 0] of marks) put(x, y, doing === "porch" ? "accent" : "err");
+        if (pad) {
+          const marked = new Set(marks.map(([x = 0, y = 0]) => `${x},${y}`));
+          for (const [x = 0, y = 0] of marks)
+            for (let dy = -1; dy <= 1; dy++)
+              for (let dx = -1; dx <= 1; dx++)
+                if (!marked.has(`${x + dx},${y + dy}`)) put(x + dx, y + dy, "asksPlate");
+        }
+        for (const [x = 0, y = 0] of marks) put(x, y, doing === "porch" ? "asks" : "err");
       }),
     ),
   );
@@ -439,7 +429,7 @@ function glyph(
     y: 0,
     z: 0,
     frames,
-    left: -5,
+    left: -5 - 2 * pad,
     top,
     sequence: Array.from({ length: cycleOf(order) }, (_, tick) => liftAt(tick + cycleOf(order))),
     phase: 0,

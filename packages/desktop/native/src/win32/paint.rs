@@ -4,48 +4,15 @@ use std::collections::HashMap;
 
 pub(super) const ART: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/habitat.bin"));
 pub(super) type Color = u32;
-pub(super) const PALETTE_BYTES: usize = 13 * 3;
-#[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub bg: Color,
-    pub lift: Color,
-    pub text: Color,
-    pub muted: Color,
-    pub border: Color,
-    pub violet: Color,
-    pub rose: Color,
-    pub amber: Color,
-    pub gold: Color,
-    pub deep: Color,
-    pub white: Color,
-    pub blue: Color,
-}
+pub(super) const PALETTE_BYTES: usize = 14 * 3;
+/// A colour of the art built beside the reader: the plate's dark stands at 11 of the first
+/// palette, the coats after both.
 const fn swatch(start: usize, index: usize) -> Color {
     let i = start + index * 3;
     u32::from_le_bytes([ART[i], ART[i + 1], ART[i + 2], 0])
 }
-const fn palette(start: usize) -> Palette {
-    Palette {
-        bg: swatch(start, 0),
-        lift: swatch(start, 2),
-        text: swatch(start, 3),
-        muted: swatch(start, 4),
-        border: swatch(start, 5),
-        violet: swatch(start, 6),
-        rose: swatch(start, 8),
-        amber: swatch(start, 9),
-        gold: swatch(start, 10),
-        deep: swatch(start, 11),
-        white: swatch(start, 1),
-        blue: swatch(start, 12),
-    }
-}
-const NIGHT: Palette = palette(0);
-const DAY: Palette = palette(PALETTE_BYTES);
 thread_local! {
     static DAYLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static DAY_SKY: std::cell::Cell<Color> = const { std::cell::Cell::new(DAY.bg) };
-    static NIGHT_SKY: std::cell::Cell<Color> = const { std::cell::Cell::new(NIGHT.bg) };
 }
 const WINDOW: i32 = 5;
 const WINDOW_TEXT: i32 = 8;
@@ -75,37 +42,381 @@ fn system_pair(selected: bool, button: bool, disabled: bool, link: bool) -> (i32
     }
 }
 
-fn system_palette(selected: bool, button: bool, disabled: bool, link: bool) -> Palette {
-    let (background, foreground) = system_pair(selected, button, disabled, link);
-    let bg = unsafe { GetSysColor(background) };
-    let ink = unsafe { GetSysColor(foreground) };
-    Palette {
-        bg,
-        lift: bg,
-        text: ink,
-        muted: ink,
-        border: ink,
-        violet: ink,
-        rose: ink,
-        amber: ink,
-        gold: ink,
-        deep: bg,
-        white: ink,
-        blue: ink,
+/// The window's surfaces and inks, one set by night and one by day.
+#[derive(Clone, Copy)]
+pub(super) struct Kit {
+    /// The window's ground, the side panel, a raised face, the chosen row and a sunken well.
+    pub ground: Color,
+    pub panel: Color,
+    pub raise: Color,
+    pub on: Color,
+    pub well: Color,
+    pub rule: Color,
+    pub edge: Color,
+    pub edge_hi: Color,
+    /// The strongest ink, then running words, controls, labels, his by-line, hints and the rest.
+    pub ink: Color,
+    pub prose: Color,
+    pub glyph: Color,
+    pub label: Color,
+    pub says: Color,
+    pub hint: Color,
+    pub quiet: Color,
+    pub code: Color,
+    pub number: Color,
+    pub done: Color,
+    pub work: Color,
+    pub cut: Color,
+    pub amber: Color,
+    pub amber_ground: Color,
+    pub added: Color,
+    pub added_number: Color,
+    pub removed: Color,
+    pub removed_number: Color,
+    pub full: Color,
+    pub empty: Color,
+    pub caption: Color,
+    pub close: Color,
+    pub close_ink: Color,
+    pub mark: Color,
+    pub champagne: Color,
+    pub champagne_ink: Color,
+    pub champagne_shade: Color,
+}
+
+const fn rgb(hex: u32) -> Color {
+    ((hex & 0xff) << 16) | (hex & 0xff00) | (hex >> 16)
+}
+
+const NIGHT_KIT: Kit = Kit {
+    ground: rgb(0x191b30),
+    panel: rgb(0x1d2036),
+    raise: rgb(0x1f2236),
+    on: rgb(0x262a43),
+    well: rgb(0x151727),
+    rule: rgb(0x2c3150),
+    edge: rgb(0x4d5477),
+    edge_hi: rgb(0x6c749d),
+    ink: rgb(0xffffff),
+    prose: rgb(0xe9ebf2),
+    glyph: rgb(0xc0caf5),
+    label: rgb(0xa2abd7),
+    says: rgb(0xa4accd),
+    hint: rgb(0x8890b3),
+    quiet: rgb(0x7780a8),
+    code: rgb(0xb9c1e6),
+    number: rgb(0x565f89),
+    done: rgb(0x9ece6a),
+    work: rgb(0x7aa2f7),
+    cut: rgb(0xf7768e),
+    amber: rgb(0xe0af68),
+    amber_ground: rgb(0x25242d),
+    added: rgb(0x1f2f33),
+    added_number: rgb(0x73a06a),
+    removed: rgb(0x332436),
+    removed_number: rgb(0xb0627a),
+    full: rgb(0x8d97c9),
+    empty: rgb(0x343a57),
+    caption: rgb(0x8a90b5),
+    close: rgb(0xc93f52),
+    close_ink: rgb(0xffffff),
+    mark: rgb(0xf3dfae),
+    champagne: rgb(0xdac8a0),
+    champagne_ink: rgb(0x2b2542),
+    champagne_shade: rgb(0xb79f6d),
+};
+
+/// The day column: the theme's own daylight colours on the one pale ground, each text ink dark
+/// enough to read at its size.
+const DAY_KIT: Kit = Kit {
+    ground: rgb(0xe9ebf3),
+    panel: rgb(0xf1f2f8),
+    raise: rgb(0xf4f5fa),
+    on: rgb(0xdbdfec),
+    well: rgb(0xdfe2ec),
+    rule: rgb(0xc7cbdc),
+    edge: rgb(0x8890b4),
+    edge_hi: rgb(0x6a7298),
+    ink: rgb(0x1b2040),
+    prose: rgb(0x2b3150),
+    glyph: rgb(0x3b4468),
+    label: rgb(0x404768),
+    says: rgb(0x4a5276),
+    hint: rgb(0x5c6488),
+    quiet: rgb(0x5c6488),
+    code: rgb(0x2f3758),
+    number: rgb(0x737b99),
+    done: rgb(0x3b6a26),
+    work: rgb(0x2b5bcf),
+    cut: rgb(0xbf1e4b),
+    amber: rgb(0x8c5a00),
+    amber_ground: rgb(0xf3ead9),
+    added: rgb(0xd9e8d8),
+    added_number: rgb(0x3b6a26),
+    removed: rgb(0xf3dbe2),
+    removed_number: rgb(0xa3173f),
+    full: rgb(0x565e80),
+    empty: rgb(0xc2c7d8),
+    caption: rgb(0x4a5276),
+    close: rgb(0xc93f52),
+    close_ink: rgb(0xffffff),
+    mark: rgb(0x7a5a16),
+    champagne: rgb(0xdac8a0),
+    champagne_ink: rgb(0x2b2542),
+    champagne_shade: rgb(0xb79f6d),
+};
+
+pub(super) fn kit() -> Kit {
+    if HIGH.get() {
+        let [bg, text] = {
+            let (ground, ink) = system_pair(false, false, false, false);
+            [ground, ink].map(|index| unsafe { GetSysColor(index) })
+        };
+        return Kit {
+            ground: bg,
+            panel: bg,
+            raise: bg,
+            on: bg,
+            well: bg,
+            rule: text,
+            edge: text,
+            edge_hi: text,
+            ink: text,
+            prose: text,
+            glyph: text,
+            label: text,
+            says: text,
+            hint: text,
+            quiet: text,
+            code: text,
+            number: text,
+            done: text,
+            work: text,
+            cut: text,
+            amber: text,
+            amber_ground: bg,
+            added: bg,
+            added_number: text,
+            removed: bg,
+            removed_number: text,
+            full: text,
+            empty: bg,
+            caption: text,
+            close: bg,
+            close_ink: text,
+            mark: text,
+            champagne: bg,
+            champagne_ink: text,
+            champagne_shade: bg,
+        };
+    }
+    if DAYLIGHT.get() { DAY_KIT } else { NIGHT_KIT }
+}
+
+/// The kit for a row that is chosen in high contrast, where only the system's own pair will do.
+pub(super) fn chosen_kit() -> Kit {
+    let mut k = kit();
+    if HIGH.get() {
+        let (ground, text) = system_pair(true, false, false, false);
+        let [ground, text] = [ground, text].map(|index| unsafe { GetSysColor(index) });
+        for ink in [
+            &mut k.ink,
+            &mut k.prose,
+            &mut k.glyph,
+            &mut k.label,
+            &mut k.quiet,
+            &mut k.done,
+            &mut k.work,
+            &mut k.cut,
+            &mut k.amber,
+            &mut k.code,
+            &mut k.number,
+        ] {
+            *ink = text;
+        }
+        k.on = ground;
+    }
+    k
+}
+
+/// One type for each part a word plays: its size in tenths of a logical pixel, and its face.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Face(pub i32, pub i32);
+/// The title bar's own words, in the system's face.
+pub(super) const CAPTION: Face = Face(125, SYSTEM);
+/// The smallest words: gauges, group headings, a row's second line and key caps.
+pub(super) const SMALL: Face = Face(110, 500);
+pub(super) const SMALL_NAME: Face = Face(110, 600);
+pub(super) const KEY: Face = Face(110, MONO);
+/// Signs, and the head's project and branch.
+pub(super) const WHERE: Face = Face(115, 500);
+/// What a button says, and what a picker, a tab or a heading says.
+pub(super) const BUTTON_WORDS: Face = Face(120, 600);
+pub(super) const PICK_WORDS: Face = Face(120, 500);
+/// What he types to find, and notes.
+pub(super) const FIELD: Face = Face(120, MONO);
+/// Work: files, code and what was done.
+pub(super) const WORK: Face = Face(125, MONO);
+pub(super) const ROW_TITLE: Face = Face(135, BOOK);
+pub(super) const HEAD_TITLE: Face = Face(160, BOOK_HEAVY);
+pub(super) const CARD_WORDS: Face = Face(150, BOOK);
+const CARD_WORDS_SMALL: Face = Face(135, BOOK);
+pub(super) const CARD_NAME: Face = Face(130, 600);
+/// A word of code in prose.
+pub(super) const CODE: Face = Face(130, MONO);
+/// The conversation, and what he writes in it.
+pub(super) const PROSE: Face = Face(155, BOOK);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Align {
+    Left,
+    Centre,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// The act a card of ours is there for, beside its way out: the kit's box lit, its edge and
+    /// its words at their strongest. Never the champagne, which is Send's alone, and never on a
+    /// program's request, whose answers all weigh the same.
+    Main,
+    Secondary,
+    Quiet,
+}
+
+/// How a control stands under his hand.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Press {
+    pub hot: bool,
+    pub pressed: bool,
+    pub disabled: bool,
+    pub focused: bool,
+}
+
+pub(super) const BUTTON_HEIGHT: i32 = 26;
+const BUTTON_PAD: i32 = 10;
+const QUIET_PAD: i32 = 6;
+pub(super) const KEY_CAP: [i32; 2] = [15, 16];
+const KEY_GAP: i32 = 7;
+
+/// Try again: the F5 refresh offered beside a failure, with its key cap.
+pub(super) const RETRY: (&str, &str) = ("Try again", "F5");
+pub(super) const BACK: (&str, &str) = ("Back", "Esc");
+
+pub(super) fn cap_width(c: &Canvas, key: &str) -> i32 {
+    (c.width(key, KEY) + 2 * c.px(3) + 2 * c.px(1)).max(c.px(KEY_CAP[0]))
+}
+
+/// Width of a kit button in device pixels: label, optional key cap, padding.
+pub(super) fn button_width(c: &Canvas, label: &str, key: &str, role: Role) -> i32 {
+    let pad = if role == Role::Quiet {
+        QUIET_PAD
+    } else {
+        BUTTON_PAD
+    };
+    let cap = if key.is_empty() {
+        0
+    } else {
+        cap_width(c, key) + c.px(KEY_GAP)
+    };
+    let edges = 2 * c.px(1);
+    c.width(label, BUTTON_WORDS) + cap + 2 * c.px(pad) + edges
+}
+
+/// The face of a card's main act: lit as another button is under the hand, with the edge a
+/// control's own glyph has; under the hand, brighter still.
+fn main_face(k: &Kit, hot: bool) -> (Color, Color) {
+    if hot {
+        (mix(k.on, k.glyph, 22), k.ink)
+    } else {
+        (k.on, k.glyph)
     }
 }
 
-pub(super) fn colors() -> Palette {
-    if HIGH.get() {
-        return system_palette(false, false, false, false);
-    }
-    if DAYLIGHT.get() {
-        DAY
+/// A key as its cap shows it.
+pub(super) fn key_cap(c: &Canvas, x: i32, y: i32, key: &str, ground: Color, ink: Color) -> i32 {
+    let area = [x, y, cap_width(c, key), c.px(KEY_CAP[1])];
+    c.boxed(area, ground, mix(ground, kit().glyph, 60));
+    c.write(area, key, KEY, ink, Align::Centre);
+    area[2]
+}
+
+/// One kit button: boxed or quiet label, an optional key cap before the label. The box is as
+/// tall as `area` allows up to its own height, and as wide as its words unless it fills.
+pub(super) fn kit_button(
+    c: &Canvas,
+    area: [i32; 4],
+    label: &str,
+    key: &str,
+    role: Role,
+    align: Align,
+    state: Press,
+) {
+    let k = kit();
+    let [x, y, w, h] = area;
+    let height = c.px(BUTTON_HEIGHT).min(h);
+    let width = button_width(c, label, key, role).min(w);
+    let left = match align {
+        Align::Left => x,
+        Align::Right => x + w - width,
+        Align::Centre => x + (w - width) / 2,
+    };
+    let top = y + (h - height) / 2;
+    let face = [left, top, width, height];
+    let ink = if state.disabled {
+        k.quiet
+    } else if state.pressed {
+        k.label
+    } else if state.hot || state.focused || role == Role::Main {
+        k.ink
+    } else if role == Role::Quiet {
+        k.label
     } else {
-        Palette {
-            bg: NIGHT_SKY.get(),
-            ..NIGHT
-        }
+        k.glyph
+    };
+    let mut ground = None;
+    if role != Role::Quiet || state.hot && HIGH.get() {
+        let (fill, edge) = if state.disabled {
+            (k.raise, k.rule)
+        } else if state.pressed {
+            (k.well, k.edge_hi)
+        } else if role == Role::Main {
+            main_face(&k, state.hot)
+        } else if state.hot {
+            (k.on, k.edge_hi)
+        } else {
+            (k.raise, k.edge)
+        };
+        c.boxed(face, fill, edge);
+        ground = Some(fill);
+    } else if state.hot && !state.disabled {
+        let fill = if state.pressed { k.well } else { k.on };
+        c.boxed(face, fill, fill);
+        ground = Some(fill);
+    }
+    let words = c.width(label, BUTTON_WORDS);
+    let cap = if key.is_empty() {
+        0
+    } else {
+        cap_width(c, key) + c.px(KEY_GAP)
+    };
+    // The words stand in the box's middle, so answers that share a width share a look.
+    let mut text_x = left + ((width - words - cap) / 2).max(c.px(4));
+    if cap > 0 {
+        let cap_y = top + (height - c.px(KEY_CAP[1])) / 2;
+        key_cap(c, text_x, cap_y, key, ground.unwrap_or(k.ground), ink);
+        text_x += cap;
+    }
+    c.write(
+        [text_x, top, left + width - c.px(4) - text_x, height],
+        label,
+        BUTTON_WORDS,
+        ink,
+        Align::Left,
+    );
+    if state.focused {
+        let u = c.px(2);
+        c.focus([left - u, top - u, width + 2 * u, height + 2 * u]);
     }
 }
 
@@ -113,9 +424,17 @@ pub(super) const COAT_BYTES: usize = 5 * 2 * 8 * 8 * 3;
 thread_local! {static KIT: std::cell::Cell<usize> = const{std::cell::Cell::new(0)};}
 pub(super) fn coat(id: usize) -> Color {
     if id / 8 >= scene::skin_count() {
-        return colors().text;
+        return kit().prose;
     }
     shade(id, 7)
+}
+/// The dark plate under a creature's name over the town, the same by night and by day.
+pub(super) fn plate() -> Color {
+    if HIGH.get() {
+        kit().ground
+    } else {
+        swatch(0, 11)
+    }
 }
 pub(super) fn coat_on_sky(id: usize) -> Color {
     pigment(id, 7, false)
@@ -125,11 +444,7 @@ pub(super) fn shade(id: usize, slot: usize) -> Color {
 }
 fn pigment(id: usize, slot: usize, day: bool) -> Color {
     if HIGH.get() {
-        return if slot == 0 {
-            colors().bg
-        } else {
-            colors().text
-        };
+        return if slot == 0 { kit().ground } else { kit().ink };
     }
     let group = (KIT.get() * 2 + usize::from(day)) * 8 + id % 8;
     swatch(2 * PALETTE_BYTES, group * 8 + slot)
@@ -178,6 +493,16 @@ unsafe extern "system" {
         pitch: u32,
         name: *const u16,
     ) -> Handle;
+    fn ExtTextOutW(
+        dc: Handle,
+        x: i32,
+        y: i32,
+        options: u32,
+        area: *const Rect,
+        text: *const u16,
+        count: u32,
+        steps: *const i32,
+    ) -> i32;
     fn GetTextExtentExPointW(
         dc: Handle,
         text: *const u16,
@@ -188,6 +513,8 @@ unsafe extern "system" {
         size: *mut [i32; 2],
     ) -> i32;
     fn GetStockObject(index: i32) -> Handle;
+    pub(super) fn GetPixel(dc: Handle, x: i32, y: i32) -> u32;
+    pub(super) fn SetPixelV(dc: Handle, x: i32, y: i32, color: u32) -> i32;
     fn SetDCBrushColor(dc: Handle, c: u32) -> u32;
     fn SetTextColor(dc: Handle, c: u32) -> u32;
     fn SetBkColor(dc: Handle, c: u32) -> u32;
@@ -195,6 +522,9 @@ unsafe extern "system" {
     fn SelectObject(dc: Handle, object: Handle) -> Handle;
     fn DeleteObject(object: Handle) -> i32;
     fn IntersectClipRect(dc: Handle, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+    fn SetViewportOrgEx(dc: Handle, x: i32, y: i32, before: *mut [i32; 2]) -> i32;
+    fn OffsetViewportOrgEx(dc: Handle, x: i32, y: i32, before: *mut [i32; 2]) -> i32;
+    fn GetClipBox(dc: Handle, rect: *mut Rect) -> i32;
     fn SaveDC(dc: Handle) -> i32;
     fn RestoreDC(dc: Handle, level: i32) -> i32;
     fn CreateCompatibleDC(dc: Handle) -> Handle;
@@ -218,6 +548,19 @@ unsafe extern "system" {
         rop: u32,
     ) -> i32;
     fn DeleteDC(dc: Handle) -> i32;
+    fn GdiTransparentBlt(
+        dc: Handle,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        from: Handle,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        clear: u32,
+    ) -> i32;
 }
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -230,10 +573,17 @@ unsafe extern "system" {
         and_bits: *const u8,
         xor_bits: *const u8,
     ) -> Handle;
-    fn DestroyIcon(icon: Handle) -> i32;
+    fn GetSystemMetrics(metric: i32) -> i32;
+    fn LoadImageW(
+        module: Handle,
+        name: usize,
+        kind: u32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> Handle;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
     fn FillRect(dc: Handle, r: *const Rect, brush: Handle) -> i32;
-    fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
     fn GetDlgCtrlID(w: Handle) -> i32;
     fn SystemParametersInfoW(action: u32, size: u32, p: *mut std::ffi::c_void, flags: u32) -> i32;
     pub(super) fn IsIconic(w: Handle) -> i32;
@@ -247,6 +597,70 @@ unsafe extern "system" {
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     fn DwmSetWindowAttribute(w: Handle, attr: u32, value: *const u32, size: u32) -> i32;
+    fn DwmGetWindowAttribute(w: Handle, attr: u32, value: *mut std::ffi::c_void, size: u32) -> i32;
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetAncestor(w: Handle, flags: u32) -> Handle;
+    #[link_name = "GetWindow"]
+    fn NextWindow(w: Handle, command: u32) -> Handle;
+    #[link_name = "GetWindowLongW"]
+    fn WindowLong(w: Handle, index: i32) -> i32;
+    #[link_name = "GetWindowRect"]
+    fn WindowRect(w: Handle, r: *mut Rect) -> i32;
+    #[link_name = "IsWindowVisible"]
+    fn Shown(w: Handle) -> i32;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> Handle;
+    fn CombineRgn(out: Handle, a: Handle, b: Handle, mode: i32) -> i32;
+}
+
+/// True when other windows above this one hide all of `child`: nothing of it can be seen, so
+/// nothing need be painted. Windows that let what is under them show count as not covering.
+pub(super) fn covered(child: Handle) -> bool {
+    unsafe {
+        let mut area = Rect::default();
+        if WindowRect(child, &mut area) == 0 || area.right <= area.left || area.bottom <= area.top {
+            return false;
+        }
+        let visible = CreateRectRgn(area.left, area.top, area.right, area.bottom);
+        if visible == 0 {
+            return false;
+        }
+        let mut left = 2;
+        let mut above = NextWindow(GetAncestor(child, 2), 3);
+        let mut seen = 0;
+        while above != 0 && left != 1 && seen < 512 {
+            seen += 1;
+            let style = WindowLong(above, -20);
+            let mut cloaked = 0u32;
+            let hidden = DwmGetWindowAttribute(above, 14, (&mut cloaked as *mut u32).cast(), 4)
+                >= 0
+                && cloaked != 0;
+            if Shown(above) != 0 && IsIconic(above) == 0 && !hidden && style & 0x0008_0020 == 0 {
+                let mut r = Rect::default();
+                let framed = DwmGetWindowAttribute(
+                    above,
+                    9,
+                    (&mut r as *mut Rect).cast(),
+                    size_of::<Rect>() as u32,
+                ) >= 0
+                    || WindowRect(above, &mut r) != 0;
+                if framed && r.right > r.left && r.bottom > r.top {
+                    let over = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+                    if over != 0 {
+                        left = CombineRgn(visible, visible, over, 4);
+                        DeleteObject(over);
+                    }
+                }
+            }
+            above = NextWindow(above, 3);
+        }
+        DeleteObject(visible);
+        left == 1
+    }
 }
 pub(super) fn contrast() -> bool {
     let mut data = Contrast {
@@ -259,12 +673,14 @@ pub(super) fn contrast() -> bool {
     }
     data.flags & 1 != 0
 }
+/// The system's own animation setting: off means reduced motion everywhere. High contrast keeps
+/// motion unless animation is also off.
 pub(super) fn motion() -> bool {
     let mut animate = 0u32;
     unsafe {
         SystemParametersInfoW(0x1042, 0, (&mut animate as *mut u32).cast(), 0);
     }
-    animate != 0 && !contrast()
+    animate != 0
 }
 pub(super) fn mix(a: Color, b: Color, amount: u32) -> Color {
     let channel = |shift: u32| {
@@ -273,7 +689,7 @@ pub(super) fn mix(a: Color, b: Color, amount: u32) -> Color {
     };
     channel(0) | channel(8) | channel(16)
 }
-struct Fonts(RefCell<HashMap<(i32, i32, u32), Handle>>);
+struct Fonts(RefCell<HashMap<(i32, i32), Handle>>);
 impl Drop for Fonts {
     fn drop(&mut self) {
         for font in self.0.get_mut().values() {
@@ -285,98 +701,85 @@ impl Drop for Fonts {
 }
 thread_local! {
     static HIGH:std::cell::Cell<bool>=std::cell::Cell::new(contrast());
-    static OVER_ART:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
     static FONTS:Fonts=Fonts(RefCell::new(HashMap::new()));
 }
 pub(super) const MIN_FONT: i32 = 11;
+/// The faces a weight stands for: the mono at its own weight, the two serifs, and the system's.
 pub(super) const MONO: i32 = 402;
 pub(super) const BOOK: i32 = 403;
+pub(super) const BOOK_HEAVY: i32 = 603;
+pub(super) const SYSTEM: i32 = 404;
 fn font(px: i32, weight: i32) -> Handle {
+    // Greyscale smoothing: ClearType fringes read as colour on the dark ground.
     const ANTIALIASED_QUALITY: u32 = 4;
-    const CLEARTYPE_QUALITY: u32 = 5;
-    let quality = if OVER_ART.get() {
-        ANTIALIASED_QUALITY
-    } else {
-        CLEARTYPE_QUALITY
-    };
     FONTS.with(|fonts| {
-        *fonts
-            .0
-            .borrow_mut()
-            .entry((px, weight, quality))
-            .or_insert_with(|| {
-                let (face, bold) = match weight {
-                    BOOK => (typefaces::BOOK, 400),
-                    MONO => (typefaces::MONO, 400),
-                    _ => (typefaces::MONO, weight),
-                };
-                unsafe {
-                    CreateFontW(
-                        -px,
-                        0,
-                        0,
-                        0,
-                        bold,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        quality,
-                        0,
-                        wide(face).as_ptr(),
-                    )
-                }
-            })
+        *fonts.0.borrow_mut().entry((px, weight)).or_insert_with(|| {
+            let (face, bold) = match weight {
+                BOOK => (typefaces::BOOK, 400),
+                BOOK_HEAVY => (typefaces::BOOK_HEAVY, 600),
+                MONO => (typefaces::MONO, 400),
+                SYSTEM => (typefaces::system(), 400),
+                500 => (typefaces::MONO_MEDIUM, 500),
+                _ => (typefaces::MONO, 700),
+            };
+            unsafe {
+                CreateFontW(
+                    -px,
+                    0,
+                    0,
+                    0,
+                    bold,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    ANTIALIASED_QUALITY,
+                    0,
+                    wide(face).as_ptr(),
+                )
+            }
+        })
     })
 }
-const MARK: [&str; 10] = [
-    "     #     ",
-    "    ###    ",
-    "   #####   ",
-    "  ### ###  ",
-    " ###   ### ",
-    "###  #  ###",
-    " ## ### ## ",
-    " ##  #  ## ",
-    " ##     ## ",
-    " ######### ",
-];
-struct Icon(Handle);
-impl Drop for Icon {
-    fn drop(&mut self) {
-        unsafe {
-            DestroyIcon(self.0);
-        }
-    }
+/// The device height of a face at this density.
+fn tall(face: Face, dpi: i32) -> i32 {
+    (face.0 * dpi + 480) / 960
 }
-thread_local! {
-    static MARK_ICON:Icon= {
-        let mut pixels=[0u32;32*32];
-        for (y,line) in MARK.iter().enumerate() {
-            for (x,byte) in line.bytes().enumerate() {
-                for dy in 0..2 {for dx in 0..2 {
-                    let i=(y*2+dy+6)*32+x*2+dx+5;
-                    let color=if byte==b'#'{colors().gold}else{colors().bg};
-                    pixels[i]=0xff000000|(color.swap_bytes()>>8);
-                }}
-            }
-        }
-        Icon(unsafe{CreateIcon(0,32,32,1,32,[0u8;128].as_ptr(),pixels.as_ptr().cast())})
-    };
+fn face(face: Face, dpi: i32) -> Handle {
+    font(tall(face, dpi), face.1)
+}
+/// A square picture of whole colours, each 0xAARRGGBB, as an icon of Windows'.
+pub(super) fn icon(pixels: &[u32]) -> Handle {
+    let side = pixels.len().isqrt();
+    let holes = vec![0u8; side * side.div_ceil(16) * 2];
+    unsafe {
+        CreateIcon(
+            0,
+            side as i32,
+            side as i32,
+            1,
+            32,
+            holes.as_ptr(),
+            pixels.as_ptr().cast(),
+        )
+    }
 }
 pub(super) fn initialize(w: Handle) {
-    let high = contrast();
     unsafe {
-        MARK_ICON.with(|icon| {
-            if icon.0 != 0 {
-                SendMessageW(w, 0x80, 0, icon.0);
-                SendMessageW(w, 0x80, 1, icon.0);
+        // The program's own icon, at the two sizes this screen asks for.
+        const SMALL: usize = 0;
+        const LARGE: usize = 1;
+        for (kind, metric) in [(SMALL, 49), (LARGE, 11)] {
+            let side = GetSystemMetrics(metric);
+            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1, 1, side, side, 0);
+            if icon != 0 {
+                SendMessageW(w, 0x80, kind, icon);
             }
-        });
+        }
     }
-    if !high {
+    if !contrast() {
         chrome(w, false);
     }
     fonts(w);
@@ -385,12 +788,57 @@ pub(super) fn initialize(w: Handle) {
     scroll::install(w);
 }
 
+/// The edits he writes in, and the lists: everything whose words Windows draws or scrolls.
+const EDITS: [i32; 4] = [SEARCH, chat::DRAFT, POP_FIND, GATE_NAME];
+pub(super) const LISTS: [i32; 9] = [
+    LIST,
+    HOME,
+    HOME + 1,
+    LAST_HOME,
+    POP_LIST,
+    FILES,
+    DIFF,
+    LOG,
+    ANSWERS,
+];
+
+/// The ground a control stands on.
+pub(super) fn ground(id: i32) -> Color {
+    let k = kit();
+    match id {
+        SEARCH | GATE_NAME => k.well,
+        GATE..=LAST_GATE_ANSWER if gate::asks() => k.amber_ground,
+        GATE => k.raise,
+        chat::DRAFT | chat::SEND | PICTURES | ADD | PICK..=LAST_PICK | POP..=POP_LIST => k.raise,
+        QUESTION | ANSWERS | REPLY | chat::REVIEW => k.amber_ground,
+        // The choices stand on the card, and under the whole request on the window's own ground.
+        chat::ASK..=chat::LAST_ASK if !cards::reading() => k.amber_ground,
+        TAB_CHANGES..=LOG => k.panel,
+        _ => k.ground,
+    }
+}
+
+pub(super) use fields::hint;
 mod fields {
     use super::*;
-    use chat::{DRAFT, HISTORY, ROSTER};
+    use chat::{DRAFT, HISTORY};
+
+    thread_local! {
+        /// What an empty field says.
+        static HINTS: RefCell<HashMap<i32, String>> = RefCell::new(HashMap::new());
+    }
+
+    /// Sets what a field says while it is empty.
+    pub(in crate::win32) fn hint(w: &Window, id: i32, words: &str) {
+        let same = HINTS
+            .with_borrow_mut(|hints| hints.insert(id, words.to_owned()).as_deref() == Some(words));
+        if !same {
+            w.repaint(&[id]);
+        }
+    }
 
     pub(super) fn install(w: Handle) {
-        for id in [ROSTER, DRAFT, HISTORY, SEARCH, DETAIL, LIST] {
+        for id in EDITS.into_iter().chain(LISTS).chain([HISTORY]) {
             unsafe {
                 SetWindowSubclass(GetDlgItem(w, id), field, id as usize, 0);
             }
@@ -405,19 +853,97 @@ mod fields {
         id: usize,
         _data: usize,
     ) -> isize {
-        if id as i32 == ROSTER && matches!(msg, 0xf | 0x318) {
-            return paint_chooser(child, msg, a);
+        let id = id as i32;
+        // Over a step, a Copy press or a link the pointer is the hand: it can be pressed.
+        if id == HISTORY
+            && msg == 0x20
+            && (b & 0xffff) == 1
+            && transcript::under_pointer(child).is_some()
+        {
+            room::hand();
+            return 1;
         }
-        if msg == 0xf && matches!(id as i32, LIST | HISTORY) && !HIGH.get() {
+        // A paste of files or of a bitmap into the message box is the window's to take in;
+        // text pastes as it always did.
+        if id == chat::DRAFT && msg == 0x302 && pictures::clipboard_has_more_than_text() {
+            unsafe { PostMessageW(GetParent(child), ACTION, PASTED as usize, 0) };
+            return 0;
+        }
+        // A selection that runs over a table is copied row by row, cell by cell.
+        if id == HISTORY && msg == 0x301 {
+            let w = unsafe { GetParent(child) };
+            if let Some(text) = transcript::selected(w) {
+                transcript::to_clipboard(w, &text);
+                return 0;
+            }
+        }
+        // A list paints its rows whole, so only what is under its last row is erased.
+        if msg == 0x14 && LISTS.contains(&id) {
+            erase_under_rows(child, a as Handle, id);
+            return 1;
+        }
+        if msg == 0xf && fades(id) && !HIGH.get() {
             let mut r = Rect::default();
             unsafe {
                 GetClientRect(child, &mut r);
-                r.top = (r.bottom - FADE * GetDpiForWindow(child) as i32 / 96).max(0);
+                let dpi = GetDpiForWindow(child) as i32;
+                let bottom = r.bottom;
+                r.top = (bottom - FADE * dpi / 96).max(0);
                 InvalidateRect(child, &r, 0);
+                if id == HISTORY {
+                    r.top = 0;
+                    r.bottom = (TOP_FADE * dpi / 96).min(bottom);
+                    InvalidateRect(child, &r, 0);
+                }
             }
         }
+        let written = EDITS.contains(&id) && !HIGH.get();
+        if msg == 0xf && (written || fades(id)) && paint_whole(child) {
+            return 0;
+        }
+        // Holding back a field's drawing and letting it go again also shows it, so one that is not
+        // there is left alone: it has nothing to draw.
+        let there = unsafe { GetWindowLongW(child, -16) } & 0x1000_0000 != 0;
+        if written && there && selection::redraws(msg, a) {
+            unsafe {
+                SendMessageW(child, 0xb, 0, 0);
+                let result = DefSubclassProc(child, msg, a, b);
+                SendMessageW(child, 0xb, 1, 0);
+                InvalidateRect(child, std::ptr::null(), 0);
+                if matches!(msg, 7 | 8) {
+                    // The box around a field is the window's own: its edge follows the focus.
+                    room::repaint_box(GetParent(child), id);
+                }
+                return result;
+            }
+        }
+        // The numbers beside the changed lines stay where they are, so a sideways scroll draws the
+        // rows again rather than carry them along.
+        if msg == 0x114 && id == DIFF {
+            unsafe {
+                SendMessageW(child, 0xb, 0, 0);
+                let result = DefSubclassProc(child, msg, a, b);
+                SendMessageW(child, 0xb, 1, 0);
+                InvalidateRect(child, std::ptr::null(), 0);
+                scroll::paint_across(child);
+                return result;
+            }
+        }
+        // A scroll moves the faded edges with the text; repaint the whole view so each fade
+        // is drawn once, at its edge.
+        let scrolled = id == HISTORY && !HIGH.get();
+        let before = if scrolled {
+            scroll_position(child)
+        } else {
+            None
+        };
         let result = unsafe { DefSubclassProc(child, msg, a, b) };
-        if matches!(id as i32, HISTORY | DETAIL)
+        if scrolled && msg != 0xf && before != scroll_position(child) {
+            unsafe {
+                InvalidateRect(child, std::ptr::null(), 0);
+            }
+        }
+        if id == HISTORY
             && matches!(msg, 7 | 0xb1 | 0x437 | 0x202 | 0x101)
             && unsafe { GetFocus() } == child
         {
@@ -426,8 +952,12 @@ mod fields {
             }
         }
         match msg {
-            0x0007 | 0x0008 | 0x000c | 0x0102 | 0x0300..=0x0303 => unsafe {
+            0x0007 | 0x0008 | 0x000c | 0x0102 | 0x0300..=0x0303 if !LISTS.contains(&id) => unsafe {
                 InvalidateRect(child, std::ptr::null(), 0);
+                if id != HISTORY && matches!(msg, 7 | 8) {
+                    // The box around a field is the window's own: its edge follows the focus.
+                    room::repaint_box(GetParent(child), id);
+                }
             },
             0xf | 0x318 => unsafe {
                 let dc = if msg == 0xf {
@@ -447,7 +977,7 @@ mod fields {
                     w: r.right,
                     h: r.bottom,
                 };
-                draw(child, id as i32, &c);
+                draw(child, id, &c);
                 RestoreDC(dc, saved);
                 if msg == 0xf {
                     ReleaseDC(child, dc);
@@ -458,11 +988,58 @@ mod fields {
         result
     }
 
+    fn erase_under_rows(child: Handle, dc: Handle, id: i32) {
+        const LB_GETITEMRECT: u32 = 0x198;
+        let mut r = Rect::default();
+        unsafe {
+            GetClientRect(child, &mut r);
+            let count = SendMessageW(child, LB_COUNT, 0, 0);
+            let mut last = Rect::default();
+            if count > 0
+                && SendMessageW(
+                    child,
+                    LB_GETITEMRECT,
+                    count as usize - 1,
+                    &mut last as *mut Rect as isize,
+                ) >= 0
+            {
+                r.top = last.bottom.clamp(0, r.bottom);
+            }
+            SetDCBrushColor(dc, ground(id));
+            FillRect(dc, &r, GetStockObject(18));
+        }
+    }
+
     const FADE: i32 = 20;
+    /// The top of a scrolled conversation fades into the ground over 16 logical pixels, so a
+    /// line cut at the top reads as scrolled rather than as the start.
+    pub(super) const TOP_FADE: i32 = 16;
+
+    fn scroll_position(child: Handle) -> Option<i32> {
+        let mut info = [28, 4, 0, 0, 0, 0, 0];
+        (unsafe { GetScrollInfo(child, 1, &mut info) } != 0).then_some(info[5])
+    }
+
+    /// Which ends of a scrolling view fade, from its scroll range, page and position: the top
+    /// once it has left its start (the conversation only), the bottom until it reaches its end.
+    pub(super) fn faded_ends(info: [i32; 7], history: bool) -> [bool; 2] {
+        if info[4] <= 0 {
+            return [false, false];
+        }
+        let end = info[3].saturating_add(i32::from(!history));
+        [
+            history && info[5] > info[2],
+            info[5].saturating_add(info[4]) < end,
+        ]
+    }
 
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetScrollInfo(child: Handle, bar: i32, info: *mut [i32; 7]) -> i32;
+        fn HideCaret(w: Handle) -> i32;
+        fn GetParent(w: Handle) -> Handle;
+        fn BeginPaint(w: Handle, painting: *mut u64) -> Handle;
+        fn EndPaint(w: Handle, painting: *const u64) -> i32;
     }
 
     #[link(name = "msimg32")]
@@ -482,268 +1059,200 @@ mod fields {
         ) -> i32;
     }
 
+    /// The lists of jobs and the conversation fade where they are cut, so a line cut in half
+    /// reads as more to come.
+    fn fades(id: i32) -> bool {
+        matches!(id, LIST | HISTORY | HOME..=LAST_HOME)
+    }
+
+    /// Paints a whole view off screen, with the marks and fades that lie over its words, and shows
+    /// it in one step: the screen never holds the words without them. False when there is no
+    /// surface to paint on.
+    fn paint_whole(child: Handle) -> bool {
+        const PRINT: u32 = 0x317;
+        const CLIENT_AND_GROUND: isize = 0x4 | 0x8;
+        thread_local! {
+            static SURFACE: Cell<Option<BackBuffer>> = const { Cell::new(None) };
+        }
+        let mut r = Rect::default();
+        unsafe { GetClientRect(child, &mut r) };
+        let dc = unsafe { GetDC(child) };
+        let surface = SURFACE
+            .take()
+            .filter(|b| b.size.0 >= r.right && b.size.1 >= r.bottom)
+            .or_else(|| {
+                BackBuffer::new(&Canvas {
+                    dc,
+                    dpi: 96,
+                    w: r.right.max(1),
+                    h: r.bottom.max(1),
+                })
+            });
+        unsafe { ReleaseDC(child, dc) };
+        let Some(surface) = surface else {
+            return false;
+        };
+        let mut painting = [0u64; 9];
+        unsafe {
+            let dc = BeginPaint(child, painting.as_mut_ptr());
+            let saved = SaveDC(surface.dc);
+            SendMessageW(child, PRINT, surface.dc as usize, CLIENT_AND_GROUND);
+            RestoreDC(surface.dc, saved);
+            BitBlt(dc, 0, 0, r.right, r.bottom, surface.dc, 0, 0, 0x00cc0020);
+            EndPaint(child, painting.as_ptr());
+        }
+        SURFACE.set(Some(surface));
+        true
+    }
+
     fn fade_tail(child: Handle, id: i32, c: &Canvas) {
-        if HIGH.get() || !matches!(id, LIST | HISTORY) {
+        if HIGH.get() || !fades(id) {
+            return;
+        }
+        // A rich edit keeps stale numbers while its bar is hidden, and its range ends at the
+        // content height; a list's range ends at its last item.
+        let history = id == HISTORY;
+        if unsafe { GetWindowLongW(child, -16) } & 0x0020_0000 == 0 {
             return;
         }
         let mut info = [28, 7, 0, 0, 0, 0, 0];
-        if unsafe { GetScrollInfo(child, 1, &mut info) } == 0
-            || info[4] <= 0
-            || info[5].saturating_add(info[4]) > info[3]
-        {
+        if unsafe { GetScrollInfo(child, 1, &mut info) } == 0 {
             return;
         }
-        let size = if id == LIST {
-            let row = unsafe { SendMessageW(child, 0x1a1, 0, 0) }.max(1) as i32;
-            c.px(FADE).min(c.h % row)
-        } else {
-            c.px(FADE).min(c.h / 3)
-        };
-        if size <= 0 {
+        let [top, bottom] = faded_ends(info, history);
+        if !top && !bottom {
             return;
         }
+        let size = c.px(FADE).min(c.h / 3);
         let Some(pixel) = BackBuffer::new(&Canvas { w: 1, h: 1, ..*c }) else {
             return;
         };
-        let ground = Canvas {
+        let one = Canvas {
             dc: pixel.dc,
             w: 1,
             h: 1,
             ..*c
         };
-        ground.fill(0, 0, 1, 1, colors().bg);
-        for i in 0..5 {
-            let top = c.h - size + size * i / 5;
-            let next = c.h - size + size * (i + 1) / 5;
-            if next > top {
-                unsafe {
-                    AlphaBlend(
-                        c.dc,
-                        0,
-                        top,
-                        c.w,
-                        next - top,
-                        pixel.dc,
-                        0,
-                        0,
-                        1,
-                        1,
-                        (((i + 1) * 51) as u32) << 16,
-                    );
+        one.fill(0, 0, 1, 1, ground(id));
+        let band = |from: i32, size: i32, falling: bool| {
+            for i in 0..5 {
+                let top = from + size * i / 5;
+                let next = from + size * (i + 1) / 5;
+                let step = if falling { 5 - i } else { i + 1 };
+                if next > top {
+                    unsafe {
+                        AlphaBlend(
+                            c.dc,
+                            0,
+                            top,
+                            c.w,
+                            next - top,
+                            pixel.dc,
+                            0,
+                            0,
+                            1,
+                            1,
+                            ((step * 51) as u32) << 16,
+                        );
+                    }
                 }
             }
+        };
+        if bottom && size > 0 {
+            band(c.h - size, size, false);
         }
+        let size = c.px(TOP_FADE).min(c.h / 3);
+        if top && size > 0 {
+            band(0, size, true);
+        }
+    }
+
+    /// A list with nothing in it says so on its first line.
+    fn draw_empty(child: Handle, id: i32, c: &Canvas) {
+        if unsafe { SendMessageW(child, LB_COUNT, 0, 0) } > 0 {
+            return;
+        }
+        let words = rail::words_when_empty(id);
+        let left = match id {
+            DIFF => 18,
+            LOG => 12,
+            POP_LIST => 10,
+            LIST => 4,
+            _ => 0,
+        };
+        c.write(
+            [c.px(left), c.px(4), c.w - c.px(left + 4), c.px(18)],
+            &words,
+            CARD_WORDS_SMALL,
+            kit().quiet,
+            Align::Left,
+        );
     }
 
     fn draw(child: Handle, id: i32, c: &Canvas) {
+        if id == HISTORY {
+            transcript::draw_marks(child, c);
+        }
         fade_tail(child, id, c);
-        let p = colors();
-        let px = |n| c.px(n);
-        let focus = (unsafe { GetFocus() }) == child;
-        if id == LIST {
-            if unsafe { SendMessageW(child, 0x18b, 0, 0) } == 0 {
-                c.text(
-                    [px(5), 0, c.w - px(10), px(36)],
-                    "No updates to show.",
-                    13,
-                    MONO,
-                    p.text,
-                    false,
-                );
-                if keyboard_focus(child) {
-                    c.focus(c.full());
-                }
+        if LISTS.contains(&id) {
+            draw_empty(child, id, c);
+            return;
+        }
+        if id == HISTORY {
+            if keyboard_focus(child) {
+                c.focus(c.full());
             }
             return;
         }
-        if matches!(id, DRAFT | SEARCH) {
-            let u = px(1);
-            if HIGH.get() {
-                for y in [0, c.h - u] {
-                    c.fill(0, y, c.w, u, p.text);
-                }
-                for x in [0, c.w - u] {
-                    c.fill(x, 0, u, c.h, p.text);
-                }
-            } else if id == SEARCH {
-                c.fill(0, c.h - u, c.w, u, if focus { p.text } else { p.border });
-            } else {
-                for x in [0, c.w - u] {
-                    for y in [0, c.h - u] {
-                        c.fill(x, y, u, u, p.bg);
-                    }
-                }
+        selection::draw(child, id, c);
+        if unsafe { GetWindowTextLengthW(child) } == 0 {
+            let mut inset = Rect::default();
+            unsafe {
+                SendMessageW(child, 0xb2, 0, &mut inset as *mut Rect as isize);
             }
-            if id == DRAFT {
-                c.glyph(&[24, 12, 6, 3, 6, 12, 24], 5, px(12), px(16), p.blue);
-            }
-            if unsafe { GetWindowTextLengthW(child) } == 0 && !focus {
-                let x = if id == DRAFT { px(22) } else { px(9) };
-                let hint = if id == DRAFT {
-                    "Write a message…"
-                } else {
-                    "Search feed"
-                };
-                let edit_font = if id == DRAFT {
-                    unsafe { SendMessageW(child, 0x31, 0, 0) }
-                } else {
-                    0
-                };
-                c.draw_text(
-                    [x, 0, c.w - x - px(5), c.h],
-                    hint,
-                    if edit_font == 0 {
-                        font(px(13), MONO)
-                    } else {
-                        edit_font
-                    },
-                    if HIGH.get() {
-                        p.text
-                    } else {
-                        mix(p.muted, p.text, 48)
-                    },
-                    false,
-                );
-            }
-        }
-        if keyboard_focus(child) || focus && matches!(id, DRAFT | SEARCH) {
-            c.focus(c.full());
-        }
-    }
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn HideCaret(w: Handle) -> i32;
-    }
-    #[repr(C)]
-    #[derive(Default)]
-    struct Paint {
-        dc: Handle,
-        erase: i32,
-        update: Rect,
-        restore: i32,
-        incremental: i32,
-        reserved: [u8; 32],
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn BeginPaint(w: Handle, paint: *mut Paint) -> Handle;
-        fn EndPaint(w: Handle, paint: *const Paint) -> i32;
-    }
-
-    fn paint_chooser(child: Handle, msg: u32, a: usize) -> isize {
-        const WM_PAINT: u32 = 0xf;
-        unsafe {
-            let mut paint = Paint::default();
-            let dc = if msg == WM_PAINT {
-                BeginPaint(child, &mut paint)
-            } else {
-                a as Handle
-            };
-            let mut r = Rect::default();
-            if dc != 0 && GetClientRect(child, &mut r) != 0 {
-                let saved = SaveDC(dc);
-                draw_chooser(
-                    child,
-                    &Canvas {
-                        dc,
-                        dpi: GetDpiForWindow(child).max(96) as i32,
-                        w: r.right,
-                        h: r.bottom,
-                    },
-                );
-                RestoreDC(dc, saved);
-            }
-            if msg == WM_PAINT {
-                EndPaint(child, &paint);
-            }
-        }
-        0
-    }
-
-    fn draw_chooser(child: Handle, c: &Canvas) {
-        let hot = room::hot(child);
-        let focus = unsafe { GetFocus() } == child;
-        let p = if HIGH.get() {
-            system_palette(hot, true, unsafe { IsWindowEnabled(child) } == 0, false)
-        } else {
-            colors()
-        };
-        let px = |n| c.px(n);
-        c.fill(0, 0, c.w, c.h, p.bg);
-        if hot || focus {
-            c.step([px(2), px(2), c.w - px(4), c.h - px(4)], p.lift, p.muted);
-        }
-        let index = unsafe { SendMessageW(child, 0x147, 0, 0) };
-        let label = item_text(child, index as u32, 0x149, 0x148);
-        let name = label
-            .rsplit_once(" · ")
-            .map_or(label.as_str(), |(name, _)| name);
-        let skin = unsafe { SendMessageW(child, 0x150, index as usize, 0) };
-        let dx = if skin > 0 {
-            scene::portrait(c, skin as usize - 1, px(18), c.h / 2);
-            px(36)
-        } else {
-            px(4)
-        };
-        let ink = if HIGH.get() {
-            p.text
-        } else {
-            coat(skin.wrapping_sub(1) as usize)
-        };
-        let available = c.w - dx - px(22);
-        let size = (MIN_FONT..=14)
-            .rev()
-            .find(|&size| c.measure(name, size, 700) <= available)
-            .unwrap_or(MIN_FONT);
-        let (width, arrow) = name_layout(c, dx, c.measure(name, size, 700));
-        c.text([dx, 0, width, c.h], name, size, 700, ink, false);
-        c.glyph(&[387, 198, 108, 56, 16], 9, arrow, c.h / 2, p.text);
-        if keyboard_focus(child) {
-            c.focus(c.full());
-        }
-    }
-
-    fn name_layout(c: &Canvas, left: i32, measured: i32) -> (i32, i32) {
-        let width = measured.min((c.w - left - c.px(22)).max(0));
-        (width, left + width + c.px(11))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        #[test]
-        fn arrow_follows_short_names_and_reserves_room_for_ellipsis() {
-            for dpi in [96, 144, 192] {
-                let c = Canvas {
-                    dc: 0,
-                    dpi,
-                    w: 158 * dpi / 96,
-                    h: 32 * dpi / 96,
-                };
-                for name in [25, 320] {
-                    let left = c.px(36);
-                    let (width, arrow) = name_layout(&c, left, c.px(name));
-                    assert_eq!(arrow - left - width, c.px(11));
-                    assert!(arrow + c.px(5) <= c.w);
-                    if name == 25 {
-                        assert_eq!(width, c.px(name));
-                    } else {
-                        assert!(width < c.px(name));
-                    }
+            let tone = if id == DRAFT { kit().hint } else { kit().quiet };
+            let words = words_of(id);
+            let hint = HINTS.with_borrow(|hints| hints.get(&id).cloned().unwrap_or_default());
+            let line = c.height(words);
+            // The words stand clear of a caret he has set wide.
+            const CARET_WIDTH: u32 = 0x2006;
+            let mut caret = 1;
+            unsafe {
+                if GetFocus() != child
+                    || SystemParametersInfoW(CARET_WIDTH, 0, (&raw mut caret).cast(), 0) == 0
+                {
+                    caret = 1;
                 }
             }
+            let left = inset.left + if caret > c.px(1) { caret } else { 0 };
+            c.write(
+                [left, inset.top, c.w - left - c.px(4), line],
+                &hint,
+                words,
+                tone,
+                Align::Left,
+            );
         }
     }
 }
 #[path = "scroll.rs"]
 mod scroll;
+#[path = "selection.rs"]
+mod selection;
 
 pub(super) fn forced_colors() -> Option<[u32; 4]> {
     HIGH.get().then(|| {
         [WINDOW, WINDOW_TEXT, HIGHLIGHT, GRAY_TEXT]
             .map(|role| unsafe { GetSysColor(role).swap_bytes() >> 8 })
     })
+}
+pub(super) fn high() -> bool {
+    HIGH.get()
+}
+
+/// The controls whose own parts (bars, carets) take the system's light or dark theme.
+fn themed() -> impl Iterator<Item = i32> {
+    EDITS.into_iter().chain(LISTS).chain([chat::HISTORY])
 }
 
 pub(super) fn system_colors(w: Handle) {
@@ -754,14 +1263,7 @@ pub(super) fn system_colors(w: Handle) {
                 DwmSetWindowAttribute(w, attr, &u32::MAX, 4);
             }
             DwmSetWindowAttribute(w, 20, &0, 4);
-            for id in [
-                SEARCH,
-                DETAIL,
-                LIST,
-                chat::ROSTER,
-                chat::HISTORY,
-                chat::DRAFT,
-            ] {
+            for id in themed() {
                 SetWindowTheme(GetDlgItem(w, id), std::ptr::null(), std::ptr::null());
             }
         }
@@ -784,118 +1286,113 @@ pub(super) fn lighting(w: Handle, day: bool, kit: usize) {
     transcript::retint(w);
     pad(w);
     unsafe {
-        InvalidateRect(w, std::ptr::null(), 1);
+        RedrawWindow(w, std::ptr::null(), 0, 0x85);
     }
-    for id in REFRESH..=LAST_CONTROL {
-        let child = unsafe { GetDlgItem(w, id) };
-        if child != 0 {
-            unsafe {
-                InvalidateRect(child, std::ptr::null(), 1);
-            }
-        }
-    }
-}
-pub(super) fn sky(w: Handle, top: Color) {
-    let day = DAYLIGHT.get();
-    let old = if day {
-        DAY_SKY.replace(top)
-    } else {
-        NIGHT_SKY.replace(top)
-    };
-    if old != top && !HIGH.get() {
-        if !day {
-            transcript::retint(w);
-        }
-        unsafe {
-            RedrawWindow(w, std::ptr::null(), 0, 0x85);
-        }
-    }
-    caption(w, top);
 }
 
-fn caption(w: Handle, top: Color) {
-    if HIGH.get() {
-        return;
-    }
-    unsafe {
-        if DwmSetWindowAttribute(w, 35, &top, 4) >= 0 {
-            DwmSetWindowAttribute(w, 34, &top, 4);
-            let ink = if DAYLIGHT.get() {
-                DAY.text
-            } else {
-                NIGHT.muted
-            };
-            DwmSetWindowAttribute(w, 36, &ink, 4);
-            DwmSetWindowAttribute(w, 20, &u32::from(!DAYLIGHT.get()), 4);
-        }
-    }
-}
+/// The window's edge and the parts Windows draws follow the light. The title bar is the town's
+/// own sky, so there is no caption to colour.
 fn chrome(w: Handle, day: bool) {
-    caption(w, if day { DAY_SKY.get() } else { NIGHT_SKY.get() });
     unsafe {
+        let edge = if day { DAY_KIT.rule } else { NIGHT_KIT.rule };
+        DwmSetWindowAttribute(w, 34, &edge, 4);
+        DwmSetWindowAttribute(w, 20, &u32::from(!day), 4);
         let style = wide(if day { "Explorer" } else { "DarkMode_Explorer" });
-        for id in [
-            SEARCH,
-            DETAIL,
-            LIST,
-            chat::ROSTER,
-            chat::HISTORY,
-            chat::DRAFT,
-        ] {
+        for id in themed() {
             SetWindowTheme(GetDlgItem(w, id), style.as_ptr(), std::ptr::null());
         }
     }
 }
+
+/// The face each control's own words take. What the window draws itself names its face there.
+fn words_of(id: i32) -> Face {
+    match id {
+        chat::HISTORY | chat::DRAFT | GATE_NAME => PROSE,
+        SEARCH | POP_FIND | chat::NOTE => FIELD,
+        chat::TRANSCRIPT => CARD_NAME,
+        _ => BUTTON_WORDS,
+    }
+}
+/// Every control's face at the size the room is now laid out in.
 pub(super) fn fonts(w: Handle) {
     let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
-    unsafe {
-        for id in REFRESH..=chat::ALLOW {
-            let (height, weight) = match id {
-                STATUS => (MIN_FONT, MONO),
-                chat::NOTE => (12, MONO),
-                chat::HISTORY => (17, BOOK),
-                chat::DRAFT => (15, BOOK),
-                chat::TRANSCRIPT => (14, 600),
-                DETAIL => (15, BOOK),
-                SEARCH => (12, MONO),
-                _ => (14, 500),
-            };
-            SendMessageW(
-                GetDlgItem(w, id),
-                0x30,
-                font(height * dpi / 96, weight) as usize,
-                1,
-            );
-        }
-        let roster = GetDlgItem(w, chat::ROSTER);
-        for (idx, h) in [(0, 36), (usize::MAX, 27)] {
-            SendMessageW(
-                GetDlgItem(w, chat::ROSTER),
-                0x153,
-                idx,
-                (h * dpi / 96) as isize,
-            );
-        }
-        let mut r = Rect::default();
-        if GetWindowRect(roster, &mut r) != 0 {
-            let current = SendMessageW(roster, 0x154, usize::MAX, 0) as i32;
-            let target = current + 32 * dpi / 96 - (r.bottom - r.top);
-            if target > 0 && target != current {
-                SendMessageW(roster, 0x153, usize::MAX, target as isize);
-            }
+    for id in REFRESH..=LAST_CONTROL {
+        unsafe {
+            SendMessageW(GetDlgItem(w, id), 0x30, face(words_of(id), dpi) as usize, 1);
         }
     }
-    roster_width(w);
-    room::zoom_text(w);
+    transcript::retint(w);
+    rail::heights(w);
+    panel::extent(w);
 }
+
+/// What every control's words need, in logical pixels at this density.
+pub(super) fn measures(w: Handle, dpi: i32) -> room::Measures {
+    let usual = room::Measures::default();
+    with_canvas(w, dpi, |c| {
+        let up = |px: i32| (px * 96 + dpi - 1) / dpi;
+        let strip = [12, MIN_FONT].map(|size| {
+            let mut words = [5; 6];
+            for (wide, &id) in words.iter_mut().zip(camera::CONTROLS) {
+                if !matches!(id, camera::LEFT | camera::RIGHT) {
+                    let label = control_text(unsafe { GetDlgItem(w, id) });
+                    *wide = up(c.measure(&label, size, MONO));
+                }
+            }
+            words
+        });
+        let reply = control_text(unsafe { GetDlgItem(w, REPLY) });
+        room::Measures {
+            strip,
+            gauges: [0, 1, 2].map(|i| up(frame::gauge_width(c, i))),
+            new: up(rail::new_width(c)),
+            changes: up(panel::changes_width(c)),
+            tabs: [TAB_CHANGES, TAB_LOG].map(|id| up(panel::tab_width(c, id))),
+            panes: [PANE_JOBS, PANE_TALK, PANE_SIDE].map(|id| up(panel::pane_width(c, id))),
+            picks: [0, 1, 2, 3, 4].map(|i| up(picker::width(c, i))),
+            back: up(button_width(c, BACK.0, BACK.1, Role::Secondary)),
+            retry: up(button_width(c, RETRY.0, RETRY.1, Role::Secondary)),
+            reply: up(button_width(c, &reply, "", Role::Secondary)),
+            line: up(c.height(PROSE)),
+            note: up(c.height(FIELD)),
+            choice: cards::choice_height(),
+            pop: picker::size(),
+            plan: plans::size(c),
+            ..usual
+        }
+    })
+    .unwrap_or(usual)
+}
+/// How many lines the note, the request and the question take in a card `column` wide.
+pub(super) fn measure_cards(w: Handle, dpi: i32, column: i32, gate: i32, all: &mut room::Measures) {
+    with_canvas(w, dpi, |c| {
+        let card = c.px(column);
+        all.code_lines = cards::code_lines(c, card);
+        all.reason_lines = cards::reason_lines(c, card);
+        let (answers, stacked, rows) = cards::answers(c, card);
+        all.answers = answers.map(|wide| (wide * 96 + dpi - 1) / dpi);
+        all.stacked = stacked;
+        all.answer_rows = rows;
+        all.question_lines = cards::question_lines(c, card);
+        all.gate = gate::needs(c, gate);
+        let note = control_text(unsafe { GetDlgItem(w, chat::NOTE) });
+        let room = (card
+            - if room::retrying() {
+                c.px(all.retry + 8)
+            } else {
+                0
+            })
+        .max(1);
+        let lines = (c.width(&note, FIELD) + room - 1) / room;
+        all.note *= lines.clamp(1, 3);
+    });
+}
+
+/// Sets where the words of each field stand inside it.
 pub(super) fn pad(w: Handle) {
     let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
-    for (id, left, top) in [
-        (DETAIL, 4, 5),
-        (chat::HISTORY, 4, 3),
-        (chat::DRAFT, 22, 5),
-        (SEARCH, 9, 6),
-    ] {
+    let px = |n: i32| (n * dpi + 48) / 96;
+    for id in EDITS {
         if !town::shown(w, id) {
             continue;
         }
@@ -903,28 +1400,116 @@ pub(super) fn pad(w: Handle) {
         if id == chat::DRAFT {
             chat::scroll_bar(w, id);
         }
+        let words = words_of(id);
+        let line = with_canvas(w, dpi, |c| c.height(words)).unwrap_or(px(16));
         let mut r = Rect::default();
         unsafe {
             GetClientRect(child, &mut r);
         }
-        let inset = if id == DETAIL {
-            ((r.right - 525 * dpi / 96) / 2).max(0)
-        } else {
-            0
-        };
-        r.left = left * dpi / 96 + inset;
-        r.top = top * dpi / 96;
-        r.right -= 6 * dpi / 96 + inset;
-        r.bottom -= 3 * dpi / 96;
+        let room = if id == chat::DRAFT { px(38) } else { r.bottom };
+        r.left = px(if id == chat::DRAFT { 11 } else { 6 });
+        r.top = ((room - line) / 2 - if id == chat::DRAFT { px(1) } else { 0 }).max(0);
+        r.right -= px(4);
         if r.right > r.left && r.bottom > r.top {
             unsafe {
                 SendMessageW(child, 0xb3, 0, &r as *const Rect as isize);
             }
         }
-        if id != chat::DRAFT {
-            chat::scroll_bar(w, id);
+    }
+    if town::shown(w, chat::HISTORY) {
+        chat::scroll_bar(w, chat::HISTORY);
+        if town::shown(w, chat::CANCEL) {
+            anchor(w);
+        } else {
+            transcript::settle(w);
         }
     }
+}
+
+/// The conversation's measure: prose is never wider than this, however wide the column.
+pub(super) const MEASURE: i32 = 640;
+/// How far the conversation stands in from its column's left edge.
+pub(super) const INDENT: i32 = 20;
+
+/// The conversation hangs from the message box: a short one leaves its space at the top, a long
+/// one fills its column and fades where it is cut.
+pub(super) fn anchor(w: Handle) -> bool {
+    if !town::shown(w, chat::HISTORY) {
+        return false;
+    }
+    let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
+    let px = |n: i32| (n * dpi + 48) / 96;
+    let child = unsafe { GetDlgItem(w, chat::HISTORY) };
+    let mut r = Rect::default();
+    unsafe {
+        GetClientRect(child, &mut r);
+    }
+    let foot = r.bottom;
+    r.left = px(INDENT);
+    r.right = (r.left + px(MEASURE)).min(r.right - px(INDENT));
+    r.top = if town::shown(w, chat::CANCEL) {
+        px(3)
+    } else {
+        // Laid out in its new width first: only then is its height known.
+        let mut current = Rect::default();
+        unsafe {
+            SendMessageW(child, 0xb2, 0, &mut current as *mut Rect as isize);
+        }
+        if current.left != r.left || current.right != r.right {
+            r.top = current.top.clamp(0, foot - 1);
+            unsafe {
+                SendMessageW(child, 0xb3, 0, &r as *const Rect as isize);
+            }
+        }
+        (foot - transcript::content_height(child)).max(0)
+    };
+    r.bottom = foot;
+    let mut current = Rect::default();
+    unsafe {
+        SendMessageW(child, 0xb2, 0, &mut current as *mut Rect as isize);
+    }
+    if r.right > r.left && r.bottom > r.top && current != r {
+        unsafe {
+            SendMessageW(child, 0xb3, 0, &r as *const Rect as isize);
+        }
+        return true;
+    }
+    false
+}
+
+/// The corners of the kit's controls.
+const RADIUS: i32 = 3;
+/// A corner's pixels, row by row: each one's share of the box, and of what its edge holds.
+type Corner = Vec<[u32; 2]>;
+thread_local! {
+    /// By radius and edge, in device pixels.
+    static CORNERS: RefCell<HashMap<(i32, i32), Corner>> = RefCell::default();
+}
+/// How much of each pixel of a box's top left corner lies within the box, and within its edge, in
+/// hundredths. High contrast takes no tone between two, so there a pixel is in or out.
+fn corner(r: i32, u: i32, whole: bool) -> Corner {
+    const STEPS: i32 = 8;
+    let share = |dx: i32, dy: i32, radius: f32| {
+        let mut within = 0;
+        for i in 0..STEPS * STEPS {
+            let at =
+                |cell: i32, step: i32| r as f32 - cell as f32 - (step as f32 + 0.5) / STEPS as f32;
+            let (x, y) = (at(dx, i % STEPS), at(dy, i / STEPS));
+            within += i32::from(x * x + y * y <= radius * radius);
+        }
+        let share = (within * 100 / (STEPS * STEPS)) as u32;
+        if whole {
+            u32::from(share >= 50) * 100
+        } else {
+            share
+        }
+    };
+    (0..r * r)
+        .map(|i| {
+            let (dx, dy) = (i % r, i / r);
+            [share(dx, dy, r as f32), share(dx, dy, (r - u) as f32)]
+        })
+        .collect()
 }
 
 pub(super) struct Canvas {
@@ -946,6 +1531,23 @@ impl Canvas {
             RestoreDC(self.dc, saved);
         }
     }
+    /// Draws with the canvas's corner moved by `dx`, `dy`: what is drawn for the window lands
+    /// where it stands under one control.
+    pub(super) fn moved(&self, [dx, dy]: [i32; 2], draw: impl FnOnce(&Canvas)) {
+        unsafe {
+            let saved = SaveDC(self.dc);
+            if saved == 0 {
+                return;
+            }
+            OffsetViewportOrgEx(self.dc, dx, dy, std::ptr::null_mut());
+            draw(&Canvas {
+                w: self.w - dx,
+                h: self.h - dy,
+                ..*self
+            });
+            RestoreDC(self.dc, saved);
+        }
+    }
     pub fn px(&self, n: i32) -> i32 {
         (n * self.dpi + 48) / 96
     }
@@ -961,26 +1563,68 @@ impl Canvas {
             FillRect(self.dc, &r, GetStockObject(18));
         }
     }
-    fn step(&self, area: [i32; 4], bg: Color, edge: Color) {
+    /// A box with an edge one pixel wide, and corners as round as the kit's controls have.
+    pub(super) fn boxed(&self, area: [i32; 4], ground: Color, edge: Color) {
+        self.rounded(area, RADIUS, Some(ground), edge);
+    }
+    /// A box whose corners round by `radius`, over whatever is drawn already. With no ground of
+    /// its own only the edge is drawn.
+    pub(super) fn rounded(&self, area: [i32; 4], radius: i32, ground: Option<Color>, edge: Color) {
         let [x, y, w, h] = area;
         let u = self.px(1);
-        for (offset, tint) in [(0, edge), (u, bg)] {
-            let l = x + offset;
-            let t = y + offset;
-            let w = w - 2 * offset;
-            let h = h - 2 * offset;
-            self.fill(l + 3 * u, t, w - 6 * u, h, tint);
-            self.fill(l + u, t + u, w - 2 * u, h - 2 * u, tint);
-            self.fill(l, t + 3 * u, w, h - 6 * u, tint);
+        let r = self.px(radius).min(w / 2).min(h / 2).max(0);
+        if w <= 0 || h <= 0 {
+            return;
         }
+        if let Some(ground) = ground {
+            self.fill(x + r, y + u, w - 2 * r, h - 2 * u, ground);
+            self.fill(x + u, y + r, r - u, h - 2 * r, ground);
+            self.fill(x + w - r, y + r, r - u, h - 2 * r, ground);
+        }
+        self.fill(x + r, y, w - 2 * r, u, edge);
+        self.fill(x + r, y + h - u, w - 2 * r, u, edge);
+        self.fill(x, y + r, u, h - 2 * r, edge);
+        self.fill(x + w - u, y + r, u, h - 2 * r, edge);
+        CORNERS.with_borrow_mut(|corners| {
+            let cells = corners
+                .entry((r, u))
+                .or_insert_with(|| corner(r, u, HIGH.get()));
+            for (at, &[outer, inner]) in cells.iter().enumerate() {
+                let (dx, dy) = (at as i32 % r, at as i32 / r);
+                if outer == 0 || ground.is_none() && inner >= 100 {
+                    continue;
+                }
+                for (px, py) in [
+                    (x + dx, y + dy),
+                    (x + w - 1 - dx, y + dy),
+                    (x + dx, y + h - 1 - dy),
+                    (x + w - 1 - dx, y + h - 1 - dy),
+                ] {
+                    let under = if outer < 100 || ground.is_none() {
+                        unsafe { GetPixel(self.dc, px, py) }
+                    } else {
+                        edge
+                    };
+                    if under > 0x00ff_ffff {
+                        // Outside what is being drawn.
+                        continue;
+                    }
+                    let rim = mix(under, edge, outer);
+                    let tint = mix(rim, ground.unwrap_or(under), inner);
+                    unsafe {
+                        SetPixelV(self.dc, px, py, tint);
+                    }
+                }
+            }
+        });
     }
     pub fn focus(&self, area: [i32; 4]) {
         if HIGH.get() {
             let [x, y, w, h] = area;
             let u = self.px(1);
-            self.corners([x + u, y + u, w - 2 * u, h - 2 * u], colors().bg);
+            self.corners([x + u, y + u, w - 2 * u, h - 2 * u], kit().ground);
         }
-        self.corners(area, colors().white);
+        self.corners(area, kit().ink);
     }
     fn corners(&self, area: [i32; 4], ink: Color) {
         let [x, y, w, h] = area;
@@ -1005,35 +1649,70 @@ impl Canvas {
             }
         }
     }
-    fn measure(&self, text: &str, size: i32, weight: i32) -> i32 {
+    pub(super) fn measure(&self, text: &str, size: i32, weight: i32) -> i32 {
+        self.width(text, Face(size * 10, weight))
+    }
+    /// How wide a line of words is in a face, in device pixels.
+    pub(super) fn width(&self, text: &str, words: Face) -> i32 {
+        if text.is_empty() {
+            return 0;
+        }
         let mut bounds = Rect::default();
         unsafe {
-            SelectObject(self.dc, font(self.px(size), weight));
+            SelectObject(self.dc, face(words, self.dpi));
             DrawTextW(self.dc, wide(text).as_ptr(), -1, &mut bounds, 0xC20);
         }
         bounds.right
     }
-    fn fit_mono(&self, text: &str, width: i32, max: i32) -> (i32, i32) {
-        for size in (MIN_FONT..=max).rev() {
-            let measured = self.measure(text, size, MONO);
-            if measured <= width {
-                return (size, measured);
-            }
+    /// How tall a face's own line is.
+    pub(super) fn height(&self, words: Face) -> i32 {
+        let mut bounds = Rect::default();
+        unsafe {
+            SelectObject(self.dc, face(words, self.dpi));
+            DrawTextW(self.dc, wide("Mg").as_ptr(), -1, &mut bounds, 0xC20);
         }
-        (MIN_FONT, width)
+        bounds.bottom
     }
     pub fn text(&self, area: [i32; 4], text: &str, size: i32, weight: i32, c: Color, center: bool) {
-        self.draw_text(
+        let words = Face(size.max(MIN_FONT) * 10, weight);
+        self.write(
             area,
             text,
-            font(self.px(size.max(MIN_FONT)), weight),
+            words,
             c,
-            center,
+            if center { Align::Centre } else { Align::Left },
         );
     }
-    fn draw_text(&self, area: [i32; 4], text: &str, face: Handle, c: Color, center: bool) {
+    /// One line of words standing in the middle of `area`'s height; cut with an ellipsis when it
+    /// is too long.
+    /// Selected words, letter on letter over the ones a field already drew.
+    fn selected(&self, [x, y, wide, tall]: [i32; 4], text: &str, words: Face) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let area = Rect {
+            left: x,
+            top: y,
+            right: x + wide,
+            bottom: y + tall,
+        };
+        unsafe {
+            SelectObject(self.dc, face(words, self.dpi));
+            SetBkMode(self.dc, 1);
+            SetTextColor(self.dc, kit().ink);
+            ExtTextOutW(
+                self.dc,
+                x,
+                y,
+                4,
+                &area,
+                units.as_ptr(),
+                units.len() as u32,
+                std::ptr::null(),
+            );
+        }
+    }
+    pub(super) fn write(&self, area: [i32; 4], text: &str, words: Face, c: Color, align: Align) {
         let [x, y, w, h] = area;
-        if w <= 0 || h <= 0 {
+        if w <= 0 || h <= 0 || text.is_empty() {
             return;
         }
         let mut rect = Rect {
@@ -1043,7 +1722,7 @@ impl Canvas {
             bottom: y + h,
         };
         unsafe {
-            SelectObject(self.dc, face);
+            SelectObject(self.dc, face(words, self.dpi));
             SetBkMode(self.dc, 1);
             SetTextColor(self.dc, c);
             let mut units = wide(text);
@@ -1065,15 +1744,68 @@ impl Canvas {
                     (fit.max(0) as usize, size[0])
                 }
             };
-            fit_text(&mut units, w, extent);
-            DrawTextW(
-                self.dc,
-                units.as_ptr(),
-                -1,
-                &mut rect,
-                0x824 | u32::from(center),
-            );
+            // Windows measures a line by its pen or by its ink; words that fit by either are whole.
+            if self.width(text, words) > w {
+                fit_text(&mut units, w, extent);
+            }
+            let align = match align {
+                Align::Left => 0,
+                Align::Centre => 1,
+                Align::Right => 2,
+            };
+            DrawTextW(self.dc, units.as_ptr(), -1, &mut rect, 0x824 | align);
         }
+    }
+    /// A whole line of code from `x` on in the canvas's middle, however far it runs.
+    pub(super) fn line(&self, x: i32, text: &str, words: Face, c: Color) {
+        if text.is_empty() {
+            return;
+        }
+        let mut rect = Rect {
+            left: x,
+            top: 0,
+            right: x + 1,
+            bottom: self.h,
+        };
+        unsafe {
+            SelectObject(self.dc, face(words, self.dpi));
+            SetBkMode(self.dc, 1);
+            SetTextColor(self.dc, c);
+            // No prefix, no clip, one line, in the middle.
+            DrawTextW(self.dc, wide(text).as_ptr(), -1, &mut rect, 0x924);
+        }
+    }
+    /// Words after words on one line, each in its own face and ink, from `x` on. Returns where
+    /// the line ends.
+    pub(super) fn run(&self, area: [i32; 4], parts: &[(&str, Face, Color)], gap: i32) -> i32 {
+        let [mut x, y, w, h] = area;
+        let end = x + w;
+        for &(text, words, ink) in parts {
+            if text.is_empty() || x >= end {
+                continue;
+            }
+            let width = self.width(text, words).min(end - x);
+            self.write([x, y, width + 1, h], text, words, ink, Align::Left);
+            x += width + gap;
+        }
+        x - gap
+    }
+    /// A cross from corner to corner of a square, `u` thick, its edges softened.
+    pub(super) fn cross(&self, x: i32, y: i32, size: i32, u: i32, ink: Color) {
+        let ground = kit().ground;
+        for i in 0..size {
+            for (dx, dy) in [(i, i), (size - 1 - i, i)] {
+                self.fill(x + dx, y + dy, u, 1, ink);
+                self.fill(x + dx - 1, y + dy, 1, 1, mix(ground, ink, 45));
+                self.fill(x + dx + u, y + dy, 1, 1, mix(ground, ink, 45));
+            }
+        }
+    }
+    /// A mark of a creature's or job's state, twelve across, its corner at `x`, `y`.
+    pub(super) fn state(&self, state: &str, x: i32, y: i32, ink: Color) {
+        // Its art keeps whole pixels, so between scales it stands a little over its place, evenly.
+        let half = self.px(12) / 2;
+        self.glyph(&status_mark(state), 12, x + half, y + half, ink);
     }
     pub fn full(&self) -> [i32; 4] {
         [0, 0, self.w, self.h]
@@ -1088,12 +1820,6 @@ fn fit_text(units: &mut Vec<u16>, width: i32, measure: impl Fn(&[u16], i32) -> (
     }
     let (_, dot) = measure(&[ELLIPSIS], width);
     let mut end = measure(text, (width - dot).max(0)).0.min(text.len());
-    if text.get(end) != Some(&0x20)
-        && let Some(boundary) = text[..end].iter().rposition(|&u| u == 0x20)
-        && boundary > 0
-    {
-        end = boundary;
-    }
     while end > 0 && matches!(units[end - 1], 0xd800..=0xdbff | 0x20 | 0x200d | ELLIPSIS) {
         end -= 1;
     }
@@ -1104,51 +1830,26 @@ fn fit_text(units: &mut Vec<u16>, width: i32, measure: impl Fn(&[u16], i32) -> (
 fn control_text(w: Handle) -> String {
     let mut words = [0u16; 512];
     let n = unsafe { GetWindowTextW(w, words.as_mut_ptr(), 512) };
-    let value = String::from_utf16_lossy(&words[..n.max(0) as usize]);
-    if matches!(
-        unsafe { GetDlgCtrlID(w) },
-        FILENAME | BYLINE | chat::REVIEW | town::FIRST..=town::LAST
-    ) {
-        value
-    } else {
-        value.replace('&', "")
-    }
-}
-fn header_tone(top: Color, ground: Color, y: i32, height: i32) -> Color {
-    let t = (100 * y / (height - 1).max(1)).clamp(0, 100);
-    mix(top, ground, (t * t * (300 - 2 * t) / 10000) as u32)
+    String::from_utf16_lossy(&words[..n.max(0) as usize])
 }
 
-fn daylight_margin(w: Handle, dc: Handle) -> Option<isize> {
+/// What the window itself paints: its ground, the seam's and panes' rules, the panel's ground
+/// and the boxes round the fields and cards. The controls paint over it.
+fn surface(w: Handle, dc: Handle) -> Option<isize> {
     let mut client = Rect::default();
-    let mut sky = Rect::default();
     unsafe {
-        if GetClientRect(w, &mut client) == 0 || GetWindowRect(GetDlgItem(w, SKY), &mut sky) == 0 {
+        if GetClientRect(w, &mut client) == 0 {
             return None;
         }
     }
-    let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
-    let c = Canvas {
+    let target = Canvas {
         dc,
-        dpi,
+        dpi: unsafe { GetDpiForWindow(w) }.max(96) as i32,
         w: client.right,
         h: client.bottom,
     };
-    if c.w * 96 / dpi < 760 {
-        return None;
-    }
     let saved = unsafe { SaveDC(dc) };
-    c.fill(0, 0, c.w, c.h, DAY.bg);
-    let left = (sky.right - sky.left).clamp(0, c.w);
-    let height = c.px((c.h * 96 / dpi / 19).clamp(12, 52) - 4);
-    let corner = c.px(10).min(c.w - left);
-    for y in 0..height {
-        let color = header_tone(DAY_SKY.get(), DAY.bg, y, height);
-        c.fill(left + corner, y, c.w - left - corner, 1, color);
-        for dx in 0..corner {
-            c.fill(left + dx, y, 1, 1, header_tone(DAY.bg, color, dx, corner));
-        }
-    }
+    clip_drawn(&target, room::paint_surface);
     unsafe {
         RestoreDC(dc, saved);
     }
@@ -1157,12 +1858,13 @@ fn daylight_margin(w: Handle, dc: Handle) -> Option<isize> {
 
 pub(super) fn message(w: Handle, kind: u32, a: usize, b: isize) -> Option<isize> {
     match kind {
-        0x14 if a != 0 && DAYLIGHT.get() && !HIGH.get() => daylight_margin(w, a as Handle),
+        0x14 if a != 0 => surface(w, a as Handle),
         0x2b if b != 0 => {
             let item = unsafe { &*(b as *const Item) };
             if !(2..=5).contains(&item.kind) {
                 return None;
             }
+            let id = item.id as i32;
             let dc = item.dc;
             let saved = unsafe { SaveDC(dc) };
             let canvas = Canvas {
@@ -1172,17 +1874,29 @@ pub(super) fn message(w: Handle, kind: u32, a: usize, b: isize) -> Option<isize>
                 h: item.rect.bottom - item.rect.top,
             };
             if canvas.w > 0 && canvas.h > 0 {
-                if item.id as i32 == LIST {
-                    list_item(&canvas, item);
-                } else if item.kind == 3 {
-                    contact(&canvas, item);
-                } else if item.id as i32 == SKY {
-                    backdrop(&canvas);
-                    if keyboard_focus(item.child) {
-                        canvas.focus(canvas.full());
+                if item.kind == 2 {
+                    list_row(&canvas, item);
+                } else if id == SKY {
+                    if !cover::hides_town(w) {
+                        backdrop(w, &canvas);
                     }
+                } else if id == COVER {
+                    clip_drawn(&canvas, |c| cover::draw(w, c));
                 } else {
-                    control(w, &canvas, item);
+                    let press = Press {
+                        hot: room::hot(item.child),
+                        pressed: shows_pressed(w, id, item.state & 1 != 0),
+                        disabled: item.state & 4 != 0,
+                        focused: keyboard_focus(item.child),
+                    };
+                    whole(&canvas, [0, 0], |c| {
+                        if over_town(id) {
+                            scene::sky_under_control(w, item.child, c);
+                        } else {
+                            c.fill(0, 0, c.w, c.h, ground(id));
+                        }
+                        control(w, c, id, item.child, press);
+                    });
                 }
             }
             unsafe {
@@ -1193,29 +1907,72 @@ pub(super) fn message(w: Handle, kind: u32, a: usize, b: isize) -> Option<isize>
         0x132..=0x138 if !HIGH.get() => {
             let dc = a as Handle;
             let id = unsafe { GetDlgCtrlID(b) };
-            let bg = if matches!(id, chat::DRAFT | chat::ROSTER)
-                || kind == 0x134 && !matches!(id, LIST | SEARCH)
-            {
-                colors().lift
-            } else {
-                colors().bg
+            let k = kit();
+            let ink = match id {
+                chat::NOTE => k.label,
+                GATE_NAME => gate::name_ink().unwrap_or(k.prose),
+                _ => k.prose,
             };
-            let fg = if matches!(id, STATUS | chat::NOTE) {
-                mix(colors().muted, colors().text, 36)
-            } else if matches!(id, chat::TRANSCRIPT | SEARCH | chat::DRAFT | DETAIL) {
-                colors().white
-            } else {
-                colors().text
-            };
+            let bg = ground(id);
             unsafe {
                 SetBkColor(dc, bg);
-                SetTextColor(dc, fg);
+                SetTextColor(dc, ink);
                 SetDCBrushColor(dc, bg);
                 Some(GetStockObject(18))
             }
         }
         _ => None,
     }
+}
+
+/// How a row of a list stands.
+#[derive(Clone, Copy)]
+pub(super) struct Row {
+    pub index: usize,
+    /// The listbox's own place in it, moved by the arrow keys.
+    pub at: bool,
+    pub hot: bool,
+    pub focused: bool,
+}
+
+fn list_row(target: &Canvas, it: &Item) {
+    let id = it.id as i32;
+    if it.index == u32::MAX {
+        return;
+    }
+    let row = Row {
+        index: it.index as usize,
+        at: it.state & 1 != 0,
+        hot: room::hot_row(it.child, it.index),
+        focused: keyboard_focus(it.child) && it.state & 1 != 0,
+    };
+    // Changed lines scroll sideways under their numbers, which stay: each row is drawn as wide as
+    // the list and no wider.
+    let slid = if id == DIFF {
+        unsafe { GetScrollPos(it.child, 0) }
+    } else {
+        0
+    };
+    let mut view = Rect::default();
+    unsafe { GetClientRect(it.child, &mut view) };
+    let left = if id == DIFF { 0 } else { it.rect.left };
+    let target = &Canvas {
+        w: if id == DIFF { view.right } else { target.w },
+        ..*target
+    };
+    if target.w <= 0 {
+        return;
+    }
+    whole(target, [left, it.rect.top], |c| {
+        c.fill(0, 0, c.w, c.h, ground(id));
+        match id {
+            LIST | HOME..=LAST_HOME => rail::draw_row(c, id, row),
+            FILES | DIFF | LOG => panel::draw_row(c, id, row, slid),
+            POP_LIST => picker::draw_row(c, row, view.bottom - it.rect.top),
+            ANSWERS => cards::draw_choice(c, row),
+            _ => {}
+        }
+    });
 }
 
 struct BackBuffer {
@@ -1276,197 +2033,251 @@ impl Drop for BackBuffer {
     }
 }
 
-fn backdrop(target: &Canvas) {
+/// The controls that stand over the town, on the town's own pixels: the title bar's parts, the
+/// town's names, tools and signs, and the seam at its foot.
+pub(super) fn over_town(id: i32) -> bool {
+    OVER_TOWN.contains(&id)
+}
+const OVER_TOWN: [i32; 26] = [
+    HOME_MARK,
+    GAUGE,
+    GAUGE + 1,
+    LAST_GAUGE,
+    MINIMISE,
+    MAXIMISE,
+    SHUT,
+    town::FIRST,
+    town::FIRST + 1,
+    town::LAST,
+    town::BEFORE,
+    town::AFTER,
+    camera::LEFT,
+    camera::RIGHT,
+    camera::VIEW,
+    camera::STYLE,
+    camera::LIGHT,
+    camera::MAP,
+    SIGN,
+    SIGN + 1,
+    SIGN + 2,
+    SIGN + 3,
+    SIGN + 4,
+    LAST_SIGN,
+    SEAM,
+    PLAN_CARD,
+];
+
+/// Draws `target` off screen and shows it at once at `at`, so the screen never holds it half
+/// drawn: its ground filled but not yet its words.
+fn whole(target: &Canvas, at: [i32; 2], draw: impl FnOnce(&Canvas)) {
     thread_local! {
         static BUFFER: RefCell<Option<BackBuffer>> = const { RefCell::new(None) };
     }
     BUFFER.with_borrow_mut(|slot| {
-        if slot.as_ref().is_none_or(|b| b.size != (target.w, target.h)) {
-            *slot = BackBuffer::new(target);
+        if slot
+            .as_ref()
+            .is_none_or(|b| b.size.0 < target.w || b.size.1 < target.h)
+        {
+            let size = slot.as_ref().map_or((0, 0), |b| b.size);
+            *slot = BackBuffer::new(&Canvas {
+                w: target.w.max(size.0),
+                h: target.h.max(size.1),
+                ..*target
+            });
         }
         let Some(buffer) = slot else {
-            return scene::draw(target);
+            return;
         };
-        let dc = buffer.dc;
         unsafe {
-            let saved = SaveDC(dc);
-            scene::draw(&Canvas { dc, ..*target });
-            RestoreDC(dc, saved);
-            BitBlt(target.dc, 0, 0, target.w, target.h, dc, 0, 0, 0x00cc0020);
+            let saved = SaveDC(buffer.dc);
+            draw(&Canvas {
+                dc: buffer.dc,
+                ..*target
+            });
+            RestoreDC(buffer.dc, saved);
+            BitBlt(
+                target.dc, at[0], at[1], target.w, target.h, buffer.dc, 0, 0, 0x00cc0020,
+            );
         }
     });
 }
 
-const HIGHLIGHTED_NAME_USES_TEXT_INK: bool = true;
-
-fn contact(c: &Canvas, it: &Item) {
-    let (x, y) = (it.rect.left, it.rect.top);
-    let active = it.state & 1 != 0;
-    let p = if HIGH.get() {
-        system_palette(active, false, it.state & 4 != 0, false)
-    } else {
-        colors()
-    };
-    c.fill(
-        x,
-        y,
-        c.w,
-        c.h,
-        if active && !HIGH.get() {
-            p.border
-        } else {
-            p.lift
-        },
-    );
-    if it.index == u32::MAX {
+/// Puts a box behind words that are drawn already on the window's ground: what is that ground
+/// takes the box's, and the words stay.
+pub(super) fn behind(c: &Canvas, area: [i32; 4]) {
+    let well = kit().well;
+    behind_with(c, area, well, well);
+}
+/// The same with a ground and an edge of its own. The part of it outside the canvas is left.
+pub(super) fn behind_with(c: &Canvas, area: [i32; 4], ground: Color, edge: Color) {
+    let k = kit();
+    let top = area[1].max(-c.px(8));
+    let foot = (area[1] + area[3]).min(c.h + c.px(8));
+    let [x, y, w, h] = [area[0], top, area[2], foot - top];
+    if HIGH.get() || w <= 0 || h <= 0 {
         return;
     }
-    let label = item_text(it.child, it.index, 0x149, 0x148);
-    let mut dx = c.px(10);
-    if it.data > 0 {
-        scene::portrait(c, it.data - 1, x + c.px(19), y + c.h / 2);
-        dx = c.px(39);
-    }
-    let ink = if HIGH.get() || active && HIGHLIGHTED_NAME_USES_TEXT_INK {
-        p.text
-    } else {
-        coat(it.data.wrapping_sub(1))
+    let size = Canvas { w, h, ..*c };
+    let (Some(words), Some(boxed)) = (BackBuffer::new(&size), BackBuffer::new(&size)) else {
+        return;
     };
-    c.text(
-        [x + dx, y, c.w - dx - c.px(5), c.h],
-        &label,
-        13,
-        600,
-        ink,
-        false,
-    );
-}
-fn item_text(child: Handle, index: u32, len: u32, get: u32) -> String {
-    let n = unsafe { SendMessageW(child, len, index as usize, 0) };
-    if n <= 0 {
-        return String::new();
+    unsafe {
+        for buffer in [&words, &boxed] {
+            BitBlt(buffer.dc, 0, 0, w, h, c.dc, x, y, 0x00cc0020);
+        }
+        Canvas {
+            dc: boxed.dc,
+            ..size
+        }
+        .rounded([0, area[1] - y, w, area[3]], 2, Some(ground), edge);
+        GdiTransparentBlt(boxed.dc, 0, 0, w, h, words.dc, 0, 0, w, h, k.ground);
+        BitBlt(c.dc, x, y, w, h, boxed.dc, 0, 0, 0x00cc0020);
     }
-    let mut data = vec![0u16; n as usize + 1];
-    let copied = unsafe { SendMessageW(child, get, index as usize, data.as_mut_ptr() as isize) };
-    String::from_utf16_lossy(&data[..(copied.max(0) as usize).min(n as usize)])
 }
 
-thread_local! {
-    static FEED_ROWS: RefCell<Vec<[String; 3]>> = const { RefCell::new(Vec::new()) };
-    static QUESTION: RefCell<(String, String)> = RefCell::default();
-}
-
-pub(super) fn bind_rows(feed: &Feed) {
-    FEED_ROWS.replace(
-        feed.shown
-            .iter()
-            .map(|&i| {
-                let entry = &feed.entries[i];
-                [
-                    feed.name(entry).to_owned(),
-                    entry.state.clone(),
-                    entry.title.clone(),
-                ]
-            })
-            .collect(),
-    );
-}
-
-pub(super) fn request_text(name: &str, question: &str) -> String {
-    QUESTION.replace((name.to_owned(), question.to_owned()));
-    format!("{name}   ·   {question}")
-}
-
-fn row_parts(index: usize, sample: bool) -> [String; 3] {
-    let mut parts = FEED_ROWS.with_borrow(|rows| rows.get(index).cloned().unwrap_or_default());
-    if sample && let Some((title, _, _)) = result::revision(&parts[2]) {
-        parts[2].truncate(title.len());
-    }
-    parts
-}
-
-fn named_line(available: i32, measured: i32, minimum: i32, gap: i32) -> (i32, i32) {
-    let space = available.max(0);
-    let name = measured.min(space);
-    (name, (name.max(minimum) + gap).min(space))
-}
-
-fn list_item(c: &Canvas, it: &Item) {
-    let y = it.rect.top;
-    let px = |v| c.px(v);
-    let selected = it.state & 1 != 0;
-    let p = if HIGH.get() {
-        system_palette(selected, false, false, false)
-    } else {
-        colors()
-    };
-    let focused = keyboard_focus(it.child);
-    let active = selected || room::hot_row(it.index);
-    let bg = if active && !HIGH.get() { p.lift } else { p.bg };
-    c.fill(0, y, c.w, c.h, bg);
-    if it.index == u32::MAX {
+/// Draws only the part of `target` that is being painted, off screen, and shows it at once.
+fn clip_drawn(target: &Canvas, draw: impl FnOnce(&Canvas)) {
+    let mut clip = Rect::default();
+    let kind = unsafe { GetClipBox(target.dc, &mut clip) };
+    if kind == 1 {
         return;
     }
-    let [ref name, ref state, ref title] = row_parts(it.index as usize, room::sample());
-    let ink = if HIGH.get() {
-        p.text
-    } else {
-        it.data.checked_sub(1).map_or(p.text, coat)
+    if kind == 0 {
+        clip = Rect {
+            left: 0,
+            top: 0,
+            right: target.w,
+            bottom: target.h,
+        };
+    }
+    let part = Canvas {
+        w: clip.right - clip.left,
+        h: clip.bottom - clip.top,
+        ..*target
     };
-    let muted = mix(p.muted, p.text, 51);
-    if c.h < px(48) {
-        let cy = y + c.h / 2;
-        status(c, p, state, px(14), cy);
-        let (width, title_x) = named_line(c.w - px(30), c.measure(name, 14, 700), px(88), px(4));
-        c.text([px(30), y, width, c.h], name, 14, 700, ink, false);
-        let start = px(30) + title_x;
-        c.text([start, y, c.w - start, c.h], title, 12, MONO, muted, false);
-    } else {
-        status(c, p, state, px(10), y + px(16));
-        c.text([px(22), y, c.w - px(22), px(32)], name, 14, 700, ink, false);
-        c.text(
-            [px(4), y + px(27), c.w - px(4), px(20)],
-            title,
-            c.fit_mono(title, c.w - px(4), 12).0,
-            MONO,
-            muted,
-            false,
+    if part.w <= 0 || part.h <= 0 {
+        return;
+    }
+    let Some(buffer) = BackBuffer::new(&part) else {
+        return draw(target);
+    };
+    unsafe {
+        SetViewportOrgEx(buffer.dc, -clip.left, -clip.top, std::ptr::null_mut());
+        draw(&Canvas {
+            dc: buffer.dc,
+            ..*target
+        });
+        SetViewportOrgEx(buffer.dc, 0, 0, std::ptr::null_mut());
+        BitBlt(
+            target.dc, clip.left, clip.top, part.w, part.h, buffer.dc, 0, 0, 0x00cc0020,
         );
     }
-    if active && !selected && HIGH.get() {
-        c.fill(0, y, px(2), c.h, p.text);
-    }
-    if selected && focused {
-        c.focus([0, y, c.w, c.h]);
-    }
 }
 
-fn status(c: &Canvas, p: Palette, state: &str, x: i32, y: i32) {
-    let ink = match state {
-        "needs you" | "needs-you" => p.amber,
-        "stuck" | "stopped" => p.rose,
-        "working" => p.blue,
-        _ => p.text,
-    };
-    c.glyph(&status_mark(state), 12, x, y, ink);
+/// The town and everything that stands over it, drawn in one pass, so nothing over the town ever
+/// shows without the town under it or the town without what stands over it.
+fn backdrop(w: Handle, target: &Canvas) {
+    thread_local! {
+        static BUFFER: RefCell<Option<BackBuffer>> = const { RefCell::new(None) };
+    }
+    BUFFER.with_borrow_mut(|slot| {
+        // A town between two heights keeps the largest buffer it needed.
+        let fresh = slot
+            .as_ref()
+            .is_none_or(|b| b.size.0 != target.w || b.size.1 < target.h);
+        if fresh {
+            *slot = BackBuffer::new(target);
+        }
+        let parts = frame::parts(w);
+        let Some(buffer) = slot else {
+            return scene::draw(target, &parts);
+        };
+        let mut clip = Rect::default();
+        let kind = unsafe { GetClipBox(target.dc, &mut clip) };
+        if kind == 1 {
+            return;
+        }
+        let [x, y, width, height] = if fresh || kind == 0 {
+            [0, 0, target.w, target.h]
+        } else {
+            [
+                clip.left,
+                clip.top,
+                clip.right - clip.left,
+                clip.bottom - clip.top,
+            ]
+        };
+        let dc = buffer.dc;
+        unsafe {
+            let saved = SaveDC(dc);
+            IntersectClipRect(dc, x, y, x + width, y + height);
+            scene::draw(&Canvas { dc, ..*target }, &parts);
+            let sky = GetDlgItem(w, SKY);
+            if keyboard_focus(sky) {
+                let c = Canvas { dc, ..*target };
+                let u = c.px(3);
+                c.focus([u, u, c.w - 2 * u, c.h - 2 * u]);
+            }
+            for id in OVER_TOWN {
+                let area = frame::area_of(w, id);
+                let apart = area.right <= x
+                    || area.left >= x + width
+                    || area.bottom <= y
+                    || area.top >= y + height;
+                if apart || area.right <= area.left {
+                    continue;
+                }
+                let child = GetDlgItem(w, id);
+                let button = !matches!(id, SEAM | PLAN_CARD);
+                let down = button && SendMessageW(child, 0xf2, 0, 0) & 4 != 0;
+                let level = SaveDC(dc);
+                IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
+                SetViewportOrgEx(dc, area.left, area.top, std::ptr::null_mut());
+                let c = Canvas {
+                    dc,
+                    dpi: target.dpi,
+                    w: area.right - area.left,
+                    h: area.bottom - area.top,
+                };
+                control(
+                    w,
+                    &c,
+                    id,
+                    child,
+                    Press {
+                        hot: room::hot(child),
+                        pressed: shows_pressed(w, id, down),
+                        disabled: IsWindowEnabled(child) == 0,
+                        focused: keyboard_focus(child),
+                    },
+                );
+                RestoreDC(dc, level);
+            }
+            RestoreDC(dc, saved);
+            BitBlt(target.dc, x, y, width, height, dc, x, y, 0x00cc0020);
+        }
+    });
 }
 
+/// A job's state as a mark twelve across. Each has its own shape, so none needs its colour.
 fn status_mark(state: &str) -> [u16; 12] {
     match state {
+        // The kit's plain tick.
         "delivered" => [
-            0b000011110000,
-            0b001100001100,
-            0b010000000010,
-            0b010000001010,
-            0b100000010001,
-            0b100000100001,
-            0b100101000001,
-            0b100010000001,
-            0b010000000010,
-            0b010000000010,
-            0b001100001100,
-            0b000011110000,
+            0,
+            0,
+            0b000000000011,
+            0b000000001111,
+            0b000000011110,
+            0b011000111100,
+            0b011101111000,
+            0b001111110000,
+            0b000111100000,
+            0b000011000000,
+            0,
+            0,
         ],
+        // Words come back: a bubble.
         "replied" => [
             0b001111111100,
             0b010000000010,
@@ -1481,76 +2292,90 @@ fn status_mark(state: &str) -> [u16; 12] {
             0b001100000000,
             0b001000000000,
         ],
-        "earned" => [
-            0b000001000000,
-            0b000001000000,
-            0b000010100000,
-            0b000010010000,
-            0b111100001111,
-            0b010000000010,
-            0b001000000100,
-            0b000100001000,
-            0b001000000100,
-            0b001001100100,
-            0b010110011010,
+        // A filled tile with the mark knocked out of it.
+        "needs-you" => [
+            0b001111111100,
+            0b011111111110,
+            0b111110011111,
+            0b111110011111,
+            0b111110011111,
+            0b111110011111,
+            0b111110011111,
+            0b111111111111,
+            0b111110011111,
+            0b111110011111,
+            0b011111111110,
+            0b001111111100,
+        ],
+        "stopped" => [
+            0,
+            0b011111111110,
+            0b011111111110,
             0b011000000110,
-        ],
-        "needs you" | "needs-you" => [
+            0b011000000110,
+            0b011000000110,
+            0b011000000110,
+            0b011000000110,
+            0b011000000110,
             0b011111111110,
-            0b100000000001,
-            0b100001000001,
-            0b100001000001,
-            0b100001000001,
-            0b100001000001,
-            0b100001000001,
-            0b100000000001,
-            0b100001000001,
-            0b100000000001,
-            0b100000000001,
             0b011111111110,
+            0,
         ],
-        "stuck" | "stopped" => [
-            0b000000000000,
-            0b011111111110,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b010000000010,
-            0b011111111110,
-            0b000000000000,
+        "paused" => [
+            0,
+            0,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0b001110011100,
+            0,
+            0,
         ],
-        "asleep" | "at home" => [
-            0b000011110000,
-            0b001100100000,
-            0b010001000000,
-            0b010001000000,
-            0b100001000000,
-            0b100000100000,
-            0b100000010000,
-            0b100000001111,
-            0b010000000010,
-            0b010000000010,
-            0b001100001100,
-            0b000011110000,
+        // Three steps climbing: at work.
+        "working" => [
+            0,
+            0,
+            0,
+            0b000001110000,
+            0b000001110000,
+            0b000001110000,
+            0,
+            0b111000000111,
+            0b111000000111,
+            0b111000000111,
+            0,
+            0,
         ],
+        // Nothing asked of it yet.
         _ => [
-            0b000000000000,
-            0b000000000000,
-            0b000000000000,
-            0b000011100000,
-            0b000010100000,
-            0b000011100000,
-            0b111000001110,
-            0b101000001010,
-            0b111000001110,
-            0b000000000000,
-            0b000000000000,
-            0b000000000000,
+            0,
+            0,
+            0,
+            0,
+            0b000011110000,
+            0b000010010000,
+            0b000010010000,
+            0b000011110000,
+            0,
+            0,
+            0,
+            0,
         ],
+    }
+}
+/// The ink of a job's state.
+pub(super) fn state_ink(k: &Kit, state: &str) -> Color {
+    match state {
+        "needs-you" => k.amber,
+        "working" => k.work,
+        "delivered" => k.done,
+        "stopped" => k.cut,
+        "replied" => k.glyph,
+        _ => k.quiet,
     }
 }
 
@@ -1574,11 +2399,12 @@ const CHEVRON_RIGHT: &[u16] = &[24, 12, 6, 3, 6, 12, 24];
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetScrollPos(w: Handle, bar: i32) -> i32;
     fn GetDC(w: Handle) -> Handle;
     fn ReleaseDC(w: Handle, dc: Handle) -> i32;
 }
 
-fn with_canvas<T>(w: Handle, dpi: i32, measure: impl FnOnce(&Canvas) -> T) -> Option<T> {
+pub(super) fn with_canvas<T>(w: Handle, dpi: i32, measure: impl FnOnce(&Canvas) -> T) -> Option<T> {
     unsafe {
         let dc = GetDC(w);
         if dc == 0 {
@@ -1597,100 +2423,7 @@ fn with_canvas<T>(w: Handle, dpi: i32, measure: impl FnOnce(&Canvas) -> T) -> Op
         Some(value)
     }
 }
-
-pub(super) fn roster_width(w: Handle) {
-    let dpi = unsafe { GetDpiForWindow(w) }.max(96) as i32;
-    let roster = unsafe { GetDlgItem(w, chat::ROSTER) };
-    let count = unsafe { SendMessageW(roster, 0x146, 0, 0) }.max(0);
-    let Some(width) = with_canvas(w, dpi, |c| {
-        let bar = unsafe { GetSystemMetricsForDpi(2, display_dpi(w)) };
-        let longest = (0..count)
-            .map(|index| {
-                let label = item_text(roster, index as u32, 0x149, 0x148);
-                c.measure(&label, 13, 600)
-            })
-            .max()
-            .unwrap_or(0);
-        (longest + c.px(48) + bar).clamp(c.px(230), c.px(400))
-    }) else {
-        return;
-    };
-    unsafe {
-        SendMessageW(roster, 0x160, width as usize, 0);
-    }
-}
-
-pub(super) fn feed_measure(w: Handle, dpi: i32, sample: bool) -> room::FeedMeasure {
-    with_canvas(w, dpi, |c| {
-        let child = unsafe { GetDlgItem(w, LIST) };
-        let count = unsafe { SendMessageW(child, 0x18b, 0, 0) }.max(0) as i32;
-        let mut width = 0;
-        for index in 0..count {
-            let [ref name, _, ref title] = row_parts(index as usize, sample);
-            width = width
-                .max(c.measure(name, 14, 700) + c.px(26))
-                .max(c.measure(title, 12, MONO) + c.px(8));
-            if width >= c.px(room::MAX_RAIL) {
-                break;
-            }
-        }
-        let bar = unsafe { GetSystemMetricsForDpi(2, display_dpi(w)) };
-        room::FeedMeasure {
-            width: (width * 96 + dpi - 1) / dpi,
-            count,
-            bar: (bar * 96 + dpi - 1) / dpi,
-        }
-    })
-    .unwrap_or_default()
-}
-
-pub(super) fn measurements(w: Handle, dpi: i32, state: room::State) -> room::Measurements {
-    with_canvas(w, dpi, |c| {
-        let logical = |pixels: i32| (pixels * 96 + dpi - 1) / dpi;
-        let mut result = room::Measurements::default();
-        if state.tools {
-            for (i, &id) in camera::CONTROLS.iter().enumerate() {
-                let label = control_text(unsafe { GetDlgItem(w, id) });
-                for (row, size) in result.strip.iter_mut().zip([12, MIN_FONT]) {
-                    let pixels = if matches!(id, camera::LEFT | camera::RIGHT) {
-                        5 * c.px(1)
-                    } else {
-                        c.measure(&label, size, MONO)
-                    };
-                    row[i] = logical(pixels);
-                }
-            }
-        }
-        if state.ask || state.waiting {
-            result.request_width = chat::REQUEST_BUTTONS
-                .iter()
-                .map(|(_, label)| logical(c.measure(label, MIN_FONT, MONO) + c.px(12)))
-                .max()
-                .unwrap_or_default();
-        }
-        if state.reading {
-            result.counters = [REVISION, FILE_INDEX].map(|id| {
-                let label = control_text(unsafe { GetDlgItem(w, id) });
-                logical(c.measure(&label, MIN_FONT, MONO)) + 6
-            });
-            let label = control_text(unsafe { GetDlgItem(w, BYLINE) });
-            let inset = if scene::resident_id(BYLINE).is_some() {
-                36
-            } else {
-                3
-            };
-            result.byline = inset + logical(c.measure(&label, 14, 700)) + 6;
-        }
-        if state.result {
-            let label = control_text(unsafe { GetDlgItem(w, chat::CHAT_RESULT) });
-            result.open = (logical(c.measure(&label, 12, MONO)) + 8).max(8);
-        }
-        result
-    })
-    .unwrap_or_default()
-}
-
-fn strip_label(c: &Canvas, p: Palette, id: i32, label: &str, ink: Color) {
+fn strip_label(c: &Canvas, ground: Color, id: i32, label: &str, ink: Color) {
     let cy = c.h / 2;
     let left = matches!(id, camera::LEFT | town::BEFORE);
     let mark = if left { CHEVRON_LEFT } else { CHEVRON_RIGHT };
@@ -1709,7 +2442,7 @@ fn strip_label(c: &Canvas, p: Palette, id: i32, label: &str, ink: Color) {
     };
     let start = (c.w - width - gap - chip) / 2;
     let area = [start + width + gap, (c.h - chip) / 2, chip, chip];
-    c.step(area, p.bg, p.muted);
+    c.boxed(area, ground, mix(ground, kit().glyph, 60));
     if turn {
         c.glyph(mark, 5, start + width / 2, cy, ink);
         let arrow = if left {
@@ -1731,310 +2464,178 @@ fn strip_label(c: &Canvas, p: Palette, id: i32, label: &str, ink: Color) {
     c.text(area, key, MIN_FONT, MONO, ink, true);
 }
 
-fn request_space(available: i32, name: i32, question: i32, minimum: i32, gap: i32) -> (i32, i32) {
-    let width = name
-        .min((available - gap - question).max(minimum))
-        .min(available.max(0));
-    (width, width + gap)
-}
-
-fn question_lines(line: &str, cells: usize) -> [&str; 2] {
-    let Some((end, _)) = line.char_indices().nth(cells) else {
-        return [line, ""];
-    };
-    let split = line[..end]
-        .rfind(' ')
-        .filter(|&n| {
-            !line[end..].starts_with(' ')
-                && n > 0
-                && (file_question(line).is_none()
-                    || line[n..].trim_start().chars().count() <= cells)
-        })
-        .unwrap_or(end);
-    [&line[..split], line[split..].trim_start()]
-}
-
-fn file_question(line: &str) -> Option<(&str, &str)> {
-    ["asks to read ", "asks to edit ", "asks to write "]
-        .into_iter()
-        .find_map(|prefix| line.strip_prefix(prefix).map(|path| (prefix, path)))
-}
-
-fn request_label(line: &str, limit: usize) -> String {
-    if let Some((prefix, path)) = file_question(line) {
-        let keep = limit.saturating_sub(prefix.len() + 1);
-        let skip = path.chars().count().saturating_sub(keep);
-        if skip > 1 {
-            return format!("{prefix}…{}", path.chars().skip(skip).collect::<String>());
+/// Lines of at most `cells` characters, broken at spaces and after path separators;
+pub(super) fn code_wrap(text: &str, cells: usize) -> Vec<String> {
+    let cells = cells.max(1);
+    let chars: Vec<char> = text.chars().collect();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        if chars.len() - start <= cells {
+            lines.push(chars[start..].iter().collect());
+            break;
         }
+        let window = &chars[start..=start + cells];
+        let cut = (1..=cells)
+            .rev()
+            .find(|&i| window[i] == ' ' || matches!(window[i - 1], '/' | '\\'));
+        let (end, next) = match cut {
+            Some(i) if window[i] == ' ' => (i, i + 1),
+            Some(i) => (i, i),
+            None => (cells, cells),
+        };
+        lines.push(chars[start..start + end].iter().collect());
+        start += next;
     }
-    line.to_owned()
+    lines
 }
 
-fn control(w: Handle, c: &Canvas, it: &Item) {
-    let id = it.id as i32;
-    let px = |v| c.px(v);
-    let hot = room::hot(it.child);
-    let pressed = it.state & 1 != 0;
-    let disabled = it.state & 4 != 0;
-    let focused = keyboard_focus(it.child);
-    let p = if HIGH.get() && enter_click(id) {
-        system_palette(
-            hot || pressed || scene::selected(id),
-            true,
-            disabled,
-            matches!(id, chat::CHAT_RESULT | LATEST) || id == READ && !town::shown(w, BACK),
-        )
-    } else {
-        colors()
-    };
-    let name = control_text(it.child);
-    c.fill(0, 0, c.w, c.h, p.bg);
-    let inset = px(3);
-    let face = [inset, inset, c.w - 2 * inset, c.h - 2 * inset];
-    match id {
-        town::HEADLINE => scene::headline(c),
-        town::FIRST..=town::LAST => {
-            if !HIGH.get() {
-                scene::sky_under_control(w, it.child, c);
+/// However quick the click, a press shows at least this long.
+const PRESS_MS: u128 = 90;
+pub(super) const PRESS_TIMER: usize = 6;
+thread_local! {
+    static PRESSES: RefCell<HashMap<i32, std::time::Instant>> = RefCell::new(HashMap::new());
+}
+
+/// A button went down under the pointer: it shows pressed from this moment.
+pub(super) fn press(id: i32) {
+    PRESSES.with_borrow_mut(|presses| {
+        presses.insert(id, std::time::Instant::now());
+    });
+}
+
+/// Whether button `id` shows pressed: while it is down, and after a quick release until the press
+/// has shown for `PRESS_MS`, when a timer on `w` has it painted again.
+fn shows_pressed(w: Handle, id: i32, down: bool) -> bool {
+    PRESSES.with_borrow_mut(|presses| {
+        let Some(at) = presses.get(&id) else {
+            return down;
+        };
+        let shown = at.elapsed().as_millis();
+        if down || shown < PRESS_MS {
+            if !down {
+                let left = (PRESS_MS - shown) as u32 + 1;
+                unsafe {
+                    super::SetTimer(w, PRESS_TIMER, left, 0);
+                }
             }
+            return true;
+        }
+        presses.remove(&id);
+        false
+    })
+}
+
+/// The buttons whose quick press has now shown long enough.
+pub(super) fn lapsed_presses() -> Vec<i32> {
+    PRESSES.with_borrow(|presses| {
+        presses
+            .iter()
+            .filter(|(_, at)| at.elapsed().as_millis() >= PRESS_MS)
+            .map(|(&id, _)| id)
+            .collect()
+    })
+}
+/// Draws a control on the ground already under it.
+fn control(w: Handle, c: &Canvas, id: i32, child: Handle, press: Press) {
+    let k = kit();
+    let Press {
+        hot,
+        pressed,
+        disabled,
+        focused,
+    } = press;
+    let name = || control_text(child);
+    match id {
+        HOME_MARK => frame::draw_mark(c, press),
+        GAUGE..=LAST_GAUGE => return frame::draw_gauge(c, (id - GAUGE) as usize, press),
+        PLAN_CARD => return plans::draw(c),
+        MINIMISE..=SHUT => return frame::draw(w, c, id),
+        SEAM => return seam::draw(w, c, press),
+        SIGN..=LAST_SIGN => return signs::draw(c, (id - SIGN) as usize, press),
+        town::FIRST..=town::LAST => {
             if pressed || hot {
                 c.focus(c.full());
             }
-            let old = OVER_ART.replace(true);
             scene::chip(c, (id - town::FIRST) as usize);
-            OVER_ART.set(old);
         }
         camera::FLAT..=camera::VIEW | town::BEFORE | town::AFTER => {
-            if !HIGH.get() {
-                scene::sky_under_control(w, it.child, c);
-            }
             let active = scene::selected(id);
-            let ink = if hot || focused {
-                p.white
-            } else if active {
-                p.violet
+            let ink = if hot || focused || active {
+                k.ink
             } else {
-                p.text
+                k.glyph
             };
-            if pressed || hot || active || HIGH.get() {
-                c.step(
-                    face,
-                    if pressed && !HIGH.get() {
-                        p.border
-                    } else {
-                        p.lift
-                    },
-                    if active { p.violet } else { p.muted },
-                );
-            }
-            strip_label(c, p, id, &name, ink);
-        }
-        RULE => c.fill(0, 0, c.w, c.h, p.muted),
-        BYLINE => {
-            let skin = scene::resident_id(BYLINE);
-            let mut x = px(3);
-            if let Some(skin) = skin {
-                scene::portrait(c, skin, px(18), c.h / 2);
-                x = px(36);
-            }
-            c.text(
-                [x, 0, c.w - x - px(6), c.h],
-                &name,
-                14,
-                700,
-                skin.map_or(p.text, coat),
-                false,
-            );
-            c.fill(c.w - px(1), px(6), px(1), c.h - px(12), p.muted);
-        }
-        FILENAME | FILE_INDEX | REVISION => {
-            let start = if id == FILENAME { px(5) } else { 0 };
-            let size = match id {
-                FILENAME if c.w < px(119) => 11,
-                FILENAME => 13,
-                _ => c.fit_mono(&name, c.w, 11).0,
+            let inset = c.px(3);
+            let face = [inset, inset, c.w - 2 * inset, c.h - 2 * inset];
+            // The tools stand over the sky and its clouds: each has a plate to read on.
+            let fill = if pressed {
+                k.well
+            } else if hot || active {
+                k.on
+            } else {
+                mix(k.ground, k.well, 60)
             };
-            c.text(
-                [start, 0, c.w - start, c.h],
-                &name,
-                size,
-                MONO,
-                if id == REVISION {
-                    mix(p.muted, p.text, 42)
-                } else {
-                    p.text
-                },
-                id != FILENAME,
+            let edge = if active || hot { k.edge_hi } else { k.empty };
+            c.boxed(face, fill, edge);
+            strip_label(c, fill, id, &name(), ink);
+        }
+        HEAD => return panel::draw_head(c),
+        CHANGES => return panel::draw_changes(c, press),
+        TAB_CHANGES | TAB_LOG => return panel::draw_tab(c, id, press),
+        PANEL_SHUT => return panel::draw_shut(c, press),
+        EDGE => return panel::draw_edge(w, c, press),
+        HOME_HEAD..=LAST_HOME_HEAD => return rail::draw_heading(c, (id - HOME_HEAD) as usize),
+        PANE_JOBS..=PANE_SIDE => return panel::draw_switch(c, id, press),
+        PICK..=LAST_PICK => return picker::draw_pick(c, (id - PICK) as usize, press),
+        POP => return picker::draw_box(c),
+        FIGURE => return scene::draw_figure(c),
+        chat::SEND => return picker::draw_send(c, press),
+        chat::REVIEW => return cards::draw_request(c, press),
+        QUESTION => return cards::draw_question(c),
+        chat::ASK..=chat::LAST_ASK => return cards::draw_answer(c, id, press),
+        GATE => return gate::draw(c),
+        GATE_ANSWER..=LAST_GATE_ANSWER => return gate::draw_answer(c, id, press),
+        chat::TRANSCRIPT => c.write(c.full(), &name(), HEAD_TITLE, k.ink, Align::Left),
+        chat::CANCEL => {
+            return kit_button(
+                c,
+                c.full(),
+                BACK.0,
+                BACK.1,
+                Role::Secondary,
+                Align::Right,
+                press,
             );
         }
-        BACK | PREV_REV | NEXT_REV | PREV_FILE | READ if id != READ || town::shown(w, BACK) => {
-            if hot && !disabled {
-                c.step(face, p.lift, p.lift);
-            }
-            let ink = if disabled {
-                p.muted
-            } else if hot || focused {
-                p.white
-            } else {
-                p.text
-            };
-            let (glyph, bits): (&[u16], _) = match id {
-                BACK => (&[257, 130, 68, 40, 16, 40, 68, 130, 257], 9),
-                PREV_FILE | PREV_REV => (CHEVRON_LEFT, 5),
-                _ => (CHEVRON_RIGHT, 5),
-            };
-            c.glyph(glyph, bits, c.w / 2, c.h / 2, ink);
-        }
-        chat::REVIEW | chat::ASK_YES..=chat::ASK_NO if town::shown(w, chat::ASK_YES) => {
-            if hot || pressed {
-                c.fill(0, 0, c.w, c.h, p.lift);
-            }
-            if id == chat::REVIEW {
-                c.fill(0, 0, c.w, px(1), p.muted);
-                let (ref who, ref question) = QUESTION.with_borrow(Clone::clone);
-                let (len, question_x) = request_space(
-                    c.w - px(27),
-                    c.measure(who, 14, 700),
-                    c.measure(question, 12, MONO),
-                    px(52),
-                    px(10),
-                );
-                status(c, p, "needs you", px(10), c.h / 2);
-                let roster = unsafe { GetDlgItem(w, chat::ROSTER) };
-                let row = unsafe { SendMessageW(roster, 0x147, 0, 0) };
-                let skin = unsafe { SendMessageW(roster, 0x150, row as usize, 0) };
-                c.text(
-                    [px(23), 0, len, c.h],
-                    who,
-                    14,
-                    700,
-                    if HIGH.get() {
-                        p.text
-                    } else {
-                        scene::resident_id(chat::REVIEW)
-                            .map_or_else(|| coat(skin.wrapping_sub(1) as usize), coat)
-                    },
-                    false,
-                );
-                let width = c.w - question_x - px(27);
-                let cells = (width / c.measure("M", 12, MONO).max(1)).max(1) as usize;
-                let question = request_label(question, cells * 2);
-                let [first, second] = question_lines(&question, cells);
-                let line = if second.is_empty() { c.h } else { c.h / 2 };
-                for (i, text) in [first, second]
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(_, s)| !s.is_empty())
-                {
-                    c.text(
-                        [px(23) + question_x, i as i32 * line, width, line],
-                        text,
-                        12,
-                        MONO,
-                        p.text,
-                        false,
-                    );
-                }
-            } else {
-                let area = [px(4), 0, c.w - px(8), c.h];
-                let ink = if disabled { p.muted } else { p.text };
-                let size = c.fit_mono(&name, area[2], 12).0;
-                c.text(area, &name, size, MONO, ink, true);
-            }
-        }
-        chat::SEND => {
-            let bg = if disabled {
-                p.lift
-            } else if HIGH.get() {
-                p.bg
-            } else if pressed {
-                mix(p.gold, p.deep, 18)
-            } else if hot {
-                mix(p.gold, p.white, 45)
-            } else {
-                p.gold
-            };
-            let ink = if HIGH.get() {
-                p.text
-            } else if disabled {
-                p.muted
-            } else {
-                p.deep
-            };
-            c.step(
-                face,
-                bg,
-                if disabled || DAYLIGHT.get() || HIGH.get() {
-                    p.muted
-                } else {
-                    bg
-                },
-            );
-            c.glyph(
-                &[24, 12, 6, 2047, 2047, 6, 12, 24],
-                11,
-                c.w / 2,
-                c.h / 2,
-                ink,
+        REFRESH => {
+            return kit_button(
+                c,
+                c.full(),
+                RETRY.0,
+                RETRY.1,
+                Role::Secondary,
+                Align::Right,
+                press,
             );
         }
-        _ => {
-            let secondary = matches!(id, chat::DENY | chat::ALLOW | chat::REVIEW | READ);
-            let ink = if disabled {
-                p.muted
-            } else if hot || focused {
-                p.white
-            } else if id == chat::CHAT_RESULT {
-                p.violet
-            } else {
-                p.text
-            };
-            if secondary || pressed || hot {
-                let bg = if HIGH.get() {
-                    p.bg
-                } else if pressed {
-                    p.border
-                } else if hot {
-                    mix(p.lift, p.text, 10)
-                } else {
-                    p.lift
-                };
-                c.step(
-                    face,
-                    bg,
-                    if secondary {
-                        if disabled { p.muted } else { p.text }
-                    } else {
-                        bg
-                    },
-                );
-            }
-            let label = match id {
-                WORKSPACE => "Workspace",
-                chat::REVIEW => "Review request",
-                REFRESH if c.w < px(110) && name.contains("revision") => "Next",
-                _ => &name,
-            };
-            let trailing = matches!(id, WORKSPACE | REFRESH)
-                || id == chat::CHAT_RESULT && town::shown(w, LIST);
-            let leading = matches!(id, UPDATES | chat::FEED | chat::CHAT_RESULT | VISIT);
-            if trailing || leading {
-                let width = c.measure(label, 12, MONO).min(c.w - px(8));
-                let left = if trailing { c.w - px(4) - width } else { px(4) };
-                c.text([left, 0, width, c.h], label, 12, MONO, ink, false);
-            } else {
-                c.text(
-                    face,
-                    label,
-                    12,
-                    if secondary { 600 } else { MONO },
-                    ink,
-                    true,
-                );
-            }
+        NEW => return rail::draw_new(c, press),
+        PICTURES => return pictures::draw_strip(c, press),
+        ADD => return pictures::draw_add(c, press),
+        REPLY => {
+            return kit_button(
+                c,
+                c.full(),
+                &name(),
+                "",
+                Role::Secondary,
+                Align::Left,
+                press,
+            );
         }
+        _ => {}
     }
+    let _ = disabled;
     if focused {
         c.focus(c.full());
     }
@@ -2056,55 +2657,35 @@ mod request_tests {
         assert_eq!(fit("Wren of the Winter Garden", 9), "Wren of…");
         assert_eq!(fit("Moss Under the Old Oak", 4), "Mos…");
         assert_eq!(fit("Pip", 3), "Pip");
-        assert_eq!(fit("asks to run bun test", 19), "asks to run bun…");
-        assert_eq!(
-            question_lines("asks to run bun test", 14),
-            ["asks to run", "bun test"]
-        );
-        assert_eq!(question_lines("read 庭/a", 5), ["read", "庭/a"]);
+        assert_eq!(fit("asks to run bun test", 19), "asks to run bun te…");
+        assert_eq!(fit("asks to run bun test", 17), "asks to run bun…");
+        assert_eq!(code_wrap("bun test", 6), ["bun", "test"]);
+        assert_eq!(code_wrap("read 庭/a", 5), ["read", "庭/a"]);
         assert_eq!(fit("🌿a🌿bc", 5), "🌿a…");
         assert_eq!(fit("🌿a🌿bc", 6), "🌿a🌿…");
     }
 
     #[test]
-    fn feed_keeps_the_name_and_requests_give_the_action_priority() {
-        for name in [
-            "Wren of the Winter Garden",
-            "Moss Under the Old Oak",
-            "Rosemary from the Greenhouse",
-        ] {
-            let measured = name.len() as i32 * 9;
-            assert_eq!(request_space(338, measured, 400, 52, 10), (52, 62));
-            assert_eq!(
-                request_space(338, measured, 90, 52, 10).0,
-                measured.min(238)
-            );
-            {
-                let (available, minimum, gap) = (376 - 37, 88, 4);
-                let (name_width, title) = named_line(available, measured, minimum, gap);
-                assert_eq!(name_width, measured);
-                assert_eq!(title, measured + gap);
-                assert!(title < available);
-                assert_eq!(named_line(100, measured, minimum, gap), (100, 100));
-            }
-        }
-    }
-
-    #[test]
-    fn file_questions_keep_the_filename_and_commands_keep_the_start() {
-        let path = super::request_label("asks to read a/long/path/to/庭/invite.md", 25);
-        assert!(path.starts_with("asks to read …") && path.ends_with("invite.md"));
-        assert!(path.chars().count() <= 25);
+    fn requests_are_never_cut_and_wrap_at_spaces_and_path_separators() {
+        let path = "a/long/path/to/庭/invite.md";
+        let lines = code_wrap(path, 12);
+        assert_eq!(lines, ["a/long/path/", "to/庭/", "invite.md"]);
+        assert_eq!(lines.concat(), path);
         assert_eq!(
-            question_lines("asks to read invite.md", 17),
-            ["asks to read", "invite.md"]
+            code_wrap("C:\\garden\\invite.md", 10),
+            ["C:\\garden\\", "invite.md"]
         );
-        let long = request_label("asks to read a/long/path/to/庭/invite.md", 34);
-        let [first, second] = question_lines(&long, 17);
-        assert!(first.chars().count() <= 17 && second.chars().count() <= 17);
-        assert!(second.ends_with("invite.md"));
-        let command = "asks to run bun test && echo done";
-        assert_eq!(super::request_label(command, 25), command);
+        let command = "bun test && echo done";
+        assert_eq!(code_wrap(command, 12), ["bun test &&", "echo done"]);
+        assert_eq!(code_wrap("invitation.md", 13), ["invitation.md"]);
+        assert_eq!(code_wrap("abcdefgh", 3), ["abc", "def", "gh"]);
+        for cells in [5, 9, 17, 40] {
+            let long =
+                "bun test garden/paths/reservations-1.test.ts garden/paths/reservations-2.test.ts";
+            let lines = code_wrap(long, cells);
+            assert!(lines.iter().all(|line| line.chars().count() <= cells));
+            assert_eq!(lines.join(" ").replace(' ', ""), long.replace(' ', ""));
+        }
     }
 }
 
@@ -2113,15 +2694,43 @@ mod contrast_tests {
     use super::*;
 
     #[test]
+    fn a_round_corner_is_even_both_ways_and_hard_in_high_contrast() {
+        for (r, u) in [(3, 1), (4, 1), (6, 2), (8, 2)] {
+            for whole in [false, true] {
+                let shares = corner(r, u, whole);
+                assert_eq!(shares.len(), (r * r) as usize);
+                let at = |x: i32, y: i32| shares[(y * r + x) as usize];
+                for y in 0..r {
+                    for x in 0..r {
+                        let [within, filled] = at(x, y);
+                        assert_eq!(at(x, y), at(y, x), "the same from either side");
+                        assert!(filled <= within && within <= 100);
+                        assert!(!whole || within % 100 == 0 && filled % 100 == 0);
+                        // Further in is never less of the box.
+                        assert!(x == 0 || at(x - 1, y)[0] <= within);
+                    }
+                }
+                // The very corner is cut, and by the corner's end the box is whole again.
+                assert!(at(0, 0)[0] < 50);
+                assert_eq!(at(r - 1, r - 1), [100, 100]);
+                assert!(
+                    at(r - 1, 0)[0] >= 90 && at(r - 1, 0)[1] < 50,
+                    "its edge runs on"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn marks_remain_distinct_without_colour() {
         let states = [
             "needs-you",
             "working",
             "delivered",
             "replied",
-            "earned",
             "stopped",
-            "asleep",
+            "paused",
+            "idle",
         ];
         let marks = states.map(status_mark);
         assert_eq!(
@@ -2132,16 +2741,68 @@ mod contrast_tests {
             states.len()
         );
         assert!(marks.iter().flatten().all(|row| *row < 1 << 12));
-        assert_eq!(status_mark("needs you"), status_mark("needs-you"));
     }
 
     #[test]
-    fn day_sky_reaches_the_caption_and_ends_before_the_first_line() {
-        let (top, ground) = (0xfa_c1_a8, 0xf2_eb_e9);
-        for height in [8, 22, 44, 96] {
-            assert_eq!(header_tone(top, ground, 0, height), top);
-            assert_eq!(header_tone(top, ground, height - 1, height), ground);
+    fn by_day_every_part_of_the_window_shares_one_pale_ground_and_reads_on_it() {
+        let light = |c: Color| {
+            let part = |shift: u32| {
+                let v = f64::from((c >> shift) & 0xff) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(0) + 0.7152 * part(8) + 0.0722 * part(16)
+        };
+        let contrast = |a: Color, b: Color| {
+            let (a, b) = (light(a), light(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for (day, town) in [(true, rgb(0xe9ebf3)), (false, rgb(0x191b30))] {
+            DAYLIGHT.set(day);
+            let k = kit();
+            DAYLIGHT.set(false);
+            // The town, the title bar over it and the work under it stand on one ground: the one
+            // the reader draws the town for.
+            assert_eq!(k.ground, town);
+            for (ink, ground, least) in [
+                (k.prose, k.ground, 7.),
+                (k.ink, k.on, 7.),
+                (k.glyph, k.raise, 4.5),
+                (k.label, k.ground, 4.5),
+                (k.code, k.added, 4.5),
+                (k.code, k.removed, 4.5),
+                (k.done, k.panel, 4.5),
+                (k.cut, k.panel, 4.5),
+                (k.amber, k.ground, 4.5),
+                (k.quiet, k.ground, 3.9),
+                (k.champagne_ink, k.champagne, 7.),
+            ] {
+                assert!(
+                    contrast(ink, ground) >= least,
+                    "day {day}: {ink:06x} on {ground:06x} is {:.2}",
+                    contrast(ink, ground)
+                );
+            }
         }
+        assert_eq!(rgb(0x2b3150), 0x50_31_2b);
+    }
+
+    #[test]
+    fn a_scrolled_conversation_fades_at_the_top_and_an_unfinished_one_at_the_bottom() {
+        // [size, mask, min, max, page, position, track]
+        let view = |max, page, position| [28, 7, 0, max, page, position, 0];
+        assert_eq!(fields::faded_ends(view(999, 300, 0), true), [false, true]);
+        assert_eq!(fields::faded_ends(view(999, 300, 40), true), [true, true]);
+        assert_eq!(fields::faded_ends(view(999, 300, 700), true), [true, false]);
+        assert_eq!(fields::faded_ends(view(200, 300, 0), true), [false, false]);
+        // The feed's top never fades; its range ends one past its last row.
+        assert_eq!(fields::faded_ends(view(9, 4, 3), false), [false, true]);
+        assert_eq!(fields::faded_ends(view(9, 4, 6), false), [false, false]);
+        assert_eq!(fields::faded_ends(view(9, 0, 3), true), [false, false]);
+        assert_eq!(fields::TOP_FADE, 16);
     }
 
     #[test]

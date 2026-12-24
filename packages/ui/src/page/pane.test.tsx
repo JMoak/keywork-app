@@ -56,6 +56,21 @@ describe("ConversationPane over the recorded fixtures", () => {
     expect(container.querySelector(".kw-user")?.textContent).toBe("dictatedvia wispr-flow");
   });
 
+  it("says quietly that a program went on by itself, and never as the keeper's words", () => {
+    const projection = projectAll(emptyProjection, [
+      {
+        id: 1,
+        ts: "2026-12-22T12:00:00.000Z",
+        sessionId: "s1",
+        type: "turn.started",
+        payload: { userText: "bun test completed", origin: { kind: "program", agent: "claude" } },
+      },
+    ]);
+    const { container } = render(() => <ConversationPane projection={projection} />);
+    expect(container.querySelector(".kw-notice")?.textContent).toBe("· bun test completed");
+    expect(container.querySelector(".kw-user")).toBeNull();
+  });
+
   it("renders the tool row from toolRowSpans with the outcome as the only colored word and folds detail", async () => {
     const projection = await fixture("tool");
     const { container } = render(() => <ConversationPane projection={projection} />);

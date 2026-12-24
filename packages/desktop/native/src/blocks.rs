@@ -8,18 +8,142 @@ pub struct Frame {
     pub height: usize,
     pub step: usize,
     pub pixels: Vec<u32>,
-    pub cadence: Option<u32>,
+    /// Milliseconds after this frame's time when the reader says the next one is due.
+    pub due: Option<u32>,
     arrival: Option<Arrival>,
+    figure: Option<Portrait>,
+    /// Device pixels a figure pixel for each resident's painted body, for its outline.
+    figure_px: Box<[u8; 100]>,
     targets: Vec<u8>,
     keys: BTreeMap<usize, String>,
     owners: Vec<u16>,
     captions: Vec<Option<Caption>>,
     centres: Box<[Option<usize>; 100]>,
+    /// How wide the sky's smallest star is: none in a sky without stars.
+    speck: usize,
+    /// The part of the picture these pixels cover: left, top, width and height. A whole frame's
+    /// is all of it; a part of a picture (`Part`) covers one changed area.
+    clip: [usize; 4],
+}
+
+/// What a press can take, at most: the creatures' lots and bodies, the two houses, and the stalls.
+const LAST_HIT: u8 = 205;
+
+/// A picture as the reader sends it: whole, or the areas that changed since one the window holds.
+pub enum Picture {
+    Whole(Box<Frame>),
+    Part(Part),
+}
+
+/// The areas of a picture that changed since the one sent for `base`, each drawn whole, with the
+/// picture's own facts (its keys, captions, figure and when it is next due).
+pub struct Part {
+    pub base: u32,
+    pub step: usize,
+    pieces: Vec<Frame>,
+}
+
+impl Picture {
+    pub fn read(text: &str) -> Option<Self> {
+        Self::unpack(&bytes_of(text)?)
+    }
+
+    /// Reads a picture from its bytes (`bytes_of`).
+    pub fn unpack(bytes: &[u8]) -> Option<Self> {
+        if bytes.get(..2) != Some(&[0, 0]) {
+            return Frame::paint(bytes).map(|frame| Self::Whole(Box::new(frame)));
+        }
+        let mut input = Packet(Cursor::new(bytes));
+        input.short()?;
+        let base = input.long()?;
+        let count = input.short()?;
+        if count > 64 {
+            return None;
+        }
+        let mut areas = Vec::with_capacity(count);
+        for _ in 0..count {
+            let area = [
+                input.short()?,
+                input.short()?,
+                input.short()?,
+                input.short()?,
+            ];
+            if area[2] == 0 || area[3] == 0 {
+                return None;
+            }
+            areas.push(area);
+        }
+        let rest = &bytes[input.0.position() as usize..];
+        if areas.is_empty() {
+            // Nothing drawn changed: the picture's facts alone.
+            areas.push([0, 0, 0, 0]);
+        }
+        let pieces = areas
+            .into_iter()
+            .map(|area| Frame::decode(rest, Some(area)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self::Part(Part {
+            base,
+            step: 1,
+            pieces,
+        }))
+    }
+}
+
+impl Part {
+    /// Fitted to a pane as `Frame::for_pane` fits a whole one.
+    pub fn for_pane(mut self, width: usize, height: usize) -> Option<Self> {
+        let first = self.pieces.first()?;
+        let step = width
+            .div_ceil(first.width)
+            .max(height.div_ceil(first.height));
+        if step == 0 || width.div_ceil(step) != first.width || height.div_ceil(step) != first.height
+        {
+            return None;
+        }
+        self.step = step;
+        Some(self)
+    }
+
+    /// The changed areas, in the picture's pixels: left, top, width and height.
+    pub fn areas(&self) -> Vec<[usize; 4]> {
+        self.pieces
+            .iter()
+            .map(|piece| piece.clip)
+            .filter(|area| area[2] > 0 && area[3] > 0)
+            .collect()
+    }
+}
+
+/// A picture's bytes from the reader's hex, read only when it is shown.
+pub fn bytes_of(text: &str) -> Option<Vec<u8>> {
+    if text.len() > 6 * 1024 * 1024 || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().as_chunks::<2>().0 {
+        bytes.push(nibble(pair[0])? * 16 + nibble(pair[1])?);
+    }
+    Some(bytes)
 }
 
 pub struct Figure {
     pub anchor: (i32, i32),
     pub line: String,
+}
+
+/// The open conversation's creature as the town draws it this frame: one entry a figure pixel,
+/// with its foot, for the creature block to paint at its own whole scale.
+#[derive(Clone, PartialEq)]
+pub struct Portrait {
+    resident: usize,
+    /// Where the foot is in `pixels`, in figure pixels from its top left.
+    pub foot: (i32, i32),
+    /// How far the figure ever reaches either side of its foot: the column it stands in.
+    pub reach: i32,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u32>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -46,15 +170,42 @@ struct Arrival {
 }
 
 impl Frame {
+    /// A whole frame from its packet; read by the parity study's harness (study.rs).
+    #[allow(dead_code)]
     pub fn read(text: &str) -> Option<Self> {
-        if text.len() > 6 * 1024 * 1024 || !text.len().is_multiple_of(2) {
+        Self::paint(&bytes_of(text)?)
+    }
+
+    /// Draws a part over this whole frame: its areas' pixels, and the picture's facts. None, and
+    /// the frame unchanged, unless the part is of a picture this size at this step.
+    pub fn apply(&mut self, part: Part) -> Option<()> {
+        let first = part.pieces.first()?;
+        if first.width != self.width
+            || first.height != self.height
+            || part.step != self.step
+            || self.clip != [0, 0, self.width, self.height]
+        {
             return None;
         }
-        let mut bytes = Vec::with_capacity(text.len() / 2);
-        for pair in text.as_bytes().as_chunks::<2>().0 {
-            bytes.push(nibble(pair[0])? * 16 + nibble(pair[1])?);
+        for piece in &part.pieces {
+            let [x, y, w, h] = piece.clip;
+            for row in 0..h {
+                let to = (y + row) * self.width + x;
+                let from = row * w;
+                self.pixels[to..to + w].copy_from_slice(&piece.pixels[from..from + w]);
+                self.targets[to..to + w].copy_from_slice(&piece.targets[from..from + w]);
+                self.owners[to..to + w].copy_from_slice(&piece.owners[from..from + w]);
+            }
         }
-        Self::paint(&bytes)
+        let facts = part.pieces.into_iter().next()?;
+        self.due = facts.due;
+        self.arrival = None;
+        self.figure = facts.figure;
+        self.figure_px = facts.figure_px;
+        self.keys = facts.keys;
+        self.captions = facts.captions;
+        self.centres = facts.centres;
+        Some(())
     }
 
     pub fn for_pane(mut self, width: usize, height: usize) -> Option<Self> {
@@ -64,6 +215,15 @@ impl Frame {
         }
         self.step = step;
         Some(self)
+    }
+
+    /// The longest a star's row is. The smallest star is half of one of the sky's own pixels,
+    /// rounded down, and the rays of a large one reach over three whole ones.
+    pub fn longest_star(&self) -> usize {
+        match self.speck {
+            0 => 0,
+            half => 3 * (2 * half + 1),
+        }
     }
 
     pub fn target(&self, x: usize, y: usize) -> u8 {
@@ -127,6 +287,11 @@ impl Frame {
             .map(String::as_str)
     }
 
+    /// The keys of the creatures it shows.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.keys.values().map(String::as_str)
+    }
+
     fn resident_index(&self, key: &str) -> Option<usize> {
         self.keys
             .iter()
@@ -134,7 +299,7 @@ impl Frame {
     }
 
     pub fn figures(&self, keys: [Option<&str>; 3]) -> [Option<Figure>; 3] {
-        let mut slots = [usize::MAX; 203];
+        let mut slots = [usize::MAX; LAST_HIT as usize + 1];
         for (slot, key) in keys.into_iter().enumerate() {
             if let Some(index) = key.and_then(|k| self.resident_index(k)) {
                 slots[101 + index] = slot;
@@ -169,6 +334,38 @@ impl Frame {
         })
     }
 
+    /// How far each creature's lot reaches across the picture, by the creature's key: its first
+    /// and last column. A lot out of sight takes its creature's own.
+    pub fn lots(&self) -> BTreeMap<&str, [usize; 2]> {
+        let mut reach = [[usize::MAX, 0]; 201];
+        for (at, &hit) in self.targets.iter().enumerate() {
+            if let Some(span) = reach.get_mut(usize::from(hit)).filter(|_| hit != 0) {
+                let x = at % self.width;
+                *span = [span[0].min(x), span[1].max(x)];
+            }
+        }
+        self.keys
+            .iter()
+            .filter_map(|(&index, key)| {
+                let span = [reach[index + 1], reach[index + 101]]
+                    .into_iter()
+                    .find(|span| span[0] <= span[1])?;
+                Some((key.as_str(), span))
+            })
+            .collect()
+    }
+
+    /// Whether something the test names shows in an area (left, top, right, bottom) of the
+    /// picture, by its hit.
+    pub fn shows(&self, [left, top, right, bottom]: [usize; 4], test: impl Fn(u8) -> bool) -> bool {
+        (top..bottom.min(self.height)).any(|y| {
+            let row = &self.targets[y * self.width..(y + 1) * self.width];
+            row[left.min(self.width)..right.min(self.width)]
+                .iter()
+                .any(|&hit| test(hit))
+        })
+    }
+
     pub fn marker_for(&self, key: &str) -> Option<(usize, usize)> {
         self.marker(self.resident_index(key)?)
     }
@@ -197,6 +394,13 @@ impl Frame {
     }
 
     fn paint(bytes: &[u8]) -> Option<Self> {
+        Self::decode(bytes, None)
+    }
+
+    /// Draws a packet, all of it or only the pixels inside `clip` (left, top, width, height); the
+    /// picture's facts are read whole either way. A face sent without its pixels may lie only
+    /// outside the clip.
+    fn decode(bytes: &[u8], clip: Option<[usize; 4]>) -> Option<Self> {
         let mut input = Packet(Cursor::new(bytes));
         let width = input.short()?;
         let height = input.short()?;
@@ -204,22 +408,32 @@ impl Frame {
         {
             return None;
         }
+        let whole = clip.is_none();
+        let clip = clip.unwrap_or([0, 0, width, height]);
+        let [cx, cy, cw, ch] = clip;
+        if cx + cw > width || cy + ch > height {
+            return None;
+        }
         let background = input.color()?;
         let mut frame = Self {
             width,
             height,
             step: 1,
-            pixels: vec![background & 0xffffff; width * height],
-            cadence: None,
+            pixels: vec![background & 0xffffff; cw * ch],
+            due: None,
             arrival: None,
-            targets: vec![0; width * height],
+            figure: None,
+            figure_px: Box::new([0; 100]),
+            targets: vec![0; cw * ch],
             keys: BTreeMap::new(),
-            owners: vec![0; width * height],
+            owners: vec![0; cw * ch],
             captions: Vec::new(),
             centres: Box::new([None; 100]),
+            speck: 0,
+            clip,
         };
         let mut budget = 64_000_000usize;
-        frame.patches(&mut input, &mut budget)?;
+        frame.patches(&mut input, &mut budget, false)?;
         let mut textures = Vec::new();
         let mut faces = Vec::new();
         let count = input.short()?;
@@ -232,7 +446,7 @@ impl Frame {
             if (1..=200).contains(&hit) {
                 residents[usize::from((hit - 1) % 100)] = true;
             }
-            if hit > 202 || w <= 0.0 || h <= 0.0 {
+            if hit > LAST_HIT || w <= 0.0 || h <= 0.0 {
                 return None;
             }
             let texture = match input.short()? {
@@ -245,9 +459,32 @@ impl Frame {
                     }
                     let data = input.take(tw * th)?;
                     textures.push((tw, th, data));
-                    Some((tw, th, data))
+                    Some((tw, th, Some((0, data))))
                 }
-                n => Some(*textures.get(n - 2)?),
+                // The rows of a face that the changed areas reach, from which on: only in a part.
+                0xfffe if !whole => {
+                    let tw = input.short()?;
+                    let th = input.short()?;
+                    let from = input.short()?;
+                    let rows = input.short()?;
+                    if tw == 0 || rows == 0 || from + rows > th {
+                        return None;
+                    }
+                    Some((tw, th, Some((from, input.take(tw * rows)?))))
+                }
+                // A face outside every changed area: its size without its pixels.
+                0xffff => {
+                    let tw = input.short()?;
+                    let th = input.short()?;
+                    if tw == 0 || th == 0 {
+                        return None;
+                    }
+                    Some((tw, th, None))
+                }
+                n => {
+                    let (tw, th, data) = *textures.get(n - 2)?;
+                    Some((tw, th, Some((0, data))))
+                }
             };
             let count = input.byte()? as usize;
             let mut palette = [0u32; 256];
@@ -260,7 +497,14 @@ impl Frame {
             }
             let (left, right) = bounds(e, a * w, c * h, width);
             let (top, bottom) = bounds(f, b * w, d * h, height);
+            let (left, right) = (left.max(cx), right.min(cx + cw));
+            let (top, bottom) = (top.max(cy), bottom.min(cy + ch));
+            let empty = left >= right || top >= bottom;
+            let (right, bottom) = if empty { (left, top) } else { (right, bottom) };
             budget = budget.checked_sub((right - left) * (bottom - top))?;
+            if !empty && texture.is_some_and(|(_, _, mask)| mask.is_none()) {
+                return None;
+            }
             if let Some((tw, th, mask)) = texture
                 && a == d
                 && a >= 1.
@@ -275,15 +519,22 @@ impl Frame {
                 if (101..=200).contains(&hit) {
                     let centre = (e + a * w / 2.) as usize;
                     frame.centres[usize::from(hit - 101)].get_or_insert(centre.min(width - 1));
+                    frame.figure_px[usize::from(hit - 101)] = a.min(255.) as u8;
                 }
+                let Some((from, mask)) = mask else {
+                    continue;
+                };
                 let pixel = a as usize;
                 for y in top..bottom {
-                    let row = (y as i32 - f as i32) as usize / pixel;
+                    let row = ((y as i32 - f as i32) as usize / pixel).checked_sub(from)?;
+                    if (row + 1) * tw > mask.len() {
+                        return None;
+                    }
                     for x in left..right {
                         let col = (x as i32 - e as i32) as usize / pixel;
                         let color = palette[mask[row * tw + col] as usize];
                         if color != 0 {
-                            let pos = y * width + x;
+                            let pos = (y - cy) * cw + x - cx;
                             frame.pixels[pos] = color;
                             frame.targets[pos] = hit;
                             frame.owners[pos] = owner as u16;
@@ -311,10 +562,10 @@ impl Frame {
                     {
                         continue;
                     }
-                    let index = if let Some((tw, th, mask)) = texture {
+                    let index = if let Some((tw, th, Some((from, mask)))) = texture {
                         let col = (u as usize).min(tw - 1);
-                        let row = (v as usize).min(th - 1);
-                        mask[row * tw + col] as usize
+                        let row = (v as usize).min(th - 1).checked_sub(from)?;
+                        *mask.get(row * tw + col)? as usize
                     } else {
                         1
                     };
@@ -322,7 +573,7 @@ impl Frame {
                     if color == 0 {
                         continue;
                     }
-                    let pos = y * width + x;
+                    let pos = (y - cy) * cw + x - cx;
                     if background != 0 && (du < horizontal.radius || dv < vertical.radius) {
                         let alpha = (255. * horizontal.coverage(du, w) * vertical.coverage(dv, h))
                             .round() as u32;
@@ -338,7 +589,12 @@ impl Frame {
                 }
             }
         }
-        frame.patches(&mut input, &mut budget)?;
+        frame.patches(&mut input, &mut budget, false)?;
+        // Marks for creatures past the pane's edge, drawn whole over the softened sky.
+        if bytes.get(input.0.position() as usize) == Some(&0x45) {
+            input.byte()?;
+            frame.patches(&mut input, &mut budget, true)?;
+        }
         if bytes.get(input.0.position() as usize) == Some(&0x4b) {
             input.byte()?;
             let count = usize::from(input.byte()?);
@@ -368,16 +624,24 @@ impl Frame {
             input.byte()?;
             frame.captions = input.captions(faces)?;
         }
+        if bytes.get(input.0.position() as usize) == Some(&0x46) {
+            input.byte()?;
+            frame.figure = Some(input.portrait()?);
+        }
         if input.0.position() < bytes.len() as u64 {
             if input.byte()? != 0x4d {
                 return None;
             }
-            let cadence = input.byte()?;
-            if !matches!(cadence, 50 | 125) {
+            let due = input.long()?;
+            if !(1..=600_000).contains(&due) {
                 return None;
             }
-            frame.cadence = Some(u32::from(cadence));
+            frame.due = Some(due);
             if input.0.position() < bytes.len() as u64 {
+                // An arrival's ring reveals the whole picture: never sent as a part.
+                if frame.clip != [0, 0, width, height] {
+                    return None;
+                }
                 let id = input.color()?;
                 let scale = input.short()?;
                 if scale == 0 {
@@ -404,6 +668,80 @@ impl Frame {
         (input.0.position() == bytes.len() as u64).then_some(frame)
     }
 
+    /// The block's creature as this frame draws it, if the frame carries the one keyed `key`.
+    pub fn portrait_of(&self, key: &str) -> Option<&Portrait> {
+        let figure = self.figure.as_ref()?;
+        (self.keys.get(&figure.resident).map(String::as_str) == Some(key)).then_some(figure)
+    }
+
+    /// A ring one creature pixel wide around the painted body of the resident keyed `key`, in
+    /// `colour`: the area it covers in frame pixels and that area's pixels with the ring drawn.
+    /// The hit a creature's body takes, by its key.
+    pub fn body_of(&self, key: &str) -> Option<u8> {
+        u8::try_from(101 + self.resident_index(key)?).ok()
+    }
+
+    /// The bounds of all that takes this hit (left, top, width, height).
+    pub fn area_of(&self, hit: u8) -> Option<[usize; 4]> {
+        let (mut left, mut top, mut right, mut bottom) = (usize::MAX, usize::MAX, 0, 0);
+        for (pos, &id) in self.targets.iter().enumerate() {
+            if id == hit {
+                let (x, y) = (pos % self.width, pos / self.width);
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + 1);
+                bottom = bottom.max(y + 1);
+            }
+        }
+        (left != usize::MAX).then(|| [left, top, right - left, bottom - top])
+    }
+
+    pub fn outline(&self, hit: u8, colour: u32, thick: bool) -> Option<([usize; 4], Vec<u32>)> {
+        // A stall is drawn at the town's own pixel, twice a creature's.
+        let pixel = match hit {
+            101..=200 => usize::from(self.figure_px[usize::from(hit - 101)]),
+            _ => 2 * usize::from(self.figure_px.iter().copied().max().unwrap_or(1)),
+        };
+        let unit = (pixel.max(1) / self.step).max(1);
+        let ring = if thick { 2 * unit } else { unit };
+        let [left, top, w, h] = self.area_of(hit)?;
+        let (right, bottom) = (left + w, top + h);
+        let left = left.saturating_sub(ring);
+        let top = top.saturating_sub(ring);
+        let right = (right + ring).min(self.width);
+        let bottom = (bottom + ring).min(self.height);
+        let (w, h) = (right - left, bottom - top);
+        let inside = |x: usize, y: usize| self.targets[(top + y) * self.width + left + x] == hit;
+        // Grown across, then down: every pixel within `ring` of the body either way.
+        let mut across = vec![false; w * h];
+        for y in 0..h {
+            let mut last = None;
+            for x in 0..w {
+                if inside(x, y) {
+                    last = Some(x);
+                }
+                across[y * w + x] = last.is_some_and(|at| x - at <= ring);
+            }
+            let mut next = None;
+            for x in (0..w).rev() {
+                if inside(x, y) {
+                    next = Some(x);
+                }
+                across[y * w + x] |= next.is_some_and(|at| at - x <= ring);
+            }
+        }
+        let mut pixels = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let near =
+                    (y.saturating_sub(ring)..(y + ring + 1).min(h)).any(|j| across[j * w + x]);
+                let own = self.pixels[(top + y) * self.width + left + x];
+                pixels.push(if near && !inside(x, y) { colour } else { own });
+            }
+        }
+        Some(([left, top, w, h], pixels))
+    }
+
     pub fn arrival_id(&self) -> Option<u32> {
         self.arrival.as_ref().map(|arrival| arrival.id)
     }
@@ -424,7 +762,7 @@ impl Frame {
         }));
         let scale = arrival.scale;
         let across = self.width.div_ceil(scale);
-        let hits: [u8; 203] = std::array::from_fn(|id| {
+        let hits: [u8; LAST_HIT as usize + 1] = std::array::from_fn(|id| {
             let hit = id as u8;
             if !(1..=200).contains(&hit) || (before.keys.is_empty() && self.keys.is_empty()) {
                 return hit;
@@ -474,7 +812,9 @@ impl Frame {
         }
     }
 
-    fn patches(&mut self, input: &mut Packet<'_>, budget: &mut usize) -> Option<()> {
+    /// Flat patches: the sky and its lights, which the shell softens at the pane's edge, or with
+    /// `solid` the marks at that edge, which it keeps whole like the town's art.
+    fn patches(&mut self, input: &mut Packet<'_>, budget: &mut usize, solid: bool) -> Option<()> {
         for _ in 0..input.short()? {
             let x = input.short()? as i16 as i32;
             let y = input.short()? as i16 as i32;
@@ -482,24 +822,44 @@ impl Frame {
             let h = input.short()? as i32;
             let color = input.color()?;
             let alpha = u32::from(input.byte()?);
-            let dither = input.byte()? as usize;
+            // A checker: the sky pixel's size, and in the top bit whether the patch's first cell
+            // is left out. Its cells are counted from the patch's own corner, which lies on the
+            // sky's lattice, so every cell is painted whole or not at all.
+            let dither = input.byte()?;
+            let (cell, odd) = (i32::from(dither & 0x7f), i32::from(dither >> 7));
             if color == 0 {
                 continue;
             }
-            let x1 = x.max(0) as usize;
-            let x2 = ((x + w).max(0) as usize).min(self.width);
-            let y1 = y.max(0) as usize;
-            let y2 = ((y + h).max(0) as usize).min(self.height);
+            if w == h && w > 0 && !solid && dither == 0 {
+                let known = if self.speck == 0 {
+                    w as usize
+                } else {
+                    self.speck
+                };
+                self.speck = known.min(w as usize);
+            }
+            let [cx, cy, cw, ch] = self.clip;
+            let x1 = (x.max(0) as usize).max(cx);
+            let x2 = ((x + w).max(0) as usize).min(cx + cw);
+            let y1 = (y.max(0) as usize).max(cy);
+            let y2 = ((y + h).max(0) as usize).min(cy + ch);
             *budget = budget.checked_sub(x2.saturating_sub(x1) * y2.saturating_sub(y1))?;
             for row in y1..y2 {
                 for col in x1..x2 {
-                    if dither != 0 && (col / dither) % 2 != (row / dither) % 2 {
+                    if cell != 0
+                        && ((col as i32 - x) / cell + (row as i32 - y) / cell + odd) % 2 != 0
+                    {
                         continue;
                     }
-                    let pixel = &mut self.pixels[row * self.width + col];
+                    let pixel = &mut self.pixels[(row - cy) * cw + col - cx];
                     // Win32 displays BGRX. Reserve the high byte to distinguish the
                     // solid town from sky when the shell softens the edge of the pane.
-                    *pixel = blend(*pixel, color, alpha) | (*pixel & 0xff000000);
+                    let kind = if solid {
+                        0xff000000
+                    } else {
+                        *pixel & 0xff000000
+                    };
+                    *pixel = blend(*pixel, color, alpha) | kind;
                 }
             }
         }
@@ -580,6 +940,56 @@ impl<'a> Packet<'a> {
     fn short(&mut self) -> Option<usize> {
         Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?) as usize)
     }
+    fn long(&mut self) -> Option<u32> {
+        let mut raw = [0; 4];
+        self.0.read_exact(&mut raw).ok()?;
+        Some(u32::from_le_bytes(raw))
+    }
+
+    fn portrait(&mut self) -> Option<Portrait> {
+        let resident = usize::from(self.byte()?).checked_sub(1)?;
+        let mut signed = || -> Option<i32> {
+            let mut raw = [0; 2];
+            self.0.read_exact(&mut raw).ok()?;
+            Some(i32::from(i16::from_le_bytes(raw)))
+        };
+        let foot = (signed()?, signed()?);
+        let width = self.short()?;
+        let height = self.short()?;
+        let reach = i32::from(self.byte()?);
+        if resident >= 100
+            || !(1..=256).contains(&width)
+            || !(1..=256).contains(&height)
+            || reach == 0
+        {
+            return None;
+        }
+        let count = usize::from(self.byte()?);
+        let mut palette = [0u32; 256];
+        for colour in palette.iter_mut().skip(1).take(count) {
+            *colour = self.long()?;
+        }
+        let pixels = self
+            .take(width * height)?
+            .iter()
+            .map(|&index| {
+                if usize::from(index) > count {
+                    None
+                } else {
+                    Some(palette[usize::from(index)])
+                }
+            })
+            .collect::<Option<Vec<u32>>>()?;
+        Some(Portrait {
+            resident,
+            foot,
+            reach,
+            width,
+            height,
+            pixels,
+        })
+    }
+
     fn color(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
@@ -649,13 +1059,13 @@ mod tests {
         let mut before = Frame::paint(&packet).unwrap();
         before.pixels.fill(0xff112233);
         before.targets.fill(101);
-        assert_eq!(before.cadence, None);
+        assert_eq!(before.due, None);
         packet.extend([
-            0x4d, 50, 9, 0, 0, 0, 2, 0, 255, 255, 255, 255, 235, 110, 64, 128, 192, 0,
+            0x4d, 50, 0, 0, 0, 9, 0, 0, 0, 2, 0, 255, 255, 255, 255, 235, 110, 64, 128, 192, 0,
         ]);
         let mut next = Frame::paint(&packet).unwrap();
         assert_eq!(next.arrival_id(), Some(9));
-        assert_eq!(next.cadence, Some(50));
+        assert_eq!(next.due, Some(50));
         next.reveal(&before);
         assert_eq!(
             next.pixels,
@@ -667,6 +1077,74 @@ mod tests {
         packet.pop();
         assert!(Frame::paint(&packet).is_none());
         packet.push(1);
+        assert!(Frame::paint(&packet).is_none());
+    }
+
+    #[test]
+    fn the_block_figure_arrives_whole_with_its_foot_and_its_column() {
+        let mut packet = vec![2, 0, 1, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0];
+        // Resident 1, foot at (1, 2), two by two, reaching three either side, two colours.
+        packet.extend([0x46, 1, 1, 0, 2, 0, 2, 0, 2, 0, 3, 2]);
+        packet.extend(0xff102030u32.to_le_bytes());
+        packet.extend(0xff405060u32.to_le_bytes());
+        packet.extend([0, 1, 2, 1]);
+        packet.extend([0x4d, 125, 0, 0, 0]);
+        let mut frame = Frame::paint(&packet).unwrap();
+        assert_eq!(frame.due, Some(125));
+        let figure = frame.figure.as_ref().unwrap();
+        assert_eq!((figure.foot, figure.reach), ((1, 2), 3));
+        assert_eq!((figure.width, figure.height), (2, 2));
+        assert_eq!(figure.pixels, [0, 0xff102030, 0xff405060, 0xff102030]);
+        // It belongs to the resident its number names, and to no other.
+        assert!(frame.portrait_of("pip").is_none());
+        frame.keys = BTreeMap::from([(0, "pip".into()), (1, "moss".into())]);
+        assert!(frame.portrait_of("pip").is_some());
+        assert!(frame.portrait_of("moss").is_none());
+        // A colour past the palette, or a figure without a column, is not a frame.
+        let at = packet.len() - 9;
+        let mut wrong = packet.clone();
+        wrong[at] = 3;
+        assert!(Frame::paint(&wrong).is_none());
+        let mut narrow = packet.clone();
+        narrow[24] = 0;
+        assert_eq!(packet[24], 3);
+        assert!(Frame::paint(&narrow).is_none());
+        packet.truncate(packet.len() - 6);
+        assert!(Frame::paint(&packet).is_none());
+    }
+
+    #[test]
+    fn the_hover_ring_is_one_creature_pixel_round_the_body_and_two_when_pressed() {
+        let mut frame = Frame::paint(&[5, 0, 5, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]).unwrap();
+        frame.keys = BTreeMap::from([(0, "pip".into())]);
+        frame.pixels.fill(0xff000001);
+        frame.targets[2 * 5 + 2] = 101;
+        frame.figure_px[0] = 1;
+        let (area, pixels) = frame.outline(101, 0xffabcdef, false).unwrap();
+        assert_eq!(area, [1, 1, 3, 3]);
+        let ring = 0xffabcdef;
+        let own = 0xff000001;
+        assert_eq!(
+            pixels,
+            [ring, ring, ring, ring, own, ring, ring, ring, ring]
+        );
+        let (area, pixels) = frame.outline(101, ring, true).unwrap();
+        assert_eq!(area, [0, 0, 5, 5]);
+        assert_eq!(pixels.iter().filter(|&&p| p == ring).count(), 24);
+        assert!(frame.outline(102, ring, false).is_none());
+    }
+
+    #[test]
+    fn edge_marks_stay_whole_where_the_sky_and_its_lights_soften() {
+        let mut packet = vec![4, 0, 1, 0, 0, 0, 0, 255, 0, 0, 0, 0];
+        // One light over the first two pixels, then one edge mark over the last two.
+        packet.extend([1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0x30, 0x20, 0x10, 0xff, 255, 0]);
+        packet.extend([
+            0x45, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 0x68, 0xaf, 0xe0, 0xff, 255, 0,
+        ]);
+        let frame = Frame::paint(&packet).unwrap();
+        assert_eq!(frame.pixels, [0x102030, 0x102030, 0xffe0af68, 0xffe0af68]);
+        packet.truncate(packet.len() - 1);
         assert!(Frame::paint(&packet).is_none());
     }
 
@@ -719,9 +1197,17 @@ mod tests {
         malformed.pop();
         malformed.extend([3, 0]);
         assert!(Frame::paint(&malformed).is_none());
-        packet.extend([0x4d, 125]);
+        // The next frame is due whenever the reader says, within ten minutes, never at once.
+        for due in [0u32, 600_001] {
+            let mut late = packet.clone();
+            late.push(0x4d);
+            late.extend(due.to_le_bytes());
+            assert!(Frame::paint(&late).is_none());
+        }
+        packet.push(0x4d);
+        packet.extend(4_217u32.to_le_bytes());
         let frame = Frame::paint(&packet).unwrap();
-        assert_eq!(frame.cadence, Some(125));
+        assert_eq!(frame.due, Some(4_217));
         assert_eq!(frame.line_at(0, 0), Some("Moss · workshop"));
         assert_eq!(frame.line_at(2, 1), Some("lit window · working now"));
         assert_eq!(frame.line_at(4, 0), None);
@@ -806,5 +1292,197 @@ mod tests {
         packet[0..4].fill(255);
         assert!(Frame::paint(&packet).is_none());
         assert!(Frame::read("zz").is_none());
+    }
+
+    // A picture of flat faces the full height of the picture: (left, width, colour or None to
+    // leave the face's colours out, as a part does outside its areas).
+    fn flat_faces(width: u8, height: u8, faces: &[(f32, f32, Option<u32>)]) -> Vec<u8> {
+        let mut packet = vec![
+            width,
+            0,
+            height,
+            0,
+            0,
+            0,
+            0,
+            255,
+            0,
+            0,
+            faces.len() as u8,
+            0,
+        ];
+        for &(left, across, colour) in faces {
+            for n in [1f32, 0., 0., 1., left, 0., across, f32::from(height)] {
+                packet.extend(n.to_le_bytes());
+            }
+            packet.extend([1, 0, 0]);
+            match colour {
+                Some(colour) => {
+                    packet.push(1);
+                    packet.extend(colour.to_le_bytes());
+                }
+                None => packet.push(0),
+            }
+        }
+        packet.extend([0, 0]);
+        packet
+    }
+
+    fn part_of(base: u32, areas: &[[u16; 4]], picture: &[u8]) -> Vec<u8> {
+        let mut packet = vec![0, 0];
+        packet.extend(base.to_le_bytes());
+        packet.extend((areas.len() as u16).to_le_bytes());
+        for area in areas {
+            for n in area {
+                packet.extend(n.to_le_bytes());
+            }
+        }
+        packet.extend(picture);
+        packet
+    }
+
+    #[test]
+    fn the_skys_smallest_star_says_how_long_its_largest_is() {
+        let sky = |patches: &[[i16; 4]]| {
+            let mut packet = vec![60, 0, 40, 0, 0, 0, 0, 255, patches.len() as u8, 0];
+            for patch in patches {
+                packet.extend(patch.iter().flat_map(|n| n.to_le_bytes()));
+                packet.extend(0xff_e6_e6_f5u32.to_le_bytes());
+                packet.extend([255, 0]);
+            }
+            packet.extend([0, 0, 0, 0]);
+            Frame::paint(&packet).unwrap().longest_star()
+        };
+        // A row of the sky, a large star's rays under its bright middle, and a small star.
+        let night = [[0, 0, 60, 3], [9, 12, 27, 9], [18, 12, 9, 9], [30, 3, 4, 4]];
+        assert_eq!(sky(&night), 27);
+        assert_eq!(sky(&night[..2]), 0, "a day without stars");
+    }
+
+    #[test]
+    fn a_checker_paints_whole_cells_of_the_skys_lattice_from_its_first() {
+        // A sky two device pixels a pixel, its lattice shifted one each way: the patch's corner
+        // (1, 3) is on it, and its first cell (column 0, row 1) is odd, so it is left out.
+        let mut packet = vec![12, 0, 9, 0, 0, 0, 0, 255, 1, 0];
+        for n in [1i16, 3, 8, 4] {
+            packet.extend(n.to_le_bytes());
+        }
+        packet.extend(0xff_20_30_40u32.to_le_bytes());
+        packet.extend([255, 2 | 0x80]);
+        packet.extend([0, 0, 0, 0]);
+        let frame = Frame::paint(&packet).unwrap();
+        for y in 0..9 {
+            for x in 0..12 {
+                let inside = (1..9).contains(&x) && (3..7).contains(&y);
+                let cell = (x as i32 - 1).div_euclid(2) + (y as i32 - 1).div_euclid(2);
+                let painted = frame.pixels[y * 12 + x] & 0xffffff != 0;
+                assert_eq!(painted, inside && cell % 2 == 0, "pixel {x}, {y}");
+            }
+        }
+        // Without the top bit the first cell is painted, the checker the other way about.
+        let even = packet.len() - 5;
+        packet[even] = 2;
+        let frame = Frame::paint(&packet).unwrap();
+        assert!(frame.pixels[3 * 12 + 1] & 0xffffff != 0);
+        assert!(frame.pixels[3 * 12 + 3] & 0xffffff == 0);
+    }
+
+    #[test]
+    fn a_part_redraws_only_its_areas_and_the_held_picture_becomes_the_new_one() {
+        let (red, blue, green) = (0xff0000ffu32, 0xffff0000u32, 0xff00ff00u32);
+        let before = flat_faces(6, 2, &[(0., 2., Some(red)), (4., 2., Some(blue))]);
+        let after = flat_faces(6, 2, &[(0., 2., Some(red)), (4., 2., Some(green))]);
+        let Some(Picture::Whole(mut held)) = Picture::unpack(&before) else {
+            panic!("a whole picture")
+        };
+        let whole = Frame::paint(&after).unwrap();
+        // The red face lies outside the area and comes without its colours.
+        let sent = flat_faces(6, 2, &[(0., 2., None), (4., 2., Some(green))]);
+        let Some(Picture::Part(part)) = Picture::unpack(&part_of(5, &[[3, 0, 3, 2]], &sent)) else {
+            panic!("a part")
+        };
+        assert_eq!(part.base, 5);
+        assert_eq!(part.areas(), [[3, 0, 3, 2]]);
+        held.apply(part).unwrap();
+        assert!(*held == whole);
+        assert_eq!(held.pixels[0], red);
+        assert_eq!(held.pixels[5], green);
+    }
+
+    #[test]
+    fn a_part_that_does_not_fit_the_held_picture_leaves_it_alone() {
+        let before = flat_faces(6, 2, &[(0., 2., Some(0xff0000ff))]);
+        let mut held = Frame::paint(&before).unwrap();
+        let wider = flat_faces(7, 2, &[(0., 2., Some(0xff00ff00))]);
+        let Some(Picture::Part(part)) = Picture::unpack(&part_of(1, &[[0, 0, 2, 2]], &wider))
+        else {
+            panic!("a part")
+        };
+        assert!(held.apply(part).is_none());
+        assert!(held == Frame::paint(&before).unwrap());
+        // At another step it does not fit either.
+        let same = flat_faces(6, 2, &[(0., 2., Some(0xff00ff00))]);
+        let Some(Picture::Part(part)) = Picture::unpack(&part_of(1, &[[0, 0, 2, 2]], &same)) else {
+            panic!("a part")
+        };
+        let part = part.for_pane(12, 4).unwrap();
+        assert!(held.apply(part).is_none());
+    }
+
+    #[test]
+    fn a_face_sent_without_its_pixels_may_not_lie_in_an_area() {
+        // A textured face 2 by 2 at the left, sent by its size alone.
+        let mut packet = vec![4, 0, 2, 0, 0, 0, 0, 255, 0, 0, 1, 0];
+        for n in [1f32, 0., 0., 1., 0., 0., 2., 2.] {
+            packet.extend(n.to_le_bytes());
+        }
+        packet.extend([1, 255, 255, 2, 0, 2, 0, 0]);
+        packet.extend([0, 0]);
+        assert!(matches!(
+            Picture::unpack(&part_of(1, &[[2, 0, 2, 2]], &packet)),
+            Some(Picture::Part(_))
+        ));
+        assert!(Picture::unpack(&part_of(1, &[[1, 0, 2, 2]], &packet)).is_none());
+        // A whole picture never leaves a face's pixels out.
+        assert!(Frame::paint(&packet).is_none());
+    }
+
+    #[test]
+    fn a_face_may_bring_only_the_rows_that_its_area_reaches() {
+        // One face over the whole picture, a row of each colour, its last two rows redrawn.
+        let colours = [0xff0000ffu32, 0xffff0000, 0xff00ff00, 0xffffffff];
+        let picture = |rows: &[u16], texels: &[u8]| {
+            let mut packet = vec![2, 0, 4, 0, 0, 0, 0, 255, 0, 0, 1, 0];
+            for n in [1f32, 0., 0., 1., 0., 0., 2., 4.] {
+                packet.extend(n.to_le_bytes());
+            }
+            packet.push(0);
+            for n in rows {
+                packet.extend(n.to_le_bytes());
+            }
+            packet.extend(texels);
+            packet.push(4);
+            for colour in colours {
+                packet.extend(colour.to_le_bytes());
+            }
+            packet.extend([0, 0]);
+            packet
+        };
+        let before = picture(&[1, 2, 4], &[1, 1, 2, 2, 1, 1, 1, 1]);
+        let after = picture(&[1, 2, 4], &[1, 1, 2, 2, 3, 3, 4, 4]);
+        let part = |from, texels: &[u8]| {
+            let rows = [0xfffe, 2, 4, from, texels.len() as u16 / 2];
+            Picture::unpack(&part_of(5, &[[0, 2, 2, 2]], &picture(&rows, texels)))
+        };
+        let Some(Picture::Part(sent)) = part(2, &[3, 3, 4, 4]) else {
+            panic!("a part")
+        };
+        let mut held = Frame::paint(&before).unwrap();
+        held.apply(sent).unwrap();
+        assert!(held == Frame::paint(&after).unwrap());
+        // Rows that do not reach all of the area, or run past the face, and a whole picture of some.
+        assert!(part(3, &[4, 4]).is_none() && part(2, &[3, 3]).is_none());
+        assert!(part(3, &[3, 3, 4, 4]).is_none() && part(0, &[]).is_none());
+        assert!(Frame::paint(&picture(&[0xfffe, 2, 4, 0, 4], &[1; 8])).is_none());
     }
 }

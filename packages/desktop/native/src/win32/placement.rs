@@ -3,6 +3,11 @@ use super::*;
 const CURRENT_USER: Handle = 0x80000001u32 as i32 as Handle;
 const PATH: &str = r"Software\Stead\Native\Window";
 const LAST: &str = "Last display";
+/// The town's height with a job open and at home, and the side panel's width; 0 for the usual.
+/// Kept anew since a job's town became a strip: the height he once gave the band it was is not
+/// one he gave the strip.
+const SIZES: &str = "Sizes of the strip";
+const BAND_SIZES: &str = "Sizes";
 
 #[repr(C)]
 #[derive(Default)]
@@ -75,7 +80,64 @@ pub(super) fn fit_text(w: Handle) {
     }
 }
 
+/// Whether a window on `own` desktop may restore and save the keeper's remembered position, when
+/// `input` is the desktop receiving input. A window on any other desktop (a capture's hidden one)
+/// is not where the keeper works: it neither reads nor writes his place. When the input desktop
+/// cannot be read (the screen is locked, or a secure prompt is up) only the interactive `Default`
+/// desktop keeps its place; when its own cannot be read, the window keeps today's behaviour.
+fn keeps_place(own: Option<&[u16]>, input: Option<&[u16]>) -> bool {
+    match (own, input) {
+        (None, _) => true,
+        (Some(own), Some(input)) => same_name(own, input),
+        (Some(own), None) => same_name(own, &wide("Default")[..7]),
+    }
+}
+
+/// Desktop names compare as Windows compares them, without regard to case.
+fn same_name(a: &[u16], b: &[u16]) -> bool {
+    let lower = |c: u16| if (65..=90).contains(&c) { c + 32 } else { c };
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| lower(*x) == lower(*y))
+}
+
+fn desktop_name(desktop: Handle) -> Option<Vec<u16>> {
+    let mut name = [0u16; 256];
+    let mut needed = 0u32;
+    // UOI_NAME
+    let read = unsafe {
+        GetUserObjectInformationW(
+            desktop,
+            2,
+            name.as_mut_ptr().cast(),
+            size_of_val(&name) as u32,
+            &mut needed,
+        )
+    };
+    if read == 0 {
+        return None;
+    }
+    let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Some(name[..end].to_vec())
+}
+
+/// Whether this window's thread sits on the desktop receiving input.
+fn on_keepers_desktop() -> bool {
+    let own = desktop_name(unsafe { GetThreadDesktop(GetCurrentThreadId()) });
+    // DESKTOP_READOBJECTS; fails while the screen is locked or a secure prompt is up.
+    let input = unsafe { OpenInputDesktop(0, 0, 0x0001) };
+    let input_name = if input == 0 {
+        None
+    } else {
+        let name = desktop_name(input);
+        unsafe { CloseDesktop(input) };
+        name
+    };
+    keeps_place(own.as_deref(), input_name.as_deref())
+}
+
 pub(super) fn save(w: Handle) {
+    if !on_keepers_desktop() {
+        return;
+    }
     let Some((info, [x, y, width, height, dpi], zoomed)) = current(w) else {
         return;
     };
@@ -84,7 +146,32 @@ pub(super) fn save(w: Handle) {
     }
 }
 
+/// The sizes he gave the town and the side panel, kept beside the window's place and under the
+/// same rule: only a window on the desktop he works on reads or keeps them.
+pub(super) fn sizes() -> Option<[i32; 3]> {
+    if !on_keepers_desktop() {
+        return None;
+    }
+    let mut sizes = [0i32; 3];
+    if load(&wide(SIZES), &mut sizes) {
+        return Some(sizes);
+    }
+    load(&wide(BAND_SIZES), &mut sizes).then(|| since_the_band(sizes))
+}
+/// What he kept while a job's town was a band: home's height and the panel's width still hold.
+fn since_the_band([_, home, panel]: [i32; 3]) -> [i32; 3] {
+    [0, home, panel]
+}
+pub(super) fn save_sizes(sizes: [i32; 3]) {
+    if on_keepers_desktop() {
+        store(&wide(SIZES), &sizes);
+    }
+}
+
 pub(super) fn restore(w: Handle) -> Option<bool> {
+    if !on_keepers_desktop() {
+        return None;
+    }
     let default = unsafe { MonitorFromWindow(w, 2) };
     let mut target = Target::default();
     if load(&wide(LAST), &mut target.name) {
@@ -224,6 +311,16 @@ unsafe extern "system" {
 }
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetThreadDesktop(thread: u32) -> Handle;
+    fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> Handle;
+    fn CloseDesktop(desktop: Handle) -> i32;
+    fn GetUserObjectInformationW(
+        object: Handle,
+        index: i32,
+        info: *mut u8,
+        length: u32,
+        needed: *mut u32,
+    ) -> i32;
     fn GetWindowPlacement(w: Handle, placement: *mut Placement) -> i32;
     fn EnumDisplayMonitors(
         dc: Handle,
@@ -231,6 +328,10 @@ unsafe extern "system" {
         callback: unsafe extern "system" fn(Handle, Handle, *mut Rect, isize) -> i32,
         data: isize,
     ) -> i32;
+}
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentThreadId() -> u32;
 }
 #[link(name = "shcore")]
 unsafe extern "system" {
@@ -257,6 +358,30 @@ mod tests {
         let saved = saved_position(&normal, &screen, 96);
         let area = Rect { top: 40, ..screen };
         assert_eq!(bounds(saved, &area, 96, 96), Some([-1820, 90, 1000, 700]));
+    }
+    #[test]
+    fn the_height_he_gave_the_band_is_not_the_strips_and_the_rest_he_kept_still_holds() {
+        assert_eq!(since_the_band([300, 420, 512]), [0, 420, 512]);
+        assert_eq!(since_the_band([0, 0, 0]), [0, 0, 0]);
+        assert_ne!(SIZES, BAND_SIZES);
+    }
+    #[test]
+    fn only_a_window_on_the_desktop_receiving_input_keeps_the_keepers_place() {
+        let name = |text: &str| wide(text)[..text.len()].to_vec();
+        let (default, capture, winlogon) =
+            (name("Default"), name("stead-film-1"), name("Winlogon"));
+        // His own run: the window is where the input is, whatever the case of the name.
+        assert!(keeps_place(Some(&default), Some(&default)));
+        assert!(keeps_place(Some(&name("default")), Some(&default)));
+        // A capture on a hidden desktop, while he works on his own: neither restored nor saved.
+        assert!(!keeps_place(Some(&capture), Some(&default)));
+        // His window while a secure prompt holds the input, and a capture's then.
+        assert!(!keeps_place(Some(&default), Some(&winlogon)));
+        assert!(keeps_place(Some(&default), None));
+        assert!(!keeps_place(Some(&capture), None));
+        // Its own desktop unknown: today's behaviour.
+        assert!(keeps_place(None, Some(&default)));
+        assert!(keeps_place(None, None));
     }
     #[test]
     fn saved_offsets_follow_the_display_and_never_leave_its_work_area() {

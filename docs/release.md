@@ -110,8 +110,11 @@ build workspace. Electron, updater metadata, and the SDK all consume that versio
 packer also verifies the expected release tag. The repository does not receive version-bump
 commits, and the engine/protocol pin is independent of the desktop release version.
 
-After CI passes, the reserve job creates or verifies the immutable release tag at the tested
-commit. A Linux SDK job builds and packs the desktop library without downloading a sidecar or
+The reserve job creates or verifies the immutable release tag at the pushed commit. The checks
+of `ci.yml` run in the same workflow and report. They do not hold a release: while the product
+has one keeper and changes daily, a red check is fixed in the next push, and the release run then
+shows red beside a release that is out. To make them hold a release again, add `verify` to the
+`needs` of `reserve` in `release.yml`. A Linux SDK job builds and packs the desktop library without downloading a sidecar or
 packaging an installer. The npm publication job consumes that archive immediately. In parallel,
 all three native platforms fetch and verify the sidecar, build and package the app, and checksum
 their installers. The native publish job verifies every checksum, writes `SHA256SUMS`, runs the

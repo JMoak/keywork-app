@@ -24,6 +24,16 @@ export function userDataDirFor(sources: UserDataSources, profile: ProductProfile
   return join(sources.appData(), profileFolderOf(profile, sources.packaged));
 }
 
+export function systemAppData(
+  platform: NodeJS.Platform,
+  environment: NodeJS.ProcessEnv,
+  home: string,
+): string {
+  if (platform === "win32") return environment.APPDATA || join(home, "AppData", "Roaming");
+  if (platform === "darwin") return join(home, "Library", "Application Support");
+  return environment.XDG_CONFIG_HOME || join(home, ".config");
+}
+
 export function userDataSourcesOf(
   app: UserDataApp,
   environment: NodeJS.ProcessEnv,

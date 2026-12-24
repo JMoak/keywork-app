@@ -49,13 +49,14 @@ import {
   lotOf,
   lotPlace,
   lotSpots,
+  marketCell,
   monumentSpot,
   reserved,
   treeSpot,
   wellSpot,
   workshopCell,
 } from "./layout.ts";
-import { carrierLine, townWords } from "./meanings.ts";
+import { carrierLine, lightLine, townWords } from "./meanings.ts";
 import {
   along,
   type BlockWorld,
@@ -74,6 +75,7 @@ import {
   type Point,
   type RampKey,
   type Side,
+  type Spot,
   sideAfter,
   type Tall,
   type Target,
@@ -85,6 +87,7 @@ import {
 import { layRoads, type RoadMap, type RoadRequest } from "./roads.ts";
 import { stageFor } from "./sites.ts";
 import { mannerOf, type Temperament } from "./temperament.ts";
+import { type MarketNow, shelvesAt, type Trade } from "./trade.ts";
 
 export interface ProjectSite {
   readonly id: string;
@@ -146,6 +149,7 @@ export interface BlockSceneInput {
   readonly waiting?: readonly Waiting[] | undefined;
   readonly leisure?: Leisure | undefined;
   readonly porch?: PorchNow | undefined;
+  readonly market?: MarketNow | undefined;
 }
 
 export interface PorchNow {
@@ -179,6 +183,7 @@ export const storehouseCells = 10;
 export const besideTheDoor = 1;
 const atTheDoor = 19;
 export const besideThePorch = 28;
+const windowHeight = 20;
 
 export function blockScene(state: HabitatState, input: BlockSceneInput): BlockScene {
   return new SceneBuilder(state, input).build();
@@ -444,6 +449,9 @@ class SceneBuilder {
   private readonly transfers: Transfer[] = [];
   private readonly cast: CastMember[] = [];
   private readonly raised: Raised[] = [];
+  private readonly marketLand: CellAddress | undefined;
+  private marketStands: { readonly draft: CellDraft; readonly reach: number } | undefined;
+  private trade: Trade | undefined;
   private porch: Plot | undefined;
   private shared: Shared | undefined;
   private reach = lowestReach;
@@ -457,6 +465,9 @@ class SceneBuilder {
     this.pooled = colours.pool !== undefined;
     this.alphabetical = Object.keys(state.creatures).sort();
     this.residents = residentsOf(state, input.kit, input.order);
+    this.marketLand = input.market?.stalls.length
+      ? marketCell(this.residents.map(({ cell }) => cell))
+      : undefined;
     this.readings = input.readings ?? readingsOf(state, this.residents, input.now);
     this.lights = new Map(
       this.residents.map(({ slug }) => [
@@ -481,6 +492,7 @@ class SceneBuilder {
       });
     }
     this.millBuilding();
+    this.market();
     for (const resident of this.residents) this.workshop(resident);
     this.gather();
     const roads = layRoads(this.roadRequests());
@@ -497,6 +509,7 @@ class SceneBuilder {
       kept: (slug) => this.keptFromGathering(this.state.creatures[slug]),
       land: (cell) => this.cells.has(addressKey(cell)),
       mill: houseMill(this.state) !== undefined,
+      market: this.marketLand,
       ease: easeOf(
         this.state,
         this.readings,
@@ -562,6 +575,38 @@ class SceneBuilder {
       busy: mill.busy,
     });
     this.place(reserved.mill, "mill", built, { target: { kind: "mill", mill: mill.id } });
+  }
+
+  private market(): void {
+    const cell = this.marketLand;
+    const market = this.input.market;
+    if (cell === undefined || market === undefined) return;
+    const built = this.kit.market({ stalls: shelvesAt(market, this.input.now) });
+    this.place(cell, "market", built, { target: { kind: "market" } });
+    const land = cellCenter(cell.cx, cell.cz);
+    const standing = ({ x, y, z }: Spot): Spot => ({ x: x + land.x, y, z: z + land.z });
+    const { supply } = market;
+    const filled = supply && market.stalls[supply.stall];
+    const jars = supply && built.shelves[supply.stall]?.slice(supply.from, filled?.jars);
+    this.trade = {
+      sales: (market.sales ?? []).flatMap(({ stall, to, sent }) => {
+        const buyer = this.residents.find(({ slug }) => slug === to);
+        const shelf = built.shelves[stall];
+        const from = shelf?.[Math.min(shelf.length - 1, market.stalls[stall]?.jars ?? 0)];
+        if (buyer === undefined || from === undefined) return [];
+        const home = cellCenter(buyer.cell.cx, buyer.cell.cz);
+        const line = lightLine(
+          market.stalls[stall]?.name ?? "",
+          this.state.creatures[to]?.name ?? to,
+        );
+        return [{ from: standing(from), to: { ...home, y: windowHeight }, sent, line }];
+      }),
+      ...(supply && filled?.standing === "open" && jars?.length
+        ? {
+            supply: { sent: supply.sent, over: standing(built.roof), shelves: jars.map(standing) },
+          }
+        : {}),
+    };
   }
 
   private workshop(resident: Resident): void {
@@ -663,6 +708,9 @@ class SceneBuilder {
         grade: pair.grade,
         land,
       });
+    }
+    if (this.marketLand !== undefined) {
+      requests.push({ from: { cell: this.marketLand, door: "pz" }, to: porch, grade: 1, land });
     }
     return requests;
   }
@@ -813,7 +861,9 @@ class SceneBuilder {
     }
     for (const draft of drafts) {
       const edges = roads.edgesOf(draft);
-      if (!draft.foot || (!edges.south && !edges.north)) continue;
+      const selling =
+        this.marketLand !== undefined && addressKey(draft) === addressKey(this.marketLand);
+      if (selling || !draft.foot || (!edges.south && !edges.north)) continue;
       const front = edges.south ? 1 : -1;
       this.place(draft, "flowers", this.kit.prop({ kind: "flowers" }), {
         at: { x: front * 19, z: front * 17 },
@@ -839,8 +889,9 @@ class SceneBuilder {
         });
       return { cx: draft.cx, cz: draft.cz, land: true, fog: 0, ground, items: draft.items };
     });
-    const xs = cells.map((cell) => cell.cx * cellPitch);
-    const zs = cells.map((cell) => cell.cz * cellPitch);
+    const home = drafts.filter((draft) => draft !== this.marketStands?.draft);
+    const xs = home.map((cell) => cell.cx * cellPitch);
+    const zs = home.map((cell) => cell.cz * cellPitch);
     const land: Footprint = {
       x0: Math.min(...xs) - halfCell,
       x1: Math.max(...xs) + halfCell,
@@ -867,6 +918,7 @@ class SceneBuilder {
       roots,
       walkers: this.walkers,
       transfers: this.transfers,
+      trade: this.trade,
       cast: this.cast,
       bounds: {
         minX: land.x0,
@@ -875,7 +927,14 @@ class SceneBuilder {
         maxZ: land.z1,
         height: this.reach,
         slab: heroSlab,
-        skyline: skylineOf(land, [{ reach: lowestReach, ground: land }, ...this.raised]),
+        skyline: skylineOf(land, [
+          { reach: lowestReach, ground: land },
+          ...this.raised,
+          // The market stands outside the framed town, and still has to fit under its sky.
+          ...(this.marketStands
+            ? [{ reach: this.marketStands.reach, ground: middleOf(land) }]
+            : []),
+        ]),
       },
     };
   }
@@ -917,6 +976,9 @@ class SceneBuilder {
       x: center.x + anchor.x,
       z: center.z + anchor.z,
       parts: moved(built.parts),
+      ...(built.lights === undefined
+        ? {}
+        : { lights: built.lights.map((lit) => ({ ...lit, x: lit.x + dx, z: lit.z + dz })) }),
       ...(built.crown === undefined
         ? {}
         : {
@@ -949,7 +1011,8 @@ class SceneBuilder {
       }));
     }
     this.reach = Math.max(this.reach, built.reach);
-    this.raised.push({ reach: built.reach, ground: groundUnder(built, dx, dz) });
+    if (what === "market") this.marketStands = { draft, reach: built.reach };
+    else this.raised.push({ reach: built.reach, ground: groundUnder(built, dx, dz) });
   }
 
   private landmark(kind: Landmark["kind"]): Landmark | undefined {
@@ -997,6 +1060,12 @@ function groundUnder(built: Construction, dx: number, dz: number): Footprint {
     z0: Math.min(...held.map((each) => each.z0)) + dz,
     z1: Math.max(...held.map((each) => each.z1)) + dz,
   };
+}
+
+function middleOf({ x0, x1, z0, z1 }: Footprint): Footprint {
+  const x = (x0 + x1) / 2;
+  const z = (z0 + z1) / 2;
+  return { x0: x, x1: x, z0: z, z1: z };
 }
 
 function skylineOf(land: Footprint, raised: readonly Raised[]): Tall[] {

@@ -99,5 +99,14 @@ function caretEscaped(text: string): string {
 async function* lines(stream: NodeJS.ReadableStream | null): AsyncIterable<string> {
   if (stream === null) return;
   stream.setEncoding("utf8");
-  for await (const chunk of stream) yield String(chunk);
+  try {
+    for await (const chunk of stream) yield String(chunk);
+  } catch (cause) {
+    if (!closedBeforeStarting(cause)) throw cause;
+  }
+}
+
+// Bun ends the output of a program that never started with a premature close; Node ends it.
+function closedBeforeStarting(cause: unknown): boolean {
+  return (cause as { code?: unknown } | null)?.code === "ERR_STREAM_PREMATURE_CLOSE";
 }

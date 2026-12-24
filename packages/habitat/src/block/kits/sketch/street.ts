@@ -49,6 +49,7 @@ export function streetLayout(
     : [fronts];
   const offsets = new Map<string, number>();
   let width = 0;
+  let frontEnd = 0;
   for (const row of rows) {
     let end = 0;
     const positions = new Map<string, number>();
@@ -76,7 +77,8 @@ export function streetLayout(
       end += span;
     }
     for (const [key, at] of positions) offsets.set(key, at - end / 2);
-    width = Math.max(width, end + (row === rows[1] ? 106 : 36));
+    if (row === rows[0]) frontEnd = end;
+    width = Math.max(width, end + (row === rows[1] ? 106 : 2 * endMargin));
   }
   const height = (rows[1] ?? []).flatMap((cell) =>
     cell.items.flatMap((item) =>
@@ -84,18 +86,26 @@ export function streetLayout(
     ),
   );
   const rise = split ? Math.max(68, ...height.map((y) => y + 28)) : 0;
+  const half = Math.ceil(
+    Math.max(width / 2, (land.z1 - land.z0) / 2 + 12, ...skyline.map((t) => t.fromACorner + 6)),
+  );
+  // The market is set down past the last front once all else has its place, so a town stands the
+  // same with a market as without one.
+  const market = cells.find((cell) => cell.items.some((item) => item.what === "market"));
+  if (market)
+    offsets.set(cellKey(market), (frontEnd + marketSpan) / 2 - market.cx * cellPitch + centre);
   return {
     offsets,
     rise,
     style,
     depth: pavingDepth + 3 * Math.min(22, 7 + Math.ceil(fronts.length * 0.75)),
-    width:
-      2 *
-      Math.ceil(
-        Math.max(width / 2, (land.z1 - land.z0) / 2 + 12, ...skyline.map((t) => t.fromACorner + 6)),
-      ),
+    width: 2 * half,
+    ...(market ? { overhang: Math.max(0, frontEnd / 2 + marketSpan + endMargin - half) } : {}),
   };
 }
+
+const endMargin = 18;
+const marketSpan = 66;
 
 export function elevation(street: Street, z: number): number {
   return z <= halfCell ? street.rise : 0;
@@ -124,10 +134,15 @@ export function streetOf(
   if (!street || !illumination || axes.k !== 0) return;
   const middleX = (bounds.minX + bounds.maxX) / 2;
   const middleZ = (bounds.minZ + bounds.maxZ) / 2;
-  const { width, rise } = street;
-  const half = width / 2;
+  const { rise } = street;
+  const half = street.width / 2;
+  const overhang = street.overhang ?? 0;
+  const width = street.width + overhang;
+  // The street reaches on to where the market stands: past its right end from the front, past its
+  // left one from behind, and as far past both from the side.
+  const start = half + Math.round((overhang * (1 - axes.c)) / 2);
   const project = (x: number, z: number) =>
-    half +
+    start +
     Math.round((x - middleX) * axes.c - (z - middleZ) * axes.s + stagger(street, x, z, axes));
   const lights = illumination.lamps
     .filter((lamp) => lamp.y < lamp.reach)
@@ -135,7 +150,7 @@ export function streetOf(
       u: project(lamp.x, lamp.z),
       v: lamp.reach > 24 ? 4 : 0,
       level: elevation(street, lamp.z),
-      radius: lamp.reach * 0.7,
+      radius: lamp.reach * 0.42,
       strength: lamp.strength * (1 - (lamp.y / lamp.reach) ** 3),
       colour: "lamp",
     }));
@@ -157,7 +172,7 @@ export function streetOf(
       }),
     )
     .sort((a, b) => b.weight - a.weight);
-  const first = masses[0]?.x ?? half;
+  const first = masses[0]?.x ?? start;
   const second = masses.find((m) => Math.abs(m.x - first) > width * 0.32)?.x;
   const peaks = second === undefined ? [first] : [first, second];
   const { style, depth } = street;
@@ -209,7 +224,7 @@ export function streetOf(
     }),
   );
   return {
-    matrix: [1, 0, 0, 1, pivot.x - half, pivot.y - railHeight - rise],
+    matrix: [1, 0, 0, 1, pivot.x - start, pivot.y - railHeight - rise],
     width,
     height: texture.height,
     paint: { texture },
@@ -262,7 +277,7 @@ export function strata(
     for (let x = -Math.floor(rand() * 5); x < width; ) {
       const w = 5 + Math.floor(rand() * 10);
       const face = courses[Math.floor(rand() * 3)] ?? "ashlar";
-      const tint = low ? mixedRole(face, "keel", low * 0.21) : face;
+      const tint = low ? mixedRole(face, "keel", low * 0.33) : face;
       const rim = mixedRole(tint, "stone", 0.26);
       const chip = 1 + Math.floor(rand() * (w - 2));
       for (let j = 0; j < w; j++) {

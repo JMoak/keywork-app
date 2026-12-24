@@ -1,6 +1,10 @@
 import { campaignRequestBodies, campaignRoutes } from "./campaigns.ts";
 import { restoreTurnBody } from "./controls.ts";
-import { creatureProjectRoutes, projectThreadBody } from "./creature-projects.ts";
+import {
+  creatureProjectRoutes,
+  projectThreadBody,
+  projectThreadStartBody,
+} from "./creature-projects.ts";
 import {
   creatureDraftBody,
   creatureMannerBody,
@@ -13,6 +17,7 @@ import {
 import { deliveryRoutes } from "./deliveries.ts";
 import { feedRoutes } from "./feed.ts";
 import { honourRoutes } from "./honours.ts";
+import { jobRoutes } from "./jobs.ts";
 import { ledgerRoutes } from "./ledger.ts";
 import { lifecycleRoutes } from "./lifecycle.ts";
 import { forgetApplyBody, forgetSourceBody } from "./memory.ts";
@@ -35,9 +40,9 @@ import {
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.20.0";
+export const protocolVersion = "0.21.0";
 
-export const contractVersion = "1.46";
+export const contractVersion = "1.48";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);
@@ -53,7 +58,7 @@ export interface RouteShape {
 
 export const requestBodies: Readonly<Record<string, readonly string[]>> = {
   ...campaignRequestBodies,
-  startCreatureProjectThread: projectThreadBody,
+  startCreatureProjectThread: projectThreadStartBody,
   discussCreatureProjectSession: projectThreadBody,
   receiveCreatureProjectWork: [
     ...projectThreadBody,
@@ -107,6 +112,7 @@ export const routes = [
   { method: "POST", path: "/sessions/{id}/model", operationId: "setSessionModel" },
   { method: "POST", path: "/sessions/{id}/thinking", operationId: "setSessionThinking" },
   { method: "POST", path: "/sessions/{id}/effort", operationId: "setSessionEffort" },
+  { method: "POST", path: "/sessions/{id}/mode", operationId: "setSessionMode" },
   { method: "POST", path: "/sessions/{id}/compact", operationId: "compactSession" },
   { method: "POST", path: "/sessions/{id}/undo", operationId: "undoSession" },
   { method: "POST", path: "/sessions/{id}/redo", operationId: "redoSession" },
@@ -122,6 +128,7 @@ export const routes = [
   { method: "POST", path: "/sessions/{id}/queue/{itemId}/move", operationId: "moveQueuedPrompt" },
   { method: "DELETE", path: "/sessions/{id}/queue/{itemId}", operationId: "cancelQueuedPrompt" },
   { method: "GET", path: "/sessions/{id}/spills/{spillId}", operationId: "readSessionSpill" },
+  { method: "GET", path: "/sessions/{id}/images/{imageId}", operationId: "readSessionImage" },
   { method: "POST", path: "/preset", operationId: "applyPreset" },
   { method: "GET", path: "/asks", operationId: "listAsks" },
   { method: "POST", path: "/asks/{callId}", operationId: "answerAsk" },
@@ -179,6 +186,7 @@ export const routes = [
   ...routineRoutes,
   ...modelRoutes,
   ...modelConnectionRoutes,
+  ...jobRoutes,
   ...workshopRoutes,
   ...meshRoutes,
   ...showRoutes,

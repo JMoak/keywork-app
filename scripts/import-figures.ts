@@ -21,6 +21,48 @@ export type Drawn = Readonly<
 
 export type WorldTurns = Record<FigureName, string[][]>;
 
+// The sheet draws these in paper, but its rows carry them in the creature's two lightest tones:
+// the beaver's lab coat and teeth. Every region of light tones that holds enough of the lightest
+// is paper; lone highlights of the lighter tone, on a cheek or a tail, keep their colour.
+const paperRegions: Partial<Record<FigureName, { least: number; lightest: number }>> = {
+  beaver: { least: 8, lightest: 0.12 },
+};
+
+export function withPaper(name: FigureName, rows: readonly string[]): string[] {
+  const rule = paperRegions[name];
+  if (rule === undefined) return [...rows];
+  const cells = rows.map((row) => [...row]);
+  const light = (x: number, y: number) => "hlw".includes(cells[y]?.[x] ?? ".");
+  const seen = new Set<number>();
+  const width = Math.max(0, ...rows.map((row) => row.length));
+  for (let y = 0; y < cells.length; y++) {
+    for (let x = 0; x < width; x++) {
+      if (seen.has(y * width + x) || !light(x, y)) continue;
+      const region: [number, number][] = [];
+      const open: [number, number][] = [[x, y]];
+      seen.add(y * width + x);
+      while (open.length) {
+        const [u, v] = open.pop() as [number, number];
+        region.push([u, v]);
+        for (const [a, b] of [
+          [u + 1, v],
+          [u - 1, v],
+          [u, v + 1],
+          [u, v - 1],
+        ] as const) {
+          if (a < 0 || a >= width || seen.has(b * width + a) || !light(a, b)) continue;
+          seen.add(b * width + a);
+          open.push([a, b]);
+        }
+      }
+      const lightest = region.filter(([u, v]) => cells[v]?.[u] !== "l").length;
+      if (region.length < rule.least || lightest < rule.lightest * region.length) continue;
+      for (const [u, v] of region) (cells[v] as string[])[u] = "w";
+    }
+  }
+  return cells.map((row) => row.join(""));
+}
+
 export async function importFigures(directory: string, drawnFile?: string): Promise<WorldTurns> {
   const [poses, second, sheet] = await readSheets(directory);
   if (!poses || !second || !sheet) throw new Error("Missing Stead World sheets");
@@ -60,12 +102,12 @@ export function posesModule(sheets: readonly Sheet[]): string {
             Number.parseInt(colour.slice(1), 16),
           ]),
         );
-        return { fixed, frames: pose.frames };
+        return { fixed, frames: pose.frames.map((rows) => withPaper(name, rows)) };
       }),
     ]),
   );
   return [
-    "// Written by scripts/import-figures.ts from poses.json and poses-b.json.",
+    "// Written by scripts/import-figures.ts from poses.json and poses-b.json, with the sheet's paper restored.",
     'import type { FigureName } from "./figure-art.ts";',
     "",
     "interface PoseSheet { fixed: Readonly<Record<string, number>>; frames: readonly (readonly string[])[] }",
@@ -78,7 +120,10 @@ export function worldTurns(name: FigureName, entry: SheetEntry, drawn: Drawn = {
   if (entry.frames.length !== aspects.length) {
     throw new Error(`${name} turns through ${entry.frames.length} frames, not ${aspects.length}`);
   }
-  return aspects.map((aspect, at) => [...(drawn[name]?.[aspect] ?? entry.frames[at] ?? [])]);
+  return aspects.map((aspect, at) => {
+    const own = drawn[name]?.[aspect];
+    return own ? [...own] : withPaper(name, entry.frames[at] ?? []);
+  });
 }
 
 export function turnsModule(turns: WorldTurns, sheet: Sheet): string {

@@ -28,6 +28,8 @@ unsafe extern "system" {
     -> i32;
 }
 
+const NOT_LOCAL: &str = "Choose a folder on this computer.";
+
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -37,26 +39,24 @@ impl Drop for Apartment {
     }
 }
 
-pub fn choose(owner: Handle) -> Outcome<Option<OsString>> {
+/// The system's own dialog for a folder, under the title the reader gives it.
+pub fn choose(owner: Handle, title: &str) -> Outcome<Option<OsString>> {
     const APARTMENT_THREADED: u32 = 2;
     const FILESYSTEM: u32 = 1;
     const EDIT_BOX: u32 = 0x10;
     const NEW_DIALOG: u32 = 0x40;
-    const NO_NEW_FOLDER: u32 = 0x200;
     if unsafe { CoInitializeEx(std::ptr::null_mut(), APARTMENT_THREADED) } < 0 {
         return Err("Windows could not open the folder picker.");
     }
     let _apartment = Apartment;
-    let title = wide(
-        "Choose a running Stead workspace. Feed is read-only. Chat can send messages and answer requests.",
-    );
+    let title = wide(title);
     let mut display = [0u16; 260];
     let mut info = Browse {
         owner,
         root: std::ptr::null(),
         display_name: display.as_mut_ptr(),
         title: title.as_ptr(),
-        flags: FILESYSTEM | EDIT_BOX | NEW_DIALOG | NO_NEW_FOLDER,
+        flags: FILESYSTEM | EDIT_BOX | NEW_DIALOG,
         callback: 0,
         param: 0,
         image: 0,
@@ -71,7 +71,7 @@ pub fn choose(owner: Handle) -> Outcome<Option<OsString>> {
         CoTaskMemFree(item);
     }
     if ok == 0 {
-        return Err("Choose a local workspace folder.");
+        return Err(NOT_LOCAL);
     }
     let end = path
         .iter()
@@ -82,7 +82,7 @@ pub fn choose(owner: Handle) -> Outcome<Option<OsString>> {
     if !folder.is_absolute()
         || !matches!(folder.components().next(),Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
     {
-        return Err("Choose a local workspace folder.");
+        return Err(NOT_LOCAL);
     }
     Ok(Some(value))
 }

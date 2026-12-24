@@ -2,20 +2,13 @@ import {
   along,
   type Box,
   type Cell,
+  type Emitter,
   type FaceKey,
   type FacePaint,
   type Item,
-  type Point,
   sides,
 } from "./model.ts";
 import { type IndexedTexture, type Role, roleLimit, sealTexture, washedRole } from "./texture.ts";
-
-export interface Emitter extends Point {
-  readonly y: number;
-  readonly colour: Role;
-  readonly reach: number;
-  readonly strength: number;
-}
 
 export interface Illumination {
   readonly lamps: readonly Emitter[];
@@ -87,7 +80,7 @@ const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const lanternHalo = { reach: 36, strength: 0.83 };
 
 function sources(item: Item): Emitter[] {
-  const lights: Emitter[] = [];
+  const lights: Emitter[] = [...(item.lights ?? [])];
   for (const part of item.parts) {
     if ("sprite" in part) {
       const { x, y, z, halo, top } = part.sprite;
@@ -155,6 +148,12 @@ function sunlight(source: IndexedTexture, i: number, base: Role) {
   return 0;
 }
 
+// Lit textures, kept by what they are lit from: the town's scene is built again whenever what a
+// creature does changes, and most of its faces and lamps have not. A texture's key names its
+// pixels and roles; the lit one is the same whatever marks it carries, so those are its own.
+const litTextures = new Map<string, Pick<IndexedTexture, "key" | "indices" | "roles">>();
+const litLimit = 4096;
+
 function litPaint(
   paint: Extract<FacePaint, { texture: IndexedTexture }>,
   lights: Pool[],
@@ -162,47 +161,79 @@ function litPaint(
   night: boolean,
   sun: boolean,
 ): FacePaint {
-  const tint = (source: IndexedTexture, du: number, dv: number): IndexedTexture => {
-    const roles = [...source.roles];
-    const indices = source.indices.slice();
-    const palette = new Map(roles.map((role, i) => [role, i + 1]));
-    for (let i = 0; i < indices.length; i++) {
-      const base = roles[(indices[i] ?? 0) - 1];
-      if (
-        !base ||
-        base === "ink" ||
-        base === "lamp" ||
-        base === "lampHi" ||
-        base.startsWith("glow.")
-      )
-        continue;
-      const light = poolAt(
-        lights,
-        ((i % source.width) + 0.5) * du,
-        (Math.floor(i / source.width) + 0.5) * dv,
-        night,
-      );
-      const edge = sun ? sunlight(source, i, base) : 0;
-      if (!light && !edge) continue;
-      const role = edge
-        ? washedRole(base, "sunEdge", edge)
-        : light
-          ? washedRole(base, light.colour, light.alpha)
-          : base;
-      let index = palette.get(role);
-      if (!index) {
-        if (roles.length >= roleLimit) continue;
-        index = roles.push(role);
-        palette.set(role, index);
+  const from = [
+    night ? 1 : 0,
+    sun ? 1 : 0,
+    ...lights.flatMap(({ u, v, radius, strength, colour }) => [u, v, radius, strength, colour]),
+  ].join(",");
+  const lit = (source: IndexedTexture, du: number, dv: number): IndexedTexture => {
+    const key = `${source.key}@${du},${dv},${from}`;
+    let held = litTextures.get(key);
+    if (held) {
+      litTextures.delete(key);
+      litTextures.set(key, held);
+    } else {
+      const { indices, roles, key: litKey } = tinted(source, du, dv, lights, night, sun);
+      held = { key: litKey, indices, roles };
+      litTextures.set(key, held);
+      for (const old of litTextures.keys()) {
+        if (litTextures.size <= litLimit) break;
+        litTextures.delete(old);
       }
-      indices[i] = index;
     }
-    return roles.length === source.roles.length
-      ? source
-      : sealTexture(source.width, source.height, indices, roles, source.marks);
+    if (held.key === source.key) return source;
+    return {
+      ...(source.marks?.length ? { marks: source.marks } : {}),
+      key: held.key,
+      width: source.width,
+      height: source.height,
+      indices: held.indices,
+      roles: held.roles,
+    };
   };
   return {
-    texture: tint(paint.texture, 1, side === "top" ? 2 : 1),
-    ...(paint.sideOn ? { sideOn: tint(paint.sideOn, 2, 1) } : {}),
+    texture: lit(paint.texture, 1, side === "top" ? 2 : 1),
+    ...(paint.sideOn ? { sideOn: lit(paint.sideOn, 2, 1) } : {}),
   };
+}
+
+function tinted(
+  source: IndexedTexture,
+  du: number,
+  dv: number,
+  lights: Pool[],
+  night: boolean,
+  sun: boolean,
+): IndexedTexture {
+  const roles = [...source.roles];
+  const indices = source.indices.slice();
+  const palette = new Map(roles.map((role, i) => [role, i + 1]));
+  for (let i = 0; i < indices.length; i++) {
+    const base = roles[(indices[i] ?? 0) - 1];
+    if (!base || base === "ink" || base === "lamp" || base === "lampHi" || base.startsWith("glow."))
+      continue;
+    const light = poolAt(
+      lights,
+      ((i % source.width) + 0.5) * du,
+      (Math.floor(i / source.width) + 0.5) * dv,
+      night,
+    );
+    const edge = sun ? sunlight(source, i, base) : 0;
+    if (!light && !edge) continue;
+    const role = edge
+      ? washedRole(base, "sunEdge", edge)
+      : light
+        ? washedRole(base, light.colour, light.alpha)
+        : base;
+    let index = palette.get(role);
+    if (!index) {
+      if (roles.length >= roleLimit) continue;
+      index = roles.push(role);
+      palette.set(role, index);
+    }
+    indices[i] = index;
+  }
+  return roles.length === source.roles.length
+    ? source
+    : sealTexture(source.width, source.height, indices, roles, source.marks);
 }

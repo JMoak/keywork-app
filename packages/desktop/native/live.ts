@@ -1,0 +1,494 @@
+// The live engine as a desk. The home lists every job, whichever server holds it; a job is opened
+// on its own server, new work goes to a project or stays with the creature at home, and the
+// pickers offer what the engine says the programs offer.
+import { isDeepStrictEqual } from "node:util";
+import { isServedRefusal, type JobsReport, type ModelsReport } from "@keywork-app/protocol";
+import { candidateOf } from "../../ui/src/shell/models.ts";
+import { sleep } from "../src/main/local-workspaces.ts";
+import { folderName } from "../src/main/product.ts";
+import {
+  agentOf,
+  agentsIn,
+  effortChoices,
+  effortPick,
+  isAsking,
+  modelChoices,
+  modelPick,
+  modelsInUse,
+  modelWords,
+  somethingAnswers,
+} from "./agents.ts";
+import { type Desk, itemsDiffer } from "./desk.ts";
+import { ear, follower, isHeard } from "./follow.ts";
+import type { Job } from "./jobs.ts";
+import { heldPicks } from "./kept.ts";
+import { jobRows, type LiveJob, noJobs, standingNow } from "./listed.ts";
+import { emptyMarket, marketAfter, plansShown } from "./market.ts";
+import { nextJob, type WorksWith } from "./next.ts";
+import type { Pick as Picked } from "./picks.ts";
+import {
+  type Drafts,
+  noDrafts,
+  type Pictures,
+  pictureRefusals,
+  pictureWords,
+  whyNoPictures,
+} from "./pictures.ts";
+import { type Kept, noKept } from "./pictures-kept.ts";
+import { modeChoices, modePick, type Program } from "./programs.ts";
+import { type Place, projectChoices, projectStarter, settleFolder, whyNot } from "./projects.ts";
+import { jobSettings } from "./settings.ts";
+import type { Snapshot } from "./source.ts";
+import { type Began, type Hearing, liveTalk, type TalkClient, talkOnceReached } from "./talk.ts";
+import { type Contact, contactBook, shortNames } from "./town.ts";
+import { watch } from "./watch.ts";
+import { findProgram, hatch } from "./welcome.ts";
+
+/** How often a project that nobody needs any more is let go. */
+const tidyMs = 20_000;
+/** The engine gives a program ten seconds to say how it stands. */
+const answersWithinMs = 12_000;
+const nobodyYet = "There is no creature here to take it yet.";
+
+export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept = noKept): Desk {
+  const { talk, work, setup, projects: servers, kept = heldPicks() } = first;
+  let snapshot = first;
+  let cast: readonly Contact[] = [];
+  let listed: JobsReport | undefined;
+  let models: ModelsReport | undefined;
+  /** Jobs he started here that the home does not list yet. */
+  let started: readonly LiveJob[] = [];
+  let open: { readonly id: string; readonly reread: () => void } | undefined;
+  /** Words he just sent from home with pictures, until the job they went to is opened. */
+  const began = new Map<string, Began>();
+  const program = Promise.withResolvers<void>();
+  const book = contactBook(talk && { creatures: () => creaturesWithConversations(talk) });
+  const startIn = servers && setup && projectStarter(servers, setup);
+  const next = nextJob(kept, first.last, {
+    models: () => models,
+    projects: () => listed?.projects ?? [],
+    own: () => jobOf(creature()?.conversation),
+  });
+  const settings = jobSettings(
+    async ({ root }) => (root ? serverFor(root) : talk),
+    (reference) => modelWords(models, reference).model,
+  );
+  let follow = () => {};
+  /** The creatures that were at work when the list was last read. */
+  let atWork: ReadonlySet<string> = new Set();
+
+  const readJobs = onceMore(async () => {
+    const read = await work?.jobs().catch(() => undefined);
+    if (!read || isServedRefusal(read)) return;
+    listed = read;
+    started = started.filter(({ id }) => !read.jobs.some(({ session }) => session === id));
+    // The first list of a reader's life says which conversations' kept pictures are still wanted.
+    void shelf.sweep([...read.jobs.map(({ session }) => session), ...started.map(({ id }) => id)]);
+  });
+  const readModels = onceMore(async () => {
+    const read = await work?.models().catch(() => undefined);
+    if (!read || isServedRefusal(read)) return;
+    models = read;
+    if (somethingAnswers(read)) program.resolve();
+  });
+
+  function jobs(): LiveJob[] {
+    return [...started, ...jobRows(listed ?? noJobs, snapshot.items, cast)];
+  }
+
+  function jobOf(id: string | undefined) {
+    return jobs().find((job) => job.id === id);
+  }
+
+  /** The jobs whose servers are needed: those at work, and the open one. */
+  function busyJobs() {
+    return jobs().filter(({ working, id }) => working || id === open?.id);
+  }
+
+  function creature() {
+    return cast.find(({ slug }) => slug === kept.now.creature) ?? cast[0];
+  }
+
+  function shortName(contact: Contact | undefined) {
+    return contact && shortNames(cast.map(({ name }) => name))[cast.indexOf(contact)];
+  }
+
+  function programOf(model: string | undefined): Program | undefined {
+    const agent = agentOf(models, model);
+    return agent && { name: agent.label, modes: agent.modes ?? [] };
+  }
+
+  function worksWith(job: Job, facts: Parameters<Desk["words"]>[1]): WorksWith {
+    const row = jobOf(job.id);
+    return {
+      model: settings.waitingFor(job.id) ?? facts?.model ?? row?.model,
+      effort: facts?.effort ?? row?.effort,
+      mode: facts?.mode ?? row?.mode,
+    };
+  }
+
+  /** The pickers of what does the work: the program with its model, its effort and its mode. */
+  function workPicks({ model, effort, mode }: WorksWith): Picked[] {
+    if (!models) return [];
+    const behind = programOf(model);
+    const modes = behind && !behind.modes.length ? [] : [modePick(behind, mode)];
+    return [modelPick(models, model), ...effortPick(models, model, effort), ...modes];
+  }
+
+  /** The models at work now, and the one the next job takes. */
+  function inUse() {
+    const all = [...busyJobs().map(({ model }) => model), next.worksWith().model];
+    return modelsInUse(
+      models,
+      all.filter((model) => model !== undefined),
+    );
+  }
+
+  /** Words sent before the programs answered wait for what will do the work. */
+  async function modelToBeKnown() {
+    const until = Date.now() + answersWithinMs;
+    while (!next.worksWith().model && isAsking(models) && Date.now() < until) await sleep(100);
+  }
+
+  async function serverFor(root: string): Promise<TalkClient> {
+    if (!servers) throw new Error("No way to the projects");
+    return (await servers.reach(root)).talk;
+  }
+
+  async function startAtHome(
+    contact: Contact,
+    text: string,
+    sent: Pictures | undefined,
+  ): Promise<LiveJob | string> {
+    const job = jobOf(contact.conversation);
+    if (!talk || !job) return nobodyYet;
+    const { promptWith } = talk;
+    const images = sent?.images ?? [];
+    if (images.length && !promptWith) return pictureRefusals.nowhere;
+    const { model, effort, mode } = next.worksWith();
+    const wanted = [
+      ["agent", model, job.model],
+      ["effort", effort, job.effort],
+      ["asks", mode, job.mode],
+    ] as const;
+    for (const [picker, want, has] of wanted) {
+      const refused = want && want !== has ? await settings.change(job, picker, want) : undefined;
+      if (refused && !settings.waitingFor(job.id)) return refused;
+    }
+    const unconfirmed = "Delivery unconfirmed. Check the conversation before sending again.";
+    try {
+      const { outcome, images: named } =
+        sent && images.length && promptWith
+          ? await promptWith(job.id, text, images)
+          : { outcome: await talk.prompt(job.id, text, "queue"), images: [] };
+      if (outcome === "missing") return "That conversation no longer exists. Nothing sent.";
+      // The drafts stay until the conversation, once open, has each picture kept.
+      if (sent?.images.length)
+        began.set(job.id, { text, queued: outcome === "queued", drafts: sent, named });
+      return job;
+    } catch (error) {
+      return (images.length ? whyNoPictures(error) : undefined) ?? unconfirmed;
+    }
+  }
+
+  async function startInProject(
+    contact: Contact,
+    text: string,
+    sent: Pictures | undefined,
+  ): Promise<LiveJob | string> {
+    const { model, effort, mode } = next.worksWith();
+    const images = sent?.images ?? [];
+    try {
+      const at = await settled(contact);
+      if (!startIn || !at) return "There is no project here to work in.";
+      const id = await startIn(contact, at, text, { model, effort, mode }, images);
+      // A project's answer names no picture: the conversation does, once it is open.
+      if (sent?.images.length) began.set(id, { text, queued: false, drafts: sent, named: [] });
+      const job: LiveJob = {
+        ...{ id, creature: contact.key, name: contact.name },
+        short: shortName(contact) ?? contact.name,
+        // Pictures alone name the job until the engine does.
+        title: titleFrom(text) || pictureWords(images.length),
+        ...{ project: at.name, root: at.root, model, effort, mode },
+        ...{ state: "working", working: true, asks: 0, at: Date.now() },
+      };
+      started = [job, ...started.filter((one) => one.id !== id)];
+      follow();
+      return job;
+    } catch (error) {
+      return whyNot(error, "That project did not answer. Sending it again starts it only once.");
+    }
+  }
+
+  /** The project of the next job. A folder the window was opened with becomes one with its first. */
+  async function settled(contact: Contact): Promise<Place | undefined> {
+    const at = next.place();
+    if (!at) return undefined;
+    const { project, name, root } = at;
+    return project ? { project, name, root } : settle(root, contact);
+  }
+
+  async function settle(root: string, contact: Contact): Promise<Place | undefined> {
+    if (!servers || !setup) return undefined;
+    const at = await settleFolder(root, contact, servers, setup);
+    next.became(root, at);
+    return at;
+  }
+
+  return {
+    snapshot: () => ({ ...snapshot, items: standingNow(snapshot.items, jobs()) }),
+    async people(refresh) {
+      const [people] = await Promise.all([book.read(refresh), listed ? undefined : readJobs()]);
+      cast = talk ? people : [];
+      return cast;
+    },
+    jobs,
+    open(job, turn, emit, hearing, facts) {
+      const row = jobOf(job.id);
+      const contact = cast.find(({ key }) => key === job.creature);
+      if (!talk || !row || !contact) throw new Error("This job has no conversation here");
+      let started = began.get(job.id);
+      began.delete(job.id);
+      const begin = (client: TalkClient, gone: () => void) => {
+        // What it began with is handed on once: a conversation opened again has it from the engine.
+        const first = started;
+        started = undefined;
+        return liveTalk(
+          client,
+          { ...contact, name: job.short },
+          job.id,
+          turn,
+          emit,
+          hearing,
+          facts,
+          {
+            workingSince() {
+              const now = jobOf(job.id);
+              return now?.working ? now.at : undefined;
+            },
+            modelName: (model) => modelWords(models, model).model,
+            gone,
+            drafts,
+            kept: shelf,
+            began: first,
+          },
+        );
+      };
+      const silent = row.root
+        ? `${row.project} does not answer just now. Its jobs are as they were last read.`
+        : "Conversation unavailable.";
+      const why = (error: unknown) => whyNot(error, silent);
+      const { root } = row;
+      const reach = async () => (root ? serverFor(root) : talk);
+      const here = talkOnceReached(reach, job.short, turn, emit, begin, why);
+      const entry = { id: job.id, reread: () => here.reread?.() };
+      open = entry;
+      follow();
+      return {
+        ...here,
+        dispose() {
+          here.dispose();
+          if (open !== entry) return;
+          open = undefined;
+          follow();
+        },
+      };
+    },
+    words(job, facts) {
+      const { model } = worksWith(job, facts);
+      const branch = jobOf(job.id)?.branch ?? "";
+      return { branch, ...(model ? modelWords(models, model) : { agent: "", model: "" }) };
+    },
+    picks(job, facts) {
+      if (job) return workPicks(worksWith(job, facts));
+      const name = shortName(creature());
+      const home: Picked[] = [
+        { id: "project", words: next.place()?.name ?? "No project", free: true },
+      ];
+      if (name) home.push({ id: "creature", words: name, free: cast.length > 1 });
+      return [...home, ...workPicks(next.worksWith())];
+    },
+    async choices(job, picker, facts) {
+      const now = job ? worksWith(job, facts) : next.worksWith();
+      switch (picker) {
+        case "project":
+          return projectChoices(next.places(), next.place());
+        case "creature":
+          return cast.map(({ key, name }) => ({ id: key, name, chosen: key === creature()?.key }));
+        case "agent":
+          return modelChoices(models, now.model);
+        case "effort":
+          return effortChoices(models, now.model, now.effort);
+        case "asks":
+          return modeChoices(programOf(now.model), now.mode);
+      }
+    },
+    async take(job, picker, id) {
+      if (job) {
+        const row = jobOf(job.id);
+        return row ? settings.change(row, picker, id) : "This job is no longer here.";
+      }
+      if (picker === "project") {
+        if (id !== kept.named) next.goTo(id || null);
+      } else if (picker === "creature")
+        kept.keep({ ...kept.now, creature: cast.find(({ key }) => key === id)?.slug });
+      else next.take(picker, id);
+      return undefined;
+    },
+    async start(text, paths = []) {
+      const contact = creature();
+      if (!contact) return nobodyYet;
+      // A picture that fails its check starts nothing, and its file stays where the window put it.
+      const pictures = paths.length ? await drafts.read(paths) : undefined;
+      if (typeof pictures === "string") return pictures;
+      await modelToBeKnown();
+      // Had the engine refused, the drafts would stay for him to try again. They stay when it
+      // accepts, too, until the job's conversation has each picture kept under its name.
+      return next.place()
+        ? startInProject(contact, text, pictures)
+        : startAtHome(contact, text, pictures);
+    },
+    async folder(path) {
+      const contact = creature();
+      if (!contact) return "There is no creature here to work in it yet.";
+      try {
+        await settle(path, contact);
+        return undefined;
+      } catch (error) {
+        return whyNot(error, `${folderName(path)} did not open.`);
+      }
+    },
+    plans: () => plansShown(agentsIn(models), inUse(), Date.now()),
+    async begin(gates) {
+      if (!setup) return;
+      if (!cast.length) await hatch(gates, setup);
+      const look = () => readModels().then(() => models);
+      await findProgram(gates, look, program.promise);
+    },
+    watch(changed, lost, hearing) {
+      const heard = ear(hearing);
+      let left = false;
+      const hear = (event: Parameters<typeof heard>[1]) => {
+        if (!isHeard(event) || event.sessionId === open?.id) return;
+        const job = jobOf(event.sessionId);
+        if (job) heard({ key: job.creature, plan: candidateOf(job.model ?? "")?.provider }, event);
+      };
+      const streams = servers && follower(servers, hear);
+      const rootsOf = (rows: readonly LiveJob[]) => rows.flatMap(({ root }) => root ?? []);
+      follow = () => {
+        // The open one hears for itself.
+        const others = busyJobs().filter(({ id }) => id !== open?.id);
+        if (!left) streams?.update(new Set(rootsOf(others)));
+      };
+
+      async function jobsChanged() {
+        const before = jobOf(open?.id);
+        await readJobs();
+        if (left) return;
+        const now = jobOf(open?.id);
+        // A helper's request, and work that began or ended elsewhere, are told by the list alone.
+        if (now?.asks || before?.asks || now?.working !== before?.working) open?.reread();
+        follow();
+        tellWork(hearing);
+        tellMarket(hearing);
+        changed();
+        await settings.giveWaiting(jobOf, (id) => {
+          if (open?.id === id) open.reread();
+        });
+      }
+      async function modelsChanged() {
+        await readModels();
+        if (left) return;
+        tellMarket(hearing);
+        changed();
+      }
+
+      const tidy = setInterval(() => {
+        const chosen = next.place()?.root;
+        servers?.keep(new Set([...rootsOf(busyJobs()), ...(chosen ? [chosen] : [])]));
+      }, tidyMs);
+      const stop = watch(
+        snapshot,
+        (read) => {
+          const moved = itemsDiffer(snapshot.items, read.items);
+          snapshot = read;
+          if (moved) changed();
+        },
+        lost,
+        changed,
+        (event) => {
+          hear(event);
+          if (event.type === "jobs.changed") void jobsChanged();
+          if (event.type === "models.changed") void modelsChanged();
+        },
+        () => {
+          void jobsChanged();
+          void modelsChanged();
+        },
+      );
+      return () => {
+        left = true;
+        clearInterval(tidy);
+        streams?.stop();
+        stop();
+      };
+    },
+  };
+
+  function tellMarket(hearing: Hearing) {
+    const before = hearing.market ?? emptyMarket;
+    const after = marketAfter(before, agentsIn(models), inUse(), Date.now());
+    if (isDeepStrictEqual(after, before)) return;
+    hearing.market = after;
+    hearing.wake();
+  }
+
+  /** Who is at work by the list: one whose turn began unheard, or whose helpers are still out. */
+  function tellWork(hearing: Hearing) {
+    const working = new Set(jobs().flatMap((job) => (job.working ? [job.creature] : [])));
+    for (const key of working) hearing.begun(key);
+    for (const key of atWork) if (!working.has(key)) hearing.ended(key);
+    atWork = working;
+  }
+}
+
+/** The creatures as listed. One that nobody has spoken with gets its conversation when read. */
+async function creaturesWithConversations(talk: TalkClient) {
+  const all = await talk.creatures();
+  if (isServedRefusal(all)) return all;
+  return Promise.all(
+    all.map(async (one) => {
+      const detail = one.conversation
+        ? undefined
+        : await talk.creature(one.slug).catch(() => undefined);
+      if (!detail || isServedRefusal(detail)) return one;
+      return { ...one, conversation: detail.conversation };
+    }),
+  );
+}
+
+/** Runs one at a time; asked for again meanwhile, it runs once more, so nobody gets an old answer. */
+function onceMore(run: () => Promise<void>) {
+  let running: Promise<void> | undefined;
+  let next: Promise<void> | undefined;
+  const begin = () => {
+    running = run().finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+  return () => {
+    if (!running) return begin();
+    next ??= running.then(() => {
+      next = undefined;
+      return begin();
+    });
+    return next;
+  };
+}
+
+/** What a job just started is called until the engine lists it. */
+function titleFrom(text: string) {
+  const line = text.trim().split(/\r?\n/)[0] ?? "";
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+}

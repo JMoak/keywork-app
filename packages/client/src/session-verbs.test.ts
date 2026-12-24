@@ -263,6 +263,28 @@ describe("the preset switch", () => {
   });
 });
 
+describe("a session's picture", () => {
+  it("is read as its bytes and its kind, and one that is gone says so", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const { client, sent } = serverAnswering(({ path }) =>
+      path.endsWith("/gone")
+        ? json(404, { error: "no message of this session holds that picture" })
+        : new Response(png, { status: 200, headers: { "content-type": "image/png" } }),
+    );
+    expect(await client.picture("s 1", "0f3a")).toEqual({ mediaType: "image/png", bytes: png });
+    expect(await client.picture("s 1", "gone")).toBe("missing");
+    expect(sent.map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/sessions/s%201/images/0f3a"],
+      ["GET", "/sessions/s%201/images/gone"],
+    ]);
+  });
+
+  it("fails loudly on any other refusal", async () => {
+    const { client } = serverAnswering(() => json(500, { error: "the picture could not be read" }));
+    await expect(client.picture("s1", "0f3a")).rejects.toThrow("the picture could not be read");
+  });
+});
+
 describe("the events filter", () => {
   async function pathsOpened(options: { session?: string }) {
     const paths: string[] = [];

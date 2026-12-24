@@ -40,7 +40,9 @@ export function figureRectsOf(
       span === "body" && body ? { ...full, left: body.left, right: body.right } : full,
     );
   }
-  return new Map([...bounds].map(([creature, held]) => [creature, rectOf(held)]));
+  const rects = new Map(list.beyondFigures);
+  for (const [creature, held] of bounds) rects.set(creature, rectOf(held));
+  return rects;
 }
 
 export function markRectsOf(list: DrawList): ReadonlyMap<PorchMark, ArtRect> {
@@ -74,6 +76,7 @@ export function placeOfTarget(target: Target): SteadPlace | undefined {
       return { kind: "green" };
     case "council":
       return { kind: "project", creature: theCouncil, directory: target.directory };
+    case "market":
     case "creature":
       return undefined;
   }

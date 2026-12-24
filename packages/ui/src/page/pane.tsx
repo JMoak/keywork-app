@@ -526,6 +526,7 @@ interface PromptRowProps {
 function PromptRow(props: PromptRowProps) {
   const answer = () => (props.user.origin?.kind === "answer" ? props.user.origin : undefined);
   const reach = () => (props.user.origin?.kind === "reach" ? props.user.origin : undefined);
+  const wentOnByItself = () => props.user.origin?.kind === "program";
   return (
     <Switch fallback={<PromptWords {...props} />}>
       <Match when={answer()}>
@@ -541,6 +542,11 @@ function PromptRow(props: PromptRowProps) {
             <p class="kw-user kw-user-answer">{reachLine(reached())}</p>
           </Row>
         )}
+      </Match>
+      <Match when={wentOnByItself()}>
+        <Row voice="blank" replay={props.user.replay}>
+          <p class="kw-notice">{`· ${props.user.text}`}</p>
+        </Row>
       </Match>
     </Switch>
   );

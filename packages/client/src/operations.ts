@@ -5,6 +5,7 @@ import { creatureProjectOperations } from "./creature-projects.ts";
 import { deliveryOperations } from "./deliveries.ts";
 import { feedItemOperations } from "./feed-items.ts";
 import { honourOperations } from "./honours.ts";
+import { jobOperations } from "./jobs.ts";
 import { modelWaitOperations } from "./model-waits.ts";
 import { notificationOperations } from "./notifications.ts";
 import { promiseOperations } from "./promises.ts";
@@ -36,6 +37,7 @@ export const operationOfMethod = {
   ...promiseOperations,
   ...deliveryOperations,
   ...feedItemOperations,
+  ...jobOperations,
   document: "getDocument",
   events: "streamEvents",
   sessions: "listSessions",
@@ -65,6 +67,7 @@ export const operationOfMethod = {
   setModel: "setSessionModel",
   setThinking: "setSessionThinking",
   setEffort: "setSessionEffort",
+  setMode: "setSessionMode",
   compact: "compactSession",
   undo: "undoSession",
   redo: "redoSession",
@@ -78,10 +81,13 @@ export const operationOfMethod = {
   flush: "flushSessionMemory",
   forget: "forgetSessionEntry",
   spill: "readSessionSpill",
+  picture: "readSessionImage",
   applyPreset: "applyPreset",
   asks: "listAsks",
   routineNeeds: "listNeedsYou",
   answerAsk: "answerAsk",
+  answerWith: "answerAsk",
+  answerQuestions: "answerAsk",
   permissions: "listPermissions",
   grantWorkspaceRule: "grantWorkspaceRule",
   grantSessionRule: "grantSessionRule",

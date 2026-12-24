@@ -178,7 +178,7 @@ export function castItems(
             pose === "deliver" && cue?.putDown !== undefined && now !== undefined
               ? Math.floor((now - cue.putDown) / tickMs) + 8 - tick
               : cue && pose === cue.pose && now !== undefined
-                ? Math.floor((now - cue.from) / tickMs) - tick
+                ? (cue.index ?? Math.floor((now - cue.from) / tickMs)) - tick
                 : sprite.phase;
           return { sprite: { ...sprite, phase, x: sprite.x + stand.x, z: sprite.z + stand.z } };
         }),

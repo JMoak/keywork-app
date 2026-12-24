@@ -8,34 +8,15 @@ import {
   firefliesOf,
   floorsFor,
   mapScene,
-  townExtent,
-  viewOf,
 } from "../../habitat/src/block/index.ts";
 import { sketchPartnerships, sketchTown, slugOf } from "../../habitat/src/block/testing.ts";
-import { framedIn } from "../../ui/src/panes/stead/framing.ts";
 import { encodePng } from "../../ui/src/panes/stead/png.ts";
 import { paintTown, sampleLands, type TownFrame, townFrames } from "./blocks.ts";
 import { sampleSnapshot } from "./sample.ts";
 import { contactBook } from "./town.ts";
 
 function original(frame: TownFrame) {
-  const { town, kit, appearance, stage, standing, tick, camera } = frame;
-  const { width, room, skyWidth, skyHeight } = stage;
-  const lens = { orbit: true };
-  const fit = framedIn({ x: 0, y: 0, width, height: room })({
-    width: skyWidth,
-    height: skyHeight,
-    dpr: 1,
-    extent: townExtent(town, camera.eye, lens),
-  });
-  const view = viewOf(town, skyWidth, skyHeight, camera.eye, {
-    ...lens,
-    slab: fit.slab,
-    scale: fit.scale,
-    step: fit.step,
-    pan: fit.pan,
-    offset: fit.offset,
-  });
+  const { town, view, kit, appearance, standing, tick, camera } = frame;
   const colours = kit.colours[appearance];
   const list = drawList(town, camera, view, tick, colours.haze, {
     standing,

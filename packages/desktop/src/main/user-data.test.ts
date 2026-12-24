@@ -3,6 +3,7 @@ import { keyworkProfile, steadProfile } from "@keywork-app/product";
 import { describe, expect, it } from "vitest";
 import {
   devProfileSuffix,
+  systemAppData,
   type UserDataApp,
   type UserDataSources,
   userDataDirFor,
@@ -83,5 +84,18 @@ describe("userDataSourcesOf", () => {
     expect(() => userDataDirFor(userDataSourcesOf(noAppData, {}), keyworkProfile)).toThrow(
       "AppData",
     );
+  });
+});
+
+describe("systemAppData", () => {
+  const home = resolve("home", "keeper");
+
+  it("finds the folder Electron calls appData on each system, without Electron", () => {
+    const roaming = resolve("roaming");
+    expect(systemAppData("win32", { APPDATA: roaming }, home)).toBe(roaming);
+    expect(systemAppData("win32", {}, home)).toBe(join(home, "AppData", "Roaming"));
+    expect(systemAppData("darwin", {}, home)).toBe(join(home, "Library", "Application Support"));
+    expect(systemAppData("linux", { XDG_CONFIG_HOME: roaming }, home)).toBe(roaming);
+    expect(systemAppData("linux", {}, home)).toBe(join(home, ".config"));
   });
 });

@@ -71,6 +71,7 @@ export const forcedRoles: Readonly<Record<Role, SystemColour>> = {
   lampHi: "Highlight",
   pool: "Highlight",
   accent: "Highlight",
+  asks: "Highlight",
   chalk: "GrayText",
   star: "GrayText",
   smoke: "GrayText",

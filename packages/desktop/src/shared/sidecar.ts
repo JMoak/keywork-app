@@ -10,6 +10,10 @@ export function bundledSidecar(resourcesPath: string, platform: NodeJS.Platform)
   return join(resourcesPath, sidecarDirectory, sidecarBinaryName(platform));
 }
 
+export function engineBesideReader(readerDirectory: string, platform: NodeJS.Platform): string {
+  return join(readerDirectory, sidecarBinaryName(platform));
+}
+
 export const moverBinaryName = "kw-panes-mover.exe";
 
 export function bundledMover(resourcesPath: string): string {

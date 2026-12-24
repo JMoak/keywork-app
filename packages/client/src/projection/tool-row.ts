@@ -84,7 +84,21 @@ export function toolSubject(args: unknown): string {
   const key =
     favoredSubjectKeys.find((candidate) => typeof record[candidate] === "string") ??
     Object.keys(record).find((candidate) => typeof record[candidate] === "string");
-  return key === undefined ? "" : clippedSubject(lineMarked(record[key] as string));
+  if (key === undefined) return "";
+  const said = lineMarked(record[key] as string);
+  return clippedSubject(key === "command" ? withShortPlace(said) : said);
+}
+
+/** A command that first goes to a folder by its whole path would be cut before what it does. */
+function withShortPlace(command: string): string {
+  return command.replace(
+    /^cd (?:"([^"]+)"|'([^']+)'|([^\s;&|"']+))(?= (?:&&|;) \S)/,
+    (whole, ...places: (string | undefined)[]) => {
+      const place = places.slice(0, 3).find((each) => each !== undefined) ?? "";
+      const name = /^(?:[a-z]:)?[\\/]/i.test(place) && place.split(/[\\/]/).findLast(Boolean);
+      return name ? `cd ${/\s/.test(name) ? `"${name}"` : name}` : whole;
+    },
+  );
 }
 
 export const lineBreakMark = "⏎";

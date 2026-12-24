@@ -1,5 +1,6 @@
 import type { ConversationModel, ModelClass } from "./models.ts";
 import type { DenyReason } from "./permissions.ts";
+import type { QuestionAnswers } from "./questions.ts";
 import type { WorkshopSubstrate } from "./workshops.ts";
 
 export type CreatureChange =
@@ -83,6 +84,7 @@ export interface AnswerOrigin {
   verdict: "granted" | "denied";
   reason?: DenyReason;
   note?: string;
+  answers?: QuestionAnswers;
 }
 
 export interface ReachOrigin {
@@ -91,12 +93,19 @@ export interface ReachOrigin {
   sends: boolean;
 }
 
+/** An agent program went on by itself: something it had left running was done. */
+export interface ProgramOrigin {
+  kind: "program";
+  agent: string;
+}
+
 export type PromptOrigin =
   | ExternalOrigin
   | CreatureOrigin
   | KeeperOrigin
   | AnswerOrigin
-  | ReachOrigin;
+  | ReachOrigin
+  | ProgramOrigin;
 
 export interface MessageOrigin extends CreatureOrigin {
   node: string;

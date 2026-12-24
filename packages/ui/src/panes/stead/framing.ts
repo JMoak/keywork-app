@@ -32,15 +32,29 @@ export function streetStrip(fit: StageFit): StageFit {
   };
 }
 
-export function framedIn(room: Rect, narrow = false): (fit: StageFit) => StageFraming {
+// A strip keeps as much of the island's underside as the room holds at the strip's scale, so a
+// short room shows a shallower island and not a plank.
+function deepened(extent: StageFit["extent"], full: number, roomHeight: number) {
+  const room = Math.floor(roomHeight - extent.height) + extent.slab;
+  const slab = Math.max(extent.slab, Math.min(full, room));
+  const grown = slab - extent.slab;
+  return { ...extent, slab, height: extent.height + grown, tall: extent.tall + grown };
+}
+
+export function framedIn(
+  room: Rect,
+  narrow = false,
+  fitTown: typeof townFit = townFit,
+): (fit: StageFit) => StageFraming {
   return (fit) => {
     const shallow = room.width / room.height >= 1.95;
     const strip = fit.extent.street && (narrow || shallow);
-    const { extent } = strip ? streetStrip(fit) : fit;
-    const { height, slab, tall } = extent;
-    const { scale, pan } = townFit(extent, room.width * fit.dpr, room.height * fit.dpr);
+    const trimmed = strip ? streetStrip(fit).extent : fit.extent;
+    const { scale, pan } = fitTown(trimmed, room.width * fit.dpr, room.height * fit.dpr);
     const toArt = fit.dpr / scale;
     const roomHeight = room.height * toArt;
+    const extent = strip ? deepened(trimmed, fit.extent.slab, roomHeight) : trimmed;
+    const { height, slab, tall } = extent;
     const spare = Math.max(0, roomHeight - height);
     const centredFoot = (roomHeight + tall) / 2;
     const foot = strip ? roomHeight : roomHeight * 0.8;

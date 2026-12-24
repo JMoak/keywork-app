@@ -43,6 +43,13 @@ export function betweenStops(camera: Camera): boolean {
   return Math.abs(eighths - Math.round(eighths)) >= snap;
 }
 
+/** The stops a turning camera is between, or the one it stands at. */
+export function stopsBeside(camera: Camera): readonly Camera[] {
+  if (!betweenStops(camera)) return [camera];
+  const eighth = Math.floor(camera.angle / cornerTurn);
+  return [eighth, eighth + 1].map((stop) => ({ ...camera, angle: stop * cornerTurn }));
+}
+
 export function axesOf(camera: Camera): Axes {
   return {
     c: snapped(Math.cos(camera.angle)),

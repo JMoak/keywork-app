@@ -2,6 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { keyworkProfile, type ProductProfile } from "@keywork-app/product";
 import { z } from "zod";
+import {
+  bringEngineForward,
+  closeFirstCard,
+  forwardCard,
+  leftBehindCard,
+  newerEngineReady,
+  olderEngineInTheWay,
+  stayedCard,
+} from "./engine-forward.ts";
 import { runtimeFailure } from "./runtime-failure.ts";
 import {
   type ContractMismatch,
@@ -86,6 +95,7 @@ export type NodeOffer =
   | { kind: "no-sidecar" }
   | { kind: "declined" }
   | { kind: "installed" }
+  | { kind: "kept-older" }
   | { kind: "failed"; code: number | null; detail: string };
 
 export interface NodeStanding {
@@ -134,7 +144,11 @@ export async function offerNodeAtFirstRun(
   const refusal = bootstrapRefusal(await readNodeStanding(seams));
   const ran =
     refusal ?? (await seams.run(seams.sidecar, nodeConsumerArgs("install", profile, installation)));
-  if (ran.code !== 0) {
+  const forward = olderEngineInTheWay(ran.output)
+    ? await offerForward(seams, profile, installation)
+    : undefined;
+  if (forward !== undefined && forward.kind !== "brought") return forward;
+  if (ran.code !== 0 && forward === undefined) {
     const failure = runtimeFailure(ran.output);
     const detail = [failure.message, failure.nextAction].filter(Boolean).join("\n\n");
     await seams.tell(nodeFailureCard(seams.machine, ran.code, detail, profile));
@@ -143,6 +157,28 @@ export async function offerNodeAtFirstRun(
   await seams.writeText(join(seams.userData, runtimeConsumerFile), `${installation}\n`);
   await recordAnswer(seams, "installed");
   return earlier === "installed" ? { kind: "answered", answer: earlier } : { kind: "installed" };
+}
+
+async function offerForward(
+  seams: NodeConsentSeams,
+  profile: ProductProfile,
+  installation: string,
+): Promise<NodeOffer | { kind: "brought" } | undefined> {
+  const forward = { ...seams, profile, installation };
+  const newer = await newerEngineReady(forward);
+  if (newer === undefined) return undefined;
+  if (newer.open.length > 0) {
+    await seams.tell(closeFirstCard(newer, profile));
+    return { kind: "kept-older" };
+  }
+  if (!(await seams.ask(forwardCard(newer, seams.machine, profile)))) return { kind: "kept-older" };
+  const brought = await bringEngineForward(forward);
+  if (brought.kind === "failed") {
+    await seams.tell(stayedCard(brought.detail, seams.machine, profile));
+    return brought;
+  }
+  if (brought.left.length > 0) await seams.tell(leftBehindCard(brought.left, profile));
+  return { kind: "brought" };
 }
 
 export function consumerInstallationId(

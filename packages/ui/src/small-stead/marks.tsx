@@ -9,11 +9,11 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import { newestFirst, placeKey } from "../feed/order.ts";
 import type { Rect } from "../layout/index.ts";
 import type { BlockWorldControls } from "../panes/stead/block/block-world.tsx";
 import type { EnteredWork } from "./entered.ts";
 import { moveOfState } from "./figure-moves.ts";
+import { type MarkedWork, markedWorkOf, markGround, markToward, pixelGlyphOf } from "./mark-art.ts";
 import { smallSteadPicks, smallSteadTimes } from "./picks.ts";
 import { type SpokenTo, standingOf, stillAwaited } from "./talk.ts";
 import "./marks.css";
@@ -35,28 +35,7 @@ export interface TownMarksProps {
   readonly calm?: CalmMarks | undefined;
 }
 
-export interface MarkedWork {
-  readonly ofCreature: ReadonlyMap<string, FeedItem>;
-  readonly ofPlace: ReadonlyMap<string, { readonly item: FeedItem; readonly place: SteadPlace }>;
-}
-
-// What the town marks: for each creature, and for each project's building it works in, its newest
-// item still on the feed. An honour is never one: it is the creature's moment, not where its work
-// stands, so the mark of its last work stays.
-export function markedWorkOf(items: readonly FeedItem[]): MarkedWork {
-  const ofCreature = new Map<string, FeedItem>();
-  const ofPlace = new Map<string, { readonly item: FeedItem; readonly place: SteadPlace }>();
-  for (const item of newestFirst(items)) {
-    const { creature, directory } = item;
-    if (creature === null || item.state === "earned" || item.putAwayAt !== null) continue;
-    if (!ofCreature.has(creature)) ofCreature.set(creature, item);
-    if (item.project === null || directory === null) continue;
-    const key = placeKey(creature, directory);
-    if (!ofPlace.has(key))
-      ofPlace.set(key, { item, place: { kind: "project", creature, directory } });
-  }
-  return { ofCreature, ofPlace };
-}
+export { type MarkedWork, markedWorkOf };
 
 interface Marked {
   readonly state: FeedState;
@@ -222,7 +201,7 @@ function MarkAt(props: MarkAtProps) {
           <StateGlyph state={state()} />
           <Show when={edge()}>
             <svg class="kw-town-mark-toward" viewBox="0 0 6 10" aria-hidden="true">
-              <path d="M1 1 5 5 1 9Z" />
+              <path d={markToward} />
             </svg>
           </Show>
           <Show when={reveals()}>
@@ -254,7 +233,7 @@ export function StateGlyph(props: { state: FeedState }): JSX.Element {
         data-state={props.state}
         aria-hidden="true"
       >
-        <path class="kw-state-ground" d="M3 0h3v1h2v2h1v3H8v2H6v1H3V8H1V6H0V3h1V1h2z" />
+        <path class="kw-state-ground" d={markGround} />
         {pixelGlyph(props.state)}
       </svg>
     );
@@ -266,38 +245,24 @@ export function StateGlyph(props: { state: FeedState }): JSX.Element {
   );
 }
 
+// The pixel glyphs come from the shared mark art, so the native window draws the same marks.
 function pixelGlyph(state: FeedState): JSX.Element {
-  switch (state) {
-    case "working":
-      return (
-        <>
-          <path d={disc} />
+  const glyph = pixelGlyphOf(state);
+  return (
+    <>
+      <path fill-rule="evenodd" d={glyph.fill} />
+      <Show when={glyph.cuts}>
+        {(cuts) => (
           <g class="kw-state-ground">
-            <rect class="kw-state-glyph-dot" x="2" y="4" width="1" height="1" />
-            <rect class="kw-state-glyph-dot" x="4" y="4" width="1" height="1" />
-            <rect class="kw-state-glyph-dot" x="6" y="4" width="1" height="1" />
+            <For each={cuts()}>
+              {([x, y]) => <rect class="kw-state-glyph-dot" x={x} y={y} width="1" height="1" />}
+            </For>
           </g>
-        </>
-      );
-    case "needs-you":
-      return <path fill-rule="evenodd" d={`${disc} M4 2h1v3H4z M4 6h1v1H4z`} />;
-    case "delivered":
-      return (
-        <path
-          fill-rule="evenodd"
-          d={`${disc} M2 5h1v1H2z M3 6h1v1H3z M4 5h1v1H4z M5 4h1v1H5z M6 3h1v1H6z`}
-        />
-      );
-    case "replied":
-      return <path fill-rule="evenodd" d="M1 2h7v4H4v1H3v1H2V6H1z M2 3h5v2H2z" />;
-    case "stopped":
-      return <path fill-rule="evenodd" d="M2 1h5v1h1v5H7v1H2V7H1V2h1z M2 4h5v1H2z" />;
-    case "earned":
-      return <path d="M4 1h1v2h3v1H7v1H6v1h1v2H6V7H5V6H4v1H3v1H2V6h1V5H2V4H1V3h3z" />;
-  }
+        )}
+      </Show>
+    </>
+  );
 }
-
-const disc = "M3 1h3v1h1v1h1v3H7v1H6v1H3V7H2V6H1V3h1V2h1z";
 
 function glyphOf(state: FeedState): JSX.Element {
   switch (state) {

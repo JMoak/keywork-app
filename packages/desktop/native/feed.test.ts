@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import type { FeedPage } from "@keywork-app/protocol";
+import type { FeedItem, FeedPage } from "@keywork-app/protocol";
 import { feedEnvelope } from "../../ui/src/feed/testing.ts";
 import { session } from "./bridge.ts";
 import { sampleSnapshot } from "./sample.ts";
 import type { Snapshot } from "./source.ts";
+import { garden, lastOf, rowsOf, withTalk } from "./testing.ts";
 import { watch } from "./watch.ts";
 
 test("changes and drops apply immediately and survive an older in-flight feed page", async () => {
@@ -51,55 +52,56 @@ test("changes and drops apply immediately and survive an older in-flight feed pa
   }
 });
 
-test("another client's seen marker keeps the file reader open but a new delivery closes it", async () => {
-  const base = sampleSnapshot(1);
-  const first = base.items[0];
-  if (!first) throw new Error("Missing sample row");
+test("another client's seen marker tells the window nothing, and a new delivery reaches the rail and the town", async () => {
+  const { talk, item, thread } = garden();
+  const own = item({ id: "own", title: "Plan the beds", state: "working" });
+  const delivered: FeedItem = { ...own, seq: 3, delivery: "replacement", state: "delivered" };
+  const ask = item({ id: "new-ask", seq: 4, state: "needs-you", session: thread.id });
+  let items: readonly FeedItem[] = [own];
   const seen = Promise.withResolvers<void>();
   const replace = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const source: Snapshot = {
-    ...base,
+    ...withTalk(talk, () => items),
     live: {
       async feedItems() {
-        return { items: base.items, gone: [], folded: {}, seq: 1, more: false };
+        return { items: [own], gone: [], folded: {}, seq: 1, more: false };
       },
       async *events(options) {
         options?.onOpen?.();
         await seen.promise;
-        yield feedEnvelope(2, { ...first, seq: 2, seenAt: first.at });
-        yield feedEnvelope(3, { ...first, id: "new-ask", seq: 3, state: "needs-you" });
+        yield feedEnvelope(2, { ...own, seq: 2, seenAt: own.at });
         await replace.promise;
-        yield feedEnvelope(4, { ...first, seq: 4, delivery: "replacement" });
+        items = [delivered, ask];
+        yield feedEnvelope(3, delivered);
+        yield feedEnvelope(4, ask);
+        yield { id: 5, ts: own.at, sessionId: "", type: "jobs.changed", payload: {} };
         await finish.promise;
       },
     },
   };
   const lines: string[] = [];
   const channel = session(
-    "",
-    "workspace",
+    "C:/work/garden",
     (line) => lines.push(line),
     async () => source,
   );
   try {
     channel.receive("refresh");
-    await Bun.sleep(0);
-    channel.receive("open 1 0 1");
-    await Bun.sleep(0);
+    await Bun.sleep(5);
+    expect(lastOf(lines, "town")).toContain("\tWorking\tPlan the beds\t");
+    const mark = lines.length;
     seen.resolve();
-    await Bun.sleep(0);
-    expect(lines.filter((line) => line.startsWith("feed\t"))).toHaveLength(1);
-    expect(lines.find((line) => line.startsWith("requests\t1\t1\t"))).toContain("needs-you");
-    channel.receive("cycle 1");
-    await Bun.sleep(0);
-    expect(lines.filter((line) => line.startsWith("reading\t")).at(-1)).toContain("brief.md");
+    await Bun.sleep(5);
+    expect(lines).toHaveLength(mark);
     replace.resolve();
-    await Bun.sleep(0);
-    expect(lines.some((line) => line.startsWith("feed\t2\t"))).toBe(true);
-    channel.receive("cycle 1");
-    await Bun.sleep(0);
-    expect(lines.filter((line) => line.startsWith("reading\t"))).toHaveLength(2);
+    await Bun.sleep(5);
+    const { rows } = rowsOf(lastOf(lines, "jobs"));
+    expect(rows.map(({ state, group }) => [state, group])).toEqual([
+      ["needs-you", "Needs you"],
+      ["delivered", rows[1]?.project ?? ""],
+    ]);
+    expect(lastOf(lines, "town")).toContain("\tNeeds you\t");
   } finally {
     channel.dispose();
     finish.resolve();

@@ -46,6 +46,11 @@ export function workshopCell(rank: number): CellAddress {
   };
 }
 
+export function marketCell(workshops: readonly CellAddress[]): CellAddress {
+  const front = workshops.filter((cell) => cell.cz === 0).map((cell) => cell.cx);
+  return { cx: Math.max(reserved.storehouse.cx, ...front) + 1, cz: 0 };
+}
+
 export function doorSideOf(cell: CellAddress): Side {
   return cell.cz >= 1 ? "nz" : "pz";
 }
