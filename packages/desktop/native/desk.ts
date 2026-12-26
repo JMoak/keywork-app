@@ -1,9 +1,11 @@
 // What the window works on: the jobs, the creatures and the pickers, from the live engine or from
 // the offline sample. The reader's session asks a desk and never knows which it has.
 import type { FeedItem } from "@keywork-app/protocol";
+import type { FilesSource } from "./at.ts";
 import type { Gates } from "./gates.ts";
 import type { Job } from "./jobs.ts";
 import type { MarketMemory } from "./market.ts";
+import type { Outside } from "./out.ts";
 import type { Choice, Pick, Picker, Plan } from "./picks.ts";
 import type { Snapshot } from "./source.ts";
 import type { Emit, Hearing, Talk, TalkFacts } from "./talk.ts";
@@ -38,6 +40,17 @@ export interface Desk {
    * empty.
    */
   start(text: string, pictures?: readonly (string | undefined)[]): Promise<Job | string>;
+  /**
+   * What of a job may leave the window: its own folder, and the editors there are to open it in.
+   * A desk without it opens nothing outside the window.
+   */
+  outside?(job: Job): Outside;
+  /**
+   * Where the files of the place he writes for are listed from: the open job's own folder, or
+   * with no job the project chosen for the next one. None where there is no project: there `@`
+   * is a plain character.
+   */
+  files?(job: Job | undefined): FilesSource | undefined;
   /** Makes a folder he chose the project of the next job; says in words why it could not. */
   folder?(path: string): Promise<string | undefined>;
   plans(): readonly Plan[];
@@ -56,6 +69,11 @@ export interface JobWords {
   readonly branch: string;
   readonly agent: string;
   readonly model: string;
+  /**
+   * Whether an agent program works the job, and takes words into its work itself. A job the
+   * engine works itself would have its step in flight cut, so words sent to it only ever wait.
+   */
+  readonly program: boolean;
 }
 
 /** The choice that asks the window to open its folder chooser. */

@@ -809,11 +809,13 @@ pub(super) fn ground(id: i32) -> Color {
         SEARCH | GATE_NAME => k.well,
         GATE..=LAST_GATE_ANSWER if gate::asks() => k.amber_ground,
         GATE => k.raise,
-        chat::DRAFT | chat::SEND | PICTURES | ADD | PICK..=LAST_PICK | POP..=POP_LIST => k.raise,
+        chat::DRAFT | chat::SEND | PICTURES | ADD | LATER | PICK..=LAST_PICK | POP..=POP_LIST => {
+            k.raise
+        }
         QUESTION | ANSWERS | REPLY | chat::REVIEW => k.amber_ground,
         // The choices stand on the card, and under the whole request on the window's own ground.
         chat::ASK..=chat::LAST_ASK if !cards::reading() => k.amber_ground,
-        TAB_CHANGES..=LOG => k.panel,
+        TAB_CHANGES..=LOG | OPEN => k.panel,
         _ => k.ground,
     }
 }
@@ -1358,6 +1360,8 @@ pub(super) fn measures(w: Handle, dpi: i32) -> room::Measures {
             choice: cards::choice_height(),
             pop: picker::size(),
             plan: plans::size(c),
+            head: panel::head_widths(c).map(up),
+            open: up(panel::open_width(c)),
             ..usual
         }
     })
@@ -2581,6 +2585,8 @@ fn control(w: Handle, c: &Canvas, id: i32, child: Handle, press: Press) {
             strip_label(c, fill, id, &name(), ink);
         }
         HEAD => return panel::draw_head(c),
+        PLACE => return panel::draw_place(c, press),
+        OPEN => return panel::draw_open(c, press),
         CHANGES => return panel::draw_changes(c, press),
         TAB_CHANGES | TAB_LOG => return panel::draw_tab(c, id, press),
         PANEL_SHUT => return panel::draw_shut(c, press),
@@ -2622,6 +2628,7 @@ fn control(w: Handle, c: &Canvas, id: i32, child: Handle, press: Press) {
         NEW => return rail::draw_new(c, press),
         PICTURES => return pictures::draw_strip(c, press),
         ADD => return pictures::draw_add(c, press),
+        LATER => return picker::draw_other_way(c, press),
         REPLY => {
             return kit_button(
                 c,

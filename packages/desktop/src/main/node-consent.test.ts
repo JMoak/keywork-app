@@ -151,8 +151,111 @@ describe("shared runtime compatibility", () => {
     };
     expect(await offerNodeAtFirstRun(world.seams)).toEqual({ kind: "installed" });
     expect(world.told).toEqual([]);
-    expect(world.runs).toHaveLength(2);
+    // The engine is asked whether the newer one can take over, which changes nothing. This one
+    // does not say that it can, so nothing more is asked or done.
+    expect(world.runs.map(({ args }) => args.slice(0, 3))).toEqual([
+      nodeStatusArgs.slice(0, 3),
+      ["node", "consumer", "install"],
+      ["node", "upgrade", "--check"],
+    ]);
+    expect(world.asked).toHaveLength(1);
     expect(world.runs.every(({ args }) => !args.includes("restart"))).toBe(true);
+  });
+
+  describe("a newer engine on the same contract that waits", () => {
+    const waiting = {
+      kind: "attached",
+      runtime: { version: "0.3.0", contract: expectedContract },
+      deferred: { version: bundledEngineVersion, reason: "runtime-running" },
+    };
+    const ready = {
+      kind: "needed",
+      from: { version: "0.3.0", contract: expectedContract },
+      to: { version: bundledEngineVersion, contract: expectedContract },
+      open: [] as string[],
+      working: [] as string[],
+      serves: 1,
+    };
+
+    /** An engine that answers the check and the update as given; `update` is what he says to it. */
+    function waitingWorld(check: object, upgrade: SidecarRun, update: boolean) {
+      const world = fakeWorld(true);
+      world.result = { code: 0, output: JSON.stringify(waiting) };
+      const run = world.seams.run;
+      world.seams.run = async (binary, args, cwd) => {
+        if (args[1] !== "upgrade") return run(binary, args, cwd);
+        world.runs.push({ args, cwd });
+        return args.includes("--check") ? { code: 0, output: JSON.stringify(check) } : upgrade;
+      };
+      world.seams.ask = async (card) => {
+        world.asked.push(card);
+        return card.optional ? update : true;
+      };
+      const updates = () =>
+        world.runs.filter(({ args }) => args[1] === "upgrade" && !args.includes("--check"));
+      return { world, updates };
+    }
+    const brought = { code: 0, output: JSON.stringify({ kind: "brought-forward", left: [] }) };
+
+    it("is offered on a card he may pass by, and takes over when he agrees", async () => {
+      const { world, updates } = waitingWorld(ready, brought, true);
+      expect(await offerNodeAtFirstRun(world.seams)).toEqual({ kind: "installed" });
+      const card = world.asked[1];
+      expect(card?.optional).toBe(true);
+      expect(card?.message).toBe("Update the engine on keeper-pc?");
+      expect(card?.detail).toContain(`Engine ${bundledEngineVersion} came with this`);
+      expect(card?.detail).toContain("Engine 0.3.0 is running now");
+      expect(updates()).toHaveLength(1);
+      expect(world.told).toEqual([]);
+    });
+
+    it("stays where it is when he puts it off, and the app opens on the engine that runs", async () => {
+      const { world, updates } = waitingWorld(ready, brought, false);
+      expect(await offerNodeAtFirstRun(world.seams)).toEqual({ kind: "installed", waits: true });
+      expect(world.asked).toHaveLength(2);
+      expect(updates()).toEqual([]);
+      expect(world.told).toEqual([]);
+      expect(world.record("installed")).toBeDefined();
+    });
+
+    it("is not offered while another window holds the engine", async () => {
+      const { world, updates } = waitingWorld({ ...ready, open: ["keywork"] }, brought, true);
+      expect(await offerNodeAtFirstRun(world.seams)).toEqual({ kind: "installed", waits: true });
+      expect(world.asked).toHaveLength(1);
+      expect(updates()).toEqual([]);
+      expect(world.told).toEqual([]);
+    });
+
+    it("says so when the update went back, and the app opens on the older engine", async () => {
+      const wentBack = {
+        code: 3,
+        output: JSON.stringify({ kind: "refused", code: "went-back", message: "It went back." }),
+      };
+      const { world, updates } = waitingWorld(ready, wentBack, true);
+      expect(await offerNodeAtFirstRun(world.seams)).toEqual({ kind: "installed", waits: true });
+      expect(updates()).toHaveLength(1);
+      expect(world.told).toHaveLength(1);
+      expect(world.told[0]?.message).toBe("The engine on keeper-pc was not updated.");
+      expect(world.told[0]?.goesOn).toBe(true);
+    });
+
+    it("is said to wait at a later start too, when he had agreed to background work before", async () => {
+      const { world } = waitingWorld(ready, brought, false);
+      await offerNodeAtFirstRun(world.seams);
+      expect(await offerNodeAtFirstRun(world.seams)).toEqual({
+        kind: "answered",
+        answer: "installed",
+        waits: true,
+      });
+      expect(world.asked.filter((card) => card.optional)).toHaveLength(2);
+    });
+
+    it("names the work that an update would stop", async () => {
+      const busy = { ...ready, working: ["C:/work/garden"] };
+      const { world } = waitingWorld(busy, brought, false);
+      await offerNodeAtFirstRun(world.seams);
+      expect(world.asked[1]?.detail).toContain("Work is under way in garden");
+    });
   });
 
   it("requires a compatible bootstrap even when legacy status reports a matching or empty runtime", async () => {

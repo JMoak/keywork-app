@@ -24,7 +24,7 @@ export function jobSettings(
     }
     if (picker !== "agent" || reading.refused !== "busy") return reading.detail;
     waiting.set(job.id, id);
-    return `It goes on with ${modelName(id)} once this turn is over.`;
+    return `It goes on with ${modelName(id)} once it is done with this.`;
   }
 
   return {

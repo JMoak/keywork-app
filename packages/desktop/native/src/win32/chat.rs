@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::conversation::{
-    Asked, Event, Head, MAX_DRAFT, MOST_OFFERS, Quiet, Role, Tail, Transcript, prompt,
+    Asked, Event, Head, MAX_DRAFT, MOST_OFFERS, Quiet, Role, Tail, Transcript, Way, prompt,
 };
 use std::collections::HashMap;
 
@@ -24,6 +24,58 @@ pub(super) const ASK: i32 = 154;
 pub(super) const LAST_ASK: i32 = ASK + MOST_OFFERS as i32 - 1;
 
 const SHORTEN: &str = "Shorten the draft to 8,000 characters to send.";
+
+/// What Enter and the send arrow do with his words while the open job works: they go into the
+/// work now, as Enter does in Claude Code and in Codex. The press beside the arrow, and
+/// Alt+Enter, do the other: there his words wait until the job is done with what it is at.
+/// `Way::Later` here turns the two round, with their marks, their tips and their keys.
+pub(super) const ENTER_WHILE_IT_WORKS: Way = Way::Now;
+
+/// What a way's tip says before its key: what a press does with his words.
+pub(super) const fn way_act(way: Way) -> &'static str {
+    match way {
+        Way::Now => "Send into the work now",
+        Way::Later => "Send after this is done",
+    }
+}
+/// Send's tip while the job works, and the tip of the press beside it.
+pub(super) const fn send_tip_at_work() -> &'static str {
+    match ENTER_WHILE_IT_WORKS {
+        Way::Now => "Send into the work now  Enter or Ctrl+Enter",
+        Way::Later => "Send after this is done  Enter or Ctrl+Enter",
+    }
+}
+pub(super) const fn other_tip() -> &'static str {
+    match ENTER_WHILE_IT_WORKS.other() {
+        Way::Now => "Send into the work now  Alt+Enter",
+        Way::Later => "Send after this is done  Alt+Enter",
+    }
+}
+
+/// What the line by the message box says of words taken back: where they are now.
+pub(super) const BACK_IN_THE_BOX: &str = "Taken back. It is in the message box again.";
+const BACK_WITHOUT_PICTURES: &str =
+    "Taken back. Its words are in the message box again. Add its pictures again.";
+const BACK_AND_GONE: &str = "Taken back. It will not be sent.";
+/// `restored`: the words went back into the message box, which was empty. `had` pictures went
+/// with them, and `came` of those are attached again.
+fn back_note(restored: bool, had: usize, came: usize) -> &'static str {
+    match (restored, came < had) {
+        (false, _) => BACK_AND_GONE,
+        (true, true) => BACK_WITHOUT_PICTURES,
+        (true, false) => BACK_IN_THE_BOX,
+    }
+}
+/// The latest of his words that wait goes back into the message box when that is empty; every
+/// other is taken back and gone.
+fn goes_back_in(latest: bool, draft: &str, attached: usize) -> bool {
+    latest && draft.trim().is_empty() && attached == 0
+}
+/// What the empty message box says while words of his wait: the key that takes the latest back
+/// works from there, and only while the box is empty.
+fn hint_while_waiting(hint: &str) -> String {
+    format!("{hint}, or press Up to take back your last message")
+}
 
 #[derive(Default)]
 pub(super) struct Chat {
@@ -64,10 +116,23 @@ pub(super) struct Chat {
     /// The pictures attached to each draft, by job; home's under no key. They are kept as his
     /// unsent words are.
     attached: pictures::Kept,
-    /// What he sent while the creature worked, which the engine holds until the turn at hand is
-    /// over: each with how many times he had spoken in the conversation by then. They stand
-    /// at its foot until the conversation itself has them.
-    waiting: Vec<(String, usize)>,
+    /// What he sent while the creature worked, which the engine has taken: each with how many
+    /// times he had spoken in the conversation by then, and the way he sent it. They stand at
+    /// its foot until the conversation itself tells of them, as said or as waiting.
+    waiting: Vec<(String, usize, Way)>,
+    /// The way the message on its way was sent.
+    way: Way,
+    /// The words he asked to have taken back, until the reader says what became of them: their
+    /// number, the words, and whether they were the latest that waited.
+    taking: Option<(u32, String, bool)>,
+    /// What the line by the message box says of where his last message went, and the way it
+    /// went: it stands while that is so.
+    told: Option<(String, Way)>,
+    /// The line by the message box says what became of words he took back, until he writes
+    /// on: what stood in the box when it said so.
+    took_back: Option<String>,
+    /// The link the pointer is on, whose tip says where it leads.
+    hovered: Option<String>,
 }
 impl Chat {
     pub(super) fn turn(&self) -> u64 {
@@ -108,6 +173,10 @@ impl Chat {
     }
     pub(super) fn waits(&self) -> bool {
         self.pending.is_some()
+    }
+    /// Words he asked to have taken back are on their way back.
+    pub(super) fn takes_back(&self) -> bool {
+        self.taking.is_some()
     }
 }
 
@@ -203,6 +272,7 @@ pub(super) fn add_controls(t: &mut Template) {
     t.add(DRAFT, EDIT, "", TAB | 0x0020_1044, true);
     t.press(PICTURES, "Attached pictures", true);
     t.press(ADD, "Add pictures", true);
+    t.press(LATER, way_act(ENTER_WHILE_IT_WORKS.other()), true);
     t.press(SEND, "Send", true);
 }
 
@@ -307,13 +377,19 @@ impl App {
     /// Everything of the last job goes; what comes next is the reader's to say.
     fn leave_job(&mut self) {
         self.close_picker();
+        self.at_left();
         self.chat.starting = None;
         self.chat.drafting = false;
         self.chat.ready = false;
         self.chat.ask = None;
         self.chat.quiet = None;
         self.chat.waiting.clear();
+        self.chat.taking = None;
+        self.chat.told = None;
+        self.chat.took_back = None;
         self.chat.body = Transcript::default();
+        // What one job's replies name is nothing in another's.
+        transcript::names_there(Vec::new());
         cards::show_request(Default::default(), None);
         self.set_question(0, None);
         self.window.text(HISTORY, "");
@@ -391,6 +467,14 @@ impl App {
             self.chat.stale = false;
         }
         let [hint, name] = reply_words(self.home, &short, self.waiting());
+        // While words of his wait and nothing asks for an answer, the empty box says how the
+        // latest is taken back from there.
+        let takes_back = self.waiting() == Waits::Nothing && self.latest_waiting().is_some();
+        let hint = if takes_back {
+            hint_while_waiting(&hint)
+        } else {
+            hint
+        };
         paint::hint(&self.window, DRAFT, &hint);
         if let Err(reason) = self.names.label(DRAFT, &name) {
             self.window.note(reason);
@@ -476,6 +560,8 @@ impl App {
         let uncertain = self.chat.pending.take().is_some();
         self.pictures_land(false);
         self.chat.waiting.clear();
+        self.chat.taking = None;
+        self.chat.told = None;
         self.chat.starting = None;
         self.chat.ask = None;
         self.chat.ready = false;
@@ -503,6 +589,7 @@ impl App {
         self.chat.quiet = None;
         self.chat.ready = false;
         self.chat.ask = None;
+        self.chat.taking = None;
         cards::show_request(Default::default(), None);
         self.set_question(0, None);
         if let Some(draft) = self.chat.pending.take() {
@@ -515,6 +602,34 @@ impl App {
         }
         self.compose();
         self.sync_controls();
+    }
+    /// The open job works, an agent program works it, and nothing of it waits on him: his
+    /// words can go into the work, or wait until it is done with it.
+    fn two_ways(&self) -> bool {
+        let head = self.chat.head.as_ref();
+        !self.home
+            && self.chat.ready
+            && two_ways(
+                head.is_some_and(|head| head.running),
+                head.is_some_and(|head| head.program),
+                self.chat.ask.is_some() || self.chat.question.is_some(),
+            )
+    }
+    /// The way his words go: by Enter and the send arrow, or by the press beside it.
+    fn way_of(&self, enter: bool) -> Way {
+        way_of(self.two_ways(), enter)
+    }
+    /// The press beside Send shows while there are two ways and something to send.
+    pub(super) fn shows_other_way(&self) -> bool {
+        self.two_ways() && !self.stops()
+    }
+    /// The latest of his words that wait and can be taken back.
+    fn latest_waiting(&self) -> Option<u32> {
+        self.chat
+            .body
+            .waiting()
+            .next_back()
+            .map(|(number, _)| number)
     }
     /// With the box empty and work under way its key stops the work.
     fn stops(&self) -> bool {
@@ -769,7 +884,12 @@ impl App {
             ));
         }
         let stops = self.stops();
-        self.show_stop(stops);
+        // While the job works there are two ways to send: Send says which is its own, and the
+        // other stands beside it.
+        let other = self.shows_other_way();
+        self.show_send(stops, self.two_ways().then_some(ENTER_WHILE_IT_WORKS));
+        room::set_other_way(self.window.0, other);
+        self.window.enable(LATER, other && self.can_send(&draft));
         self.window.enable(SEND, stops || self.can_send(&draft));
         let asked = self.chat.ready && self.chat.ask.is_some();
         self.window.enable(REVIEW, asked);
@@ -779,9 +899,17 @@ impl App {
         } else if self.window.value(NOTE) == SHORTEN {
             self.window.note("");
         }
-        self.window.repaint(&[DRAFT, SEND]);
+        self.window.repaint(&[DRAFT, SEND, LATER]);
     }
     pub(super) fn words_changed(&mut self, _id: i32) -> Outcome {
+        // What was said of words taken back has been read once he writes on.
+        if (self.chat.took_back.as_ref()).is_some_and(|then| *then != self.window.value(DRAFT)) {
+            self.chat.took_back = None;
+            let note = self.window.value(NOTE);
+            if [BACK_IN_THE_BOX, BACK_WITHOUT_PICTURES, BACK_AND_GONE].contains(&note.as_str()) {
+                self.window.note("");
+            }
+        }
         // Once the box has been empty he sees what Enter does with what he writes next.
         let stale = stale_after_typing(self.chat.stale, &self.window.value(DRAFT));
         if stale != self.chat.stale {
@@ -791,12 +919,18 @@ impl App {
         self.sync_controls();
         // His words are an answer to a question that stands: Answer wakes with them.
         self.own_words();
-        Ok(())
+        // And where they name a file after an `@`, its list follows them.
+        self.at_follow()
     }
-    fn send_chat(&mut self) -> Outcome {
+    /// `enter`: by Enter or the send arrow, and not by the press beside it or its key.
+    fn send_chat(&mut self, enter: bool) -> Outcome {
         let draft = self.window.value(DRAFT);
         if self.reviewing() || !self.can_send(&draft) {
             return Ok(());
+        }
+        // Sending shuts the list of the files an `@` names.
+        if self.picker.asked() == Some(crate::conversation::AT) {
+            self.close_picker();
         }
         let held = self.attached().to_vec();
         if draft.trim().is_empty() && held.is_empty() {
@@ -839,10 +973,14 @@ impl App {
             self.window.enable(SEND, false);
             return self.reader.send(format!("job-new {turn} {encoded}"));
         }
+        // To a job at rest there is one way. To one at work his words go into the work, or wait.
+        let way = self.way_of(enter);
         self.chat.serial += 1;
         self.reader.send(format!(
-            "talk-send {} {} {encoded}",
-            self.chat.turn, self.chat.serial
+            "{} {} {} {encoded}",
+            way.verb(),
+            self.chat.turn,
+            self.chat.serial
         ))?;
         // The words leave the box at once, shown in grey in the conversation until it comes back
         // with them; they return to the box if the send fails. So do the pictures.
@@ -850,11 +988,99 @@ impl App {
         self.show_talk(Some(&draft), false);
         self.window.text(DRAFT, "");
         self.chat.pending = Some(draft);
+        self.chat.way = way;
+        self.chat.told = None;
         self.save_draft();
         self.window.note("");
         self.window.focus(DRAFT);
         self.sync_controls();
         Ok(())
+    }
+    /// He takes back words that wait: by a press on them, by Enter with the ring on them, or
+    /// with Up from the empty message box, which takes the latest. One at a time.
+    pub(super) fn take_back(&mut self, number: u32) -> Outcome {
+        if !self.chat.ready || self.chat.taking.is_some() || self.reviewing() {
+            return Ok(());
+        }
+        let Some(text) = (self.chat.body.waiting())
+            .find(|(known, _)| *known == number)
+            .map(|(_, line)| line.text.clone())
+        else {
+            return Ok(());
+        };
+        let latest = self.latest_waiting() == Some(number);
+        self.chat.taking = Some((number, text, latest));
+        self.reader
+            .send(format!("talk-back {} {number}", self.chat.turn))
+    }
+    /// Up in the message box, while it is empty and words of his wait: the latest comes back.
+    pub(super) fn back_key(&mut self, focus: i32, repeat: bool) -> Outcome<bool> {
+        let empty = self.window.send(DRAFT, 0xe, 0, 0) == 0 && self.attached().is_empty();
+        let Some(latest) = self.latest_waiting().filter(|_| focus == DRAFT && empty) else {
+            return Ok(false);
+        };
+        if self.home || self.waiting() != Waits::Nothing {
+            return Ok(false);
+        }
+        if !repeat {
+            self.take_back(latest)?;
+        }
+        Ok(true)
+    }
+    /// The reader says what became of the words he took back.
+    fn taken_back(&mut self, number: u32, taken: bool, why: &str, had: usize, files: Vec<String>) {
+        let Some((_, text, latest)) = self.chat.taking.take_if(|(known, ..)| *known == number)
+        else {
+            return;
+        };
+        if !taken {
+            self.window.note(why);
+            return;
+        }
+        let draft = self.window.value(DRAFT);
+        let restored = goes_back_in(latest, &draft, self.attached().len());
+        let mut came = 0;
+        if restored {
+            self.window.text(DRAFT, &text);
+            let end = text.encode_utf16().count();
+            self.window.send(DRAFT, 0xb1, end, end as isize);
+            // Its pictures are attached again from where the reader kept them.
+            if !files.is_empty() {
+                let files = files.iter().map(std::path::PathBuf::from).collect();
+                let _ = self.take_in(pictures::Brought::Files(files));
+                came = self.attached().len();
+            }
+            // They are a message, whatever waits on him now: Enter sends them as one.
+            self.chat.stale = self.waits_for_words() != Waits::Nothing;
+            self.save_draft();
+            self.say_reply();
+            self.sync_controls();
+            self.window.focus(DRAFT);
+        }
+        self.window.note(back_note(restored, had, came));
+        self.chat.took_back = Some(self.window.value(DRAFT));
+    }
+    /// The note that says where his last message went stands while that is so: until nothing of
+    /// his waits any more, or, of words that went into the work, until the work at hand is over.
+    fn settle_told(&mut self) {
+        let Some((note, way)) = self.chat.told.clone() else {
+            return;
+        };
+        let on_its_way = self.chat.pending.is_some() || !self.chat.waiting.is_empty();
+        let waits = on_its_way || self.chat.body.waiting().next().is_some();
+        // Words that went into the work are in it until it replies or is over.
+        let held = self.chat.body.lines.len() > self.chat.body.said();
+        let holds = match way {
+            Way::Later => waits,
+            Way::Now => on_its_way || held || self.chat.body.ending().is_none(),
+        };
+        if holds {
+            return;
+        }
+        self.chat.told = None;
+        if self.window.value(NOTE) == note {
+            self.window.note("");
+        }
     }
     pub(super) fn stop(&mut self) -> Outcome {
         if self.chat.ready && self.chat.head.as_ref().is_some_and(|head| head.running) {
@@ -869,7 +1095,8 @@ impl App {
             CANCEL | 2 if self.reviewing() => self.finish_review(),
             _ if self.reviewing() => {}
             SEND if self.stops() => self.stop()?,
-            SEND => self.send_chat()?,
+            SEND => self.send_chat(true)?,
+            LATER if self.shows_other_way() => self.send_chat(false)?,
             REPLY => self.answer_question()?,
             REVIEW if self.chat.ask.is_some() => self.start_review(),
             _ => {}
@@ -882,7 +1109,16 @@ impl App {
         if focus != DRAFT {
             return Ok(false);
         }
-        self.send_chat()?;
+        self.send_chat(true)?;
+        Ok(true)
+    }
+    /// Alt+Enter sends from the message box the other way while the job works. At any other
+    /// time there is one way to send, and it is that.
+    pub(super) fn other_way_key(&mut self, focus: i32) -> Outcome<bool> {
+        if focus != DRAFT || self.home {
+            return Ok(false);
+        }
+        self.send_chat(false)?;
         Ok(true)
     }
 
@@ -923,6 +1159,16 @@ impl App {
                     &format!("{} replied", self.chat.body.name),
                     false,
                 );
+                // It has answered what went into its work: the note of that is done.
+                if let Some((note, Way::Now)) = &self.chat.told {
+                    if self.window.value(NOTE) == *note {
+                        self.window.note("");
+                    }
+                    self.chat.told = None;
+                }
+            }
+            Event::Back(t, number, taken, why, had, files) if t == turn && !self.home => {
+                self.taken_back(number, taken, &why, had, files);
             }
             Event::Sent(t, serial, accepted, message)
                 if (t, serial) == (turn, self.chat.serial) =>
@@ -937,11 +1183,11 @@ impl App {
                     || self.chat.ask.is_some()
                     || self.chat.question.is_some();
                 if queued(accepted, running, holds(&self.chat.body, &draft)) {
-                    // It waits for the turn at hand: it stays where he sent it, and says so,
-                    // until the conversation has it.
+                    // The engine has it and the conversation does not tell of it yet: it
+                    // stays where he sent it, and says what becomes of it, until it does.
                     self.chat
                         .waiting
-                        .push((draft.clone(), said(&self.chat.body)));
+                        .push((draft.clone(), said(&self.chat.body), self.chat.way));
                     self.show_talk(None, false);
                 } else if !accepted {
                     self.show_talk(None, false);
@@ -957,11 +1203,11 @@ impl App {
                     let short = self.chat.who().0;
                     self.window.note(&held_note(&short, waits));
                 } else {
-                    self.window.note(if accepted && self.sample {
-                        ""
-                    } else {
-                        &message
-                    });
+                    // Where it went, in the reader's words; nothing where it simply went.
+                    self.window.note(&message);
+                    if accepted && !message.is_empty() {
+                        self.chat.told = Some((message, self.chat.way));
+                    }
                 }
                 self.sync_controls();
             }
@@ -984,6 +1230,7 @@ impl App {
                     });
                 } else {
                     self.window.note(&text);
+                    self.say_by_the_panel(&text);
                 }
             }
             Event::Ask(t, serial, asked) if t == turn && !self.home => {
@@ -1001,13 +1248,30 @@ impl App {
             }
             Event::Run(t, index, step) if t == turn && !self.home => self.show_step(index, step),
             Event::Output(t, index, text) if t == turn => self.show_output(index, &text),
+            Event::Out(t, out) if t == turn && !self.home => self.leave(out),
+            Event::At(t, lists) => self.told_at(t, lists),
+            Event::AtRows(t, found) if t == turn => self.show_at_rows(found),
+            // A plain name the reader found in the job's folder is a press from now on: the
+            // conversation is drawn again as it stands, where he reads it.
+            Event::Names(t, names) if t == turn && !self.home => {
+                if transcript::names_there(names) && !self.reviewing() {
+                    let ringed = transcript::ringed();
+                    let sending = self.chat.pending.as_deref();
+                    let sending = sending.filter(|sent| !holds(&self.chat.body, sent));
+                    self.show_talk(sending, false);
+                    // More to press before it must not move the ring off what it is on.
+                    if let Some(press) = ringed {
+                        transcript::ring_on(&press);
+                    }
+                }
+            }
             _ => {}
         }
         Ok(())
     }
 
     /// Something in the conversation was pressed, by the pointer or by its key.
-    pub(super) fn press_talk(&mut self, press: transcript::Press, at: Option<[i32; 2]>) -> Outcome {
+    pub(super) fn press_talk(&mut self, press: transcript::Press) -> Outcome {
         match press {
             transcript::Press::Step(index) => self.open_step(index as usize)?,
             transcript::Press::Picture(line, which) => {
@@ -1023,13 +1287,10 @@ impl App {
                     access::announce(self.window.0, "Copied", false);
                 }
             }
-            transcript::Press::Link(to) => {
-                // Where it leads, and no more: nothing is opened yet.
-                let point = at.or_else(|| transcript::ring_point(self.window.0));
-                if let Some(point) = point {
-                    tips::say_at(&to, point);
-                }
-            }
+            transcript::Press::Back(number) => self.take_back(number)?,
+            // A web link goes to his browser and a file of the job to his editor, once the
+            // reader has settled that it may: where it leads stood in its tip before the press.
+            transcript::Press::Link(to) => self.open_link(&to)?,
         }
         Ok(())
     }
@@ -1045,22 +1306,50 @@ impl App {
                 let to = talk_end(key);
                 self.window.send(HISTORY, 0x115, to, 0);
             }
-            0x4a | 0x4b => transcript::ring_moves(self.window.0, key == 0x4a),
+            0x4a | 0x4b => {
+                transcript::ring_moves(self.window.0, key == 0x4a);
+                // A link the ring lands on says where it leads, before Enter opens it.
+                match (transcript::ringed(), transcript::ring_point(self.window.0)) {
+                    (Some(transcript::Press::Link(to)), Some(point)) => tips::say_at(&to, point),
+                    _ => tips::hush(false),
+                }
+            }
             0x0d if !repeat => {
                 let Some(press) = transcript::ringed() else {
                     return Ok(false);
                 };
-                self.press_talk(press, None)?;
+                self.press_talk(press)?;
             }
             0x43 if !repeat => {
                 let Some(block) = transcript::block_to_copy(self.window.0) else {
                     return Ok(false);
                 };
-                self.press_talk(transcript::Press::Copy(block), None)?;
+                self.press_talk(transcript::Press::Copy(block))?;
             }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+    /// The pointer moved in the conversation, or left it: a link it comes onto says where it
+    /// leads, under the pointer, and stops saying so when the pointer is off it.
+    pub(super) fn talk_hover(&mut self, at: Option<[i32; 2]>) {
+        let pressed = at.and_then(|[x, y]| transcript::pressed(self.window.0, x, y));
+        let link = match pressed {
+            Some(transcript::Press::Link(to)) => Some(to),
+            _ => None,
+        };
+        if link == self.chat.hovered {
+            return;
+        }
+        let was = std::mem::replace(&mut self.chat.hovered, link);
+        match (&self.chat.hovered, at) {
+            (Some(to), Some(mut point)) => {
+                unsafe { ClientToScreen(self.window.child(HISTORY), point.as_mut_ptr()) };
+                tips::say_at(to, [point[0], point[1] + 18]);
+            }
+            _ if was.is_some() => tips::hush(false),
+            _ => {}
+        }
     }
     /// The pointer in the conversation: a press and a release in one place, with nothing
     /// selected, presses what is there.
@@ -1086,9 +1375,7 @@ impl App {
             return Ok(());
         }
         if let Some(press) = transcript::pressed(self.window.0, point[0], point[1]) {
-            let mut screen = point;
-            unsafe { ClientToScreen(self.window.child(HISTORY), screen.as_mut_ptr()) };
-            self.press_talk(press, Some([screen[0], screen[1] + 18]))?;
+            self.press_talk(press)?;
         }
         Ok(())
     }
@@ -1112,16 +1399,11 @@ impl App {
             self.show_attached();
         }
     }
-    /// The conversation as it stands, with his message on its way and those that wait.
+    /// The conversation as it stands, with his message on its way and those the engine took.
     pub(super) fn show_talk(&self, sending: Option<&str>, reset: bool) {
-        let waiting: Vec<String> = self
-            .chat
-            .waiting
-            .iter()
-            .map(|(text, _)| text.clone())
-            .collect();
+        let taken = taken(&self.chat.waiting);
         self.window
-            .messages(&self.chat.body, sending, &waiting, reset);
+            .messages(&self.chat.body, sending, &taken, reset);
         // A page that no longer has the picture that was open large closed it.
         room::set_viewing(self.window.0, transcript::viewing());
     }
@@ -1133,7 +1415,11 @@ impl App {
         }
         let fresh = self.chat.body.lines.is_empty();
         let changed = body != self.chat.body;
+        let held = self.latest_waiting().is_some();
         self.chat.waiting = still_waiting(&self.chat.waiting, &body);
+        if !ready {
+            self.chat.taking = None;
+        }
         if changed && !self.reviewing() {
             // His message on its way stays under what comes meanwhile, until it is there itself.
             let sending = self
@@ -1141,13 +1427,8 @@ impl App {
                 .pending
                 .as_deref()
                 .filter(|sent| !holds(&body, sent));
-            let waiting: Vec<String> = self
-                .chat
-                .waiting
-                .iter()
-                .map(|(text, _)| text.clone())
-                .collect();
-            self.window.messages(&body, sending, &waiting, fresh);
+            let taken = taken(&self.chat.waiting);
+            self.window.messages(&body, sending, &taken, fresh);
         }
         if ready && !self.chat.ready {
             if self.window.value(NOTE) != access::NAME_ERROR {
@@ -1170,15 +1451,19 @@ impl App {
         }
         self.chat.ready = ready;
         self.chat.body = body;
+        self.settle_told();
+        // The empty box says how the latest is taken back while there is one to take.
+        if held != self.latest_waiting().is_some() {
+            self.say_reply();
+        }
         self.compose();
         self.sync_controls();
     }
     /// The running line's words go on; nothing else of the conversation does.
     fn show_doing(&mut self, tail: Tail) {
-        let Some(line) = self
-            .chat
-            .body
-            .lines
+        // Only words of his that wait stand under the running line.
+        let said = self.chat.body.said();
+        let Some(line) = self.chat.body.lines[..said]
             .last_mut()
             .filter(|line| line.role == Role::Doing && line.tail != tail)
         else {
@@ -1222,35 +1507,69 @@ fn said(body: &Transcript) -> usize {
 fn queued(accepted: bool, running: bool, held: bool) -> bool {
     accepted && running && !held
 }
-/// Those of his waiting messages that the conversation still does not have: one is there once
-/// he has said it among what he has said since he sent it.
-fn still_waiting(waiting: &[(String, usize)], body: &Transcript) -> Vec<(String, usize)> {
-    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
-    let his: Vec<String> = body
-        .lines
+/// Whether there are two ways to send to the open job. It must be at work: a job at rest takes
+/// his words the one way there is. An agent program must work it: the program takes words into
+/// its work itself, where the engine would cut the step in flight of a job it works itself, and
+/// Enter must never do that. And nothing of it may wait on him: while it waits for his answer
+/// his words only wait, as the note by the box says.
+fn two_ways(running: bool, program: bool, asks: bool) -> bool {
+    running && program && !asks
+}
+/// The way his words go. A job at rest, one the engine works itself, or one that waits for his
+/// answer takes them the one way it always did; a program's job at work takes them the way of
+/// the key or the press he used.
+fn way_of(two_ways: bool, enter: bool) -> Way {
+    match (two_ways, enter) {
+        (false, _) => Way::Later,
+        (true, true) => ENTER_WHILE_IT_WORKS,
+        (true, false) => ENTER_WHILE_IT_WORKS.other(),
+    }
+}
+/// What the engine took of his and the conversation does not tell of yet, each with its way.
+fn taken(waiting: &[(String, usize, Way)]) -> Vec<(String, Way)> {
+    waiting
         .iter()
-        .filter(|line| line.role == Role::User)
-        .map(|line| plain(&line.text))
-        .collect();
+        .map(|(text, _, way)| (text.clone(), *way))
+        .collect()
+}
+/// Those of his waiting messages that the conversation still does not have: one is there once
+/// he has said it among what he has said since he sent it, or once the conversation tells of
+/// it as words the engine holds.
+fn still_waiting(waiting: &[(String, usize, Way)], body: &Transcript) -> Vec<(String, usize, Way)> {
+    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
+    let of = |role: Role| -> Vec<String> {
+        body.lines
+            .iter()
+            .filter(|line| line.role == role)
+            .map(|line| plain(&line.text))
+            .collect()
+    };
+    let his = of(Role::User);
+    // Each of the engine's is one message of his, so each stands for one of these at most.
+    let mut held = of(Role::Waiting);
     let mut from = 0;
     let mut left = Vec::new();
-    for (text, had) in waiting {
+    for (text, had, way) in waiting {
         // Each is looked for after the one before it, so two alike are both waited for.
         let start = (*had).max(from).min(his.len());
-        match his[start..].iter().position(|line| *line == plain(text)) {
-            Some(at) => from = start + at + 1,
-            None => left.push((text.clone(), *had)),
+        if let Some(at) = his[start..].iter().position(|line| *line == plain(text)) {
+            from = start + at + 1;
+        } else if let Some(at) = held.iter().position(|line| *line == plain(text)) {
+            held.remove(at);
+        } else {
+            left.push((text.clone(), *had, *way));
         }
     }
     left
 }
 
-/// Whether his message already stands in the conversation, as the last thing he said.
+/// Whether his message already stands in the conversation, as the last thing he said or the
+/// last of his that the engine holds.
 fn holds(body: &Transcript, sent: &str) -> bool {
     let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
     body.lines
         .iter()
-        .rfind(|line| line.role == Role::User)
+        .rfind(|line| line.role.his())
         .is_some_and(|line| plain(&line.text) == plain(sent))
 }
 
@@ -1280,7 +1599,7 @@ mod tests {
         // He had spoken once when he sent it.
         let spoken = body(&["Rebuild the form"]);
         assert_eq!(said(&spoken), 1);
-        let waiting = vec![("And sort the list".to_owned(), said(&spoken))];
+        let waiting = vec![("And sort the list".to_owned(), said(&spoken), Way::Later)];
         // While the turn at hand goes on it is not in the conversation, and stays.
         assert_eq!(still_waiting(&waiting, &spoken), waiting);
         // The turn ended and the engine tells of it: now the conversation has it, and it goes.
@@ -1288,15 +1607,153 @@ mod tests {
         assert!(still_waiting(&waiting, &told).is_empty());
         // The same words said before he sent them are not this message.
         let before = body(&["And sort the list"]);
-        let again = vec![("And sort the list".to_owned(), 1)];
+        let again = vec![("And sort the list".to_owned(), 1, Way::Later)];
         assert_eq!(still_waiting(&again, &before), again);
         // Two that are alike are each waited for.
-        let two = vec![("ok".to_owned(), 1), ("ok".to_owned(), 1)];
+        let two = vec![
+            ("ok".to_owned(), 1, Way::Later),
+            ("ok".to_owned(), 1, Way::Later),
+        ];
         assert_eq!(
             still_waiting(&two, &body(&["first", "ok"])),
-            [("ok".to_owned(), 1)]
+            [("ok".to_owned(), 1, Way::Later)]
         );
         assert!(still_waiting(&two, &body(&["first", "ok", "ok"])).is_empty());
+    }
+
+    #[test]
+    fn while_the_job_works_enter_sends_into_the_work_and_the_other_way_waits() {
+        // The one place that says what Enter does to a job at work.
+        assert_eq!(ENTER_WHILE_IT_WORKS, Way::Now);
+        // A job at work: Enter and the arrow go the way of that constant, the press beside
+        // the arrow and Alt+Enter the other.
+        assert_eq!(way_of(true, true), ENTER_WHILE_IT_WORKS);
+        assert_eq!(way_of(true, false), ENTER_WHILE_IT_WORKS.other());
+        // A job at rest, one that waits for his answer, and home: sending is what it always
+        // was, by either key.
+        assert_eq!([way_of(false, true), way_of(false, false)], [Way::Later; 2]);
+        // There are two ways only to a job at work that an agent program works, while nothing
+        // of it waits on him. A job the engine works itself would have its step cut.
+        assert!(two_ways(true, true, false));
+        for (running, program, asks) in [
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+            (false, false, false),
+        ] {
+            assert!(!two_ways(running, program, asks));
+            // So Enter there is the old line, whatever the constant says.
+            assert_eq!(
+                way_of(two_ways(running, program, asks), true).verb(),
+                "talk-send"
+            );
+        }
+        assert_eq!(way_of(two_ways(true, true, false), true).verb(), "talk-now");
+        // The line the reader is given, byte for byte: the old one waits, the new one goes in.
+        let line = |way: Way| format!("{} 7 3 {}", way.verb(), prompt("Use tabs").unwrap());
+        assert_eq!(line(Way::Later), "talk-send 7 3 5573652074616273");
+        assert_eq!(line(Way::Now), "talk-now 7 3 5573652074616273");
+        // Each way says what it does and names its key: Send keeps both of its keys, and the
+        // press beside it has Alt+Enter.
+        assert_eq!(
+            send_tip_at_work(),
+            "Send into the work now  Enter or Ctrl+Enter"
+        );
+        assert_eq!(other_tip(), "Send after this is done  Alt+Enter");
+        assert_eq!(
+            [way_act(Way::Now), way_act(Way::Later)],
+            ["Send into the work now", "Send after this is done"]
+        );
+        for tip in [send_tip_at_work(), other_tip()] {
+            let (act, key) = tip.split_once("  ").unwrap();
+            assert!(way_act(Way::Now) == act || way_act(Way::Later) == act);
+            assert!(key.contains("Enter"));
+        }
+        assert!(send_tip_at_work().starts_with(way_act(ENTER_WHILE_IT_WORKS)));
+        assert!(other_tip().starts_with(way_act(ENTER_WHILE_IT_WORKS.other())));
+    }
+
+    #[test]
+    fn what_the_engine_holds_takes_the_place_of_what_the_window_held_and_goes_back_where_it_can() {
+        let line = |role: Role, text: &str, number: Option<u32>| ChatLine {
+            role,
+            text: text.into(),
+            tail: Vec::new(),
+            step: number,
+            pictures: Vec::new(),
+        };
+        let body = |lines: Vec<ChatLine>| Transcript {
+            name: "Wren".into(),
+            lines,
+        };
+        // He sent it to wait, and the engine took it: the window holds it at the foot.
+        let spoken = body(vec![line(Role::User, "Rebuild the form", None)]);
+        let mine = vec![("Sort the list".to_owned(), said(&spoken), Way::Later)];
+        assert_eq!(still_waiting(&mine, &spoken), mine);
+        assert_eq!(taken(&mine), [("Sort the list".to_owned(), Way::Later)]);
+        // The reader tells of it as words the engine holds: it stands once, as the reader's.
+        let told = body(vec![
+            line(Role::User, "Rebuild the form", None),
+            line(Role::Doing, "Running bun test", None),
+            line(Role::Waiting, "Sort the list\r\n", Some(1)),
+        ]);
+        assert!(still_waiting(&mine, &told).is_empty());
+        assert!(holds(&told, "Sort the list"));
+        assert_eq!(said(&told), 1);
+        // Two alike that both wait: each of the engine's stands for one of his, no more.
+        let two = vec![
+            ("ok".to_owned(), 1, Way::Later),
+            ("ok".to_owned(), 1, Way::Later),
+        ];
+        let one_told = body(vec![
+            line(Role::User, "Rebuild the form", None),
+            line(Role::Waiting, "ok", Some(1)),
+        ]);
+        assert_eq!(still_waiting(&two, &one_told), [two[1].clone()]);
+        // One he took back before the other was told of: the other is still found, though he
+        // has now said and sent fewer than when he sent it.
+        let after = vec![("And the address".to_owned(), 3, Way::Later)];
+        let fewer = body(vec![
+            line(Role::User, "Rebuild the form", None),
+            line(Role::Waiting, "And the address", Some(2)),
+        ]);
+        assert!(still_waiting(&after, &fewer).is_empty());
+        // Words that went into the work give way to the same words said.
+        let went = vec![("Use tabs".to_owned(), 1, Way::Now)];
+        let in_it = body(vec![
+            line(Role::User, "Rebuild the form", None),
+            line(Role::User, "Use tabs", None),
+        ]);
+        assert!(still_waiting(&went, &in_it).is_empty());
+
+        // The latest that waits goes back into the empty box; an earlier one, or any while
+        // the box holds words or a picture, is taken back and gone, and the note says which.
+        assert!(goes_back_in(true, " \r\n", 0));
+        assert!(!goes_back_in(false, "", 0));
+        assert!(!goes_back_in(true, "Half a thought", 0));
+        assert!(!goes_back_in(true, "", 1));
+        assert_eq!(back_note(true, 0, 0), BACK_IN_THE_BOX);
+        assert_eq!(back_note(true, 2, 2), BACK_IN_THE_BOX);
+        assert_eq!(back_note(true, 2, 1), BACK_WITHOUT_PICTURES);
+        assert_eq!(back_note(false, 2, 0), BACK_AND_GONE);
+        // The empty box says how, while there is one to take back.
+        assert_eq!(
+            hint_while_waiting(&reply_words(false, "Wren", Waits::Nothing)[0]),
+            "Write to Wren, or press Up to take back your last message"
+        );
+        // Nothing he reads of all this is the engine's word for it.
+        for words in [
+            BACK_IN_THE_BOX,
+            BACK_WITHOUT_PICTURES,
+            BACK_AND_GONE,
+            send_tip_at_work(),
+            other_tip(),
+            &hint_while_waiting("Write to Wren"),
+        ] {
+            for engine in ["steer", "queue", "turn", "behavio", "prompt"] {
+                assert!(!words.to_lowercase().contains(engine), "{words}");
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 // The offline sample as a desk: its jobs answer, ask, stop and deliver as real ones do, on made-up
 // work. No message leaves the window and nothing runs.
 import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { FeedItem } from "@keywork-app/protocol";
 import { feedOrder } from "../../ui/src/feed/order.ts";
 import { askFrame, review } from "./asks.ts";
@@ -10,6 +12,7 @@ import { type Desk, folderChoice } from "./desk.ts";
 import { ageWords, type Job, type JobState } from "./jobs.ts";
 import { noProject } from "./kept.ts";
 import { emptyMarket, sampleMarket } from "./market.ts";
+import { type Editor, firstChanged, type Outside } from "./out.ts";
 import type { Choice, Pick, Picker, Plan } from "./picks.ts";
 import { type Drafts, noDrafts, type Pictures, pictureWords, type Shown } from "./pictures.ts";
 import { type Kept, noKept, nowhere } from "./pictures-kept.ts";
@@ -26,6 +29,7 @@ import { askQuestions, questionFrame } from "./questions.ts";
 import { awaySample, busyCast, firstSample, sampleCommand } from "./sample.ts";
 import { type First, firstCast, playFirst } from "./sample-first.ts";
 import { sampleMark, samplePath } from "./sample-pictures.ts";
+import { sampleTree } from "./sample-tree.ts";
 import {
   agents,
   busyAsks,
@@ -39,16 +43,20 @@ import {
   sundayQuestions,
 } from "./sample-work.ts";
 import {
+  backFrame,
   type ChatLine,
   chatFrame,
   chatLines,
   counting,
   type Emit,
   type Hearing,
+  notTakenBack,
   recent,
+  sentWords,
   stepLog,
   type Talk,
   type TalkFacts,
+  waitingLine,
 } from "./talk.ts";
 import { type Contact, sampleResidents, shortNames } from "./town.ts";
 
@@ -64,7 +72,16 @@ export interface Practice {
   readonly first?: First | undefined;
   /** Scales every wait, so a test need not sit through the creatures' work. */
   readonly pace?: number;
+  /**
+   * What the sample waits by: given how long, in the sample's own ms, and what happens then, it
+   * gives back what calls that off. Without it the sample waits by the real clock, each wait
+   * scaled by `pace`, which is what he sees. A test that has to find the sample at one step of
+   * its work gives a clock of its own and lets the time pass by hand.
+   */
+  readonly clock?: SampleClock;
 }
+
+export type SampleClock = (ms: number, then: () => void) => () => void;
 
 /**
  * The sample's stretch of work after a message, in ms: it reads, runs a check, writes its reply,
@@ -109,29 +126,62 @@ interface Held {
     | { kind: "question" }
     | undefined;
   picks: Record<Exclude<Picker, "project" | "creature">, string>;
+  /** The model it began on, which said whatever the sample has it say before he sends anything. */
+  readonly first: string;
   item: FeedItem;
   delivery: string | null;
   /** The rest of its stretch of work, which goes on whether or not he looks. */
   readonly ahead: Set<() => void>;
-  /** Words he sent while it worked: they wait for the turn at hand to end. */
-  queued?: string | undefined;
+  /**
+   * Words he sent to wait while it worked, in their order: each is said, and answered, once it is
+   * done with what it is at. Each has the number the window takes it back by.
+   */
+  queued: Queued[];
   /** Given from home and not taken up yet. */
   fresh?: boolean;
   /** The open conversation, when this job is the open one. */
   talk?: { paint(): void; landed(): void } | undefined;
 }
 
+interface Queued {
+  readonly number: number;
+  readonly text: string;
+  readonly pictures: readonly Shown[];
+}
+
 const defaults = { agent: "opus", effort: "high", asks: "" } as const;
+
+/** A sample's own picture is where the reader wrote it, once it has. */
+function placed(pictures: readonly Shown[]): Shown[] {
+  return pictures.map((one) =>
+    one.path.startsWith(sampleMark)
+      ? { ...one, path: samplePath(one.path.slice(sampleMark.length)) }
+      : one,
+  );
+}
 
 /** At which look the sample's engine is there again; undefined until it has gone away. */
 let looksLeft: number | undefined;
 
 export function sampleDesk(
-  { busy, request, empty, away = awaySample, first: minute = firstSample, pace = 1 }: Practice = {},
+  {
+    busy,
+    request,
+    empty,
+    away = awaySample,
+    first: minute = firstSample,
+    pace = 1,
+    clock = realClock(pace),
+  }: Practice = {},
   /** The pictures of his messages are read and checked as real ones are, and then go nowhere. */
   drafts: Drafts = noDrafts,
   /** They are kept as a real conversation's are, so his words show them; none from an earlier run. */
   kept: Kept = noKept,
+  /**
+   * A folder the sample may write its made-up projects in, so that a file or a folder of one can
+   * leave the window as a real one does. Without it the sample's jobs have no folder.
+   */
+  workFolder?: string,
 ): Desk {
   void kept.sweep([]);
   if (away && looksLeft && --looksLeft) throw new Error("The sample's engine is away.");
@@ -150,10 +200,13 @@ export function sampleDesk(
     : empty || newcomers
       ? []
       : quietJobs(now);
-  const timers = new Set<ReturnType<typeof setTimeout>>();
+  /** What calls off each wait that is still to come. */
+  const ahead = new Set<() => void>();
   let changed: (roster?: boolean) => void = () => {};
   let hearing: Hearing | undefined;
   let made = 0;
+  /** The numbers given to words that wait, across the sample's jobs. */
+  let numbered = 0;
   let items: readonly FeedItem[] = [];
   const held = work.map(hold);
   const home: Record<Picker, string> = {
@@ -193,9 +246,15 @@ export function sampleDesk(
       answer: contact.example?.answer ?? "It is done.",
       waits: undefined,
       picks: { ...defaults, ...(sample.agent ? { agent: sample.agent } : {}) },
+      first: sample.agent ?? defaults.agent,
       item: itemOf(job, null),
       delivery: null,
       ahead: new Set(),
+      queued: (sample.waiting ?? []).map(({ text, pictures = [] }) => ({
+        number: ++numbered,
+        text,
+        pictures,
+      })),
     };
   }
 
@@ -256,15 +315,16 @@ export function sampleDesk(
   }
 
   function later(ms: number, run: () => void) {
-    const timer = setTimeout(() => {
-      timers.delete(timer);
+    const off = clock(ms, () => {
+      ahead.delete(cancel);
       run();
-    }, ms * pace);
-    timers.add(timer);
-    return () => {
-      clearTimeout(timer);
-      timers.delete(timer);
+    });
+    const cancel = () => {
+      off();
+      ahead.delete(cancel);
     };
+    ahead.add(cancel);
+    return cancel;
   }
 
   /** The step at hand is over. */
@@ -332,19 +392,23 @@ export function sampleDesk(
         soon(one, stretch.deliver, () => {
           stand(one, "delivered");
           one.talk?.paint();
-          // What he sent meanwhile is said now, and answered in its turn.
-          const { queued } = one;
-          if (queued === undefined) return;
-          one.queued = undefined;
-          one.parts.push({ role: "user", text: queued, at: Date.now() });
-          hearing?.sent(key);
-          stand(one, "working");
-          one.talk?.paint();
-          play(one, one.answer);
+          takeNext(one);
         });
       };
       stream();
     });
+  }
+
+  /** What waited longest is said now, and answered in its turn. */
+  function takeNext(one: Held) {
+    const next = one.queued.shift();
+    if (!next) return;
+    const said = { role: "user" as const, text: next.text, at: Date.now() };
+    one.parts.push(next.pictures.length ? { ...said, pictures: next.pictures } : said);
+    hearing?.sent(one.contact.key);
+    stand(one, "working");
+    one.talk?.paint();
+    play(one, one.answer);
   }
 
   function open(
@@ -372,17 +436,7 @@ export function sampleDesk(
         // The log keeps the sample's steps by their order.
         if ("tool" in part) return { ...part, id: String(nth++) };
         const { at: when, ...said } = part;
-        // A sample's own picture is where the reader wrote it, once it has.
-        const line = said.pictures
-          ? {
-              ...said,
-              pictures: said.pictures.map((one) =>
-                one.path.startsWith(sampleMark)
-                  ? { ...one, path: samplePath(one.path.slice(sampleMark.length)) }
-                  : one,
-              ),
-            }
-          : said;
+        const line = said.pictures ? { ...said, pictures: placed(said.pictures) } : said;
         if (line.role === "user" && when !== undefined)
           return {
             ...line,
@@ -391,11 +445,14 @@ export function sampleDesk(
               ["q", ageWords(when, at)],
             ],
           };
-        // What was said before he chose another model was said by the first.
-        if (line.role === "assistant" && !line.tail) return { ...line, tail: by(defaults.agent) };
+        // What was said before he chose another model was said by the one it began on.
+        if (line.role === "assistant" && !line.tail) return { ...line, tail: by(one.first) };
         return line;
       });
       const words = chatLines(said, at);
+      // What waits stands under everything, as it does in a real conversation.
+      for (const { text, pictures, number } of one.queued)
+        words.push(waitingLine({ text, pictures: placed(pictures), way: "later", number }));
       if (!words.length)
         words.push({ role: "notice", text: `Start a conversation with ${job.short}.` });
       return recent(words, job.short);
@@ -471,36 +528,32 @@ export function sampleDesk(
     }, 20_000);
 
     return {
-      send(next, text, paths = []) {
+      send(next, text, paths = [], way = "later") {
         if (next <= last) return;
         last = next;
+        const accept = (words: string) => emit(["sent", turn, next, 1, words].join("\t"));
         const refuse = (why: string) => emit(["sent", turn, next, 0, why].join("\t"));
-        const said = text !== undefined && (text !== "" || paths.length > 0);
-        const busy = one.waits !== undefined || (one.ahead.size > 0 && one.job.state === "working");
-        // Words alone, sent while it works or waits for an answer, wait their turn as they do
-        // with a real engine. One at a time: the sample holds no more.
-        if (said && busy && !paths.length && one.queued === undefined && text !== undefined) {
-          one.queued = text;
-          emit(["sent", turn, next, 1, "Queued after the current turn."].join("\t"));
-          return;
-        }
-        if (!said || one.waits || (one.ahead.size && one.job.state === "working")) {
-          refuse(
-            one.waits
-              ? "Not sent. Answer what it asks first."
-              : said
-                ? "Not sent. The sample answers one message at a time."
-                : "Not sent. Check the conversation and draft.",
-          );
-          return;
-        }
+        if (text === undefined || (text === "" && !paths.length))
+          return refuse("Not sent. Check the conversation and draft.");
         const go = (pictures: readonly Shown[] = []) => {
+          const atWork = one.ahead.size > 0 && one.job.state === "working";
+          // Sent to wait, or sent while it waits for his answer: kept until it is done with
+          // what it is at, as a real engine keeps it, and shown as waiting. So is anything
+          // sent to a job at work that no agent program works: nothing goes into that work.
+          const waits = way === "later" || !takesWords(one);
+          if (one.waits !== undefined || (atWork && waits)) {
+            one.queued.push({ number: ++numbered, text, pictures });
+            accept(sentWords("later", job.short));
+            paint();
+            return;
+          }
+          // At rest it starts on his words; at work it takes them up where it is.
           idle(one);
           settle(one);
           const said = { role: "user" as const, text, at: Date.now() };
           one.parts.push(pictures.length ? { ...said, pictures } : said);
           heard.sent(contact.key);
-          emit(["sent", turn, next, 1, "Offline sample · No message left this window."].join("\t"));
+          accept(atWork ? sentWords("now", job.short) : "");
           stand(one, "working");
           paint();
           play(one, one.answer);
@@ -511,6 +564,14 @@ export function sampleDesk(
           if (typeof read === "string") return refuse(read);
           go(await keepSent(one.job.id, read));
         });
+      },
+      back(number) {
+        const at = one.queued.findIndex((waiting) => waiting.number === number);
+        const [taken] = at < 0 ? [] : one.queued.splice(at, 1);
+        if (!taken) return emit(backFrame(turn, number, false, notTakenBack.gone));
+        paint();
+        const files = placed(taken.pictures).map(({ path }) => path);
+        emit(backFrame(turn, number, true, "", files));
       },
       answer(answered, place, note) {
         const { waits } = one;
@@ -562,10 +623,22 @@ export function sampleDesk(
         heard.ended(contact.key);
         stand(one, "stopped");
         paint();
+        // What waited behind the work he stopped is taken up next, as the engine takes it.
+        takeNext(one);
       },
       change(index) {
         const file = (proposed.length ? proposed : one.files)?.[index];
         if (file) emit(changeFrame(turn, 1, index, hunkRows(file)));
+      },
+      changed(revision, index) {
+        const file = revision === 1 ? (proposed.length ? proposed : one.files)?.[index] : undefined;
+        return (
+          file && {
+            path: file.path,
+            line: firstChanged(hunkRows(file)),
+            waits: proposed.length > 0,
+          }
+        );
       },
       run: log.open,
       dispose() {
@@ -596,6 +669,57 @@ export function sampleDesk(
 
   function chosen(job: Job | undefined) {
     return held.find((one) => one.job.id === job?.id)?.picks ?? home;
+  }
+
+  /** The editor he last opened something in, for as long as the sample runs. */
+  let editor: string | undefined;
+  /** The sample jobs whose made-up files are written, or on their way. */
+  const written = new Map<string, Promise<string>>();
+
+  /**
+   * What of a sample job may leave the window. Its project is a folder among the temporary files
+   * that holds the files the job changed, written when he first opens something of it; its editors
+   * are made up, and the sample's window only notes what it would have started.
+   */
+  function outside(job: Job): Outside {
+    const one = held.find((other) => other.job.id === job.id);
+    const named = /^[\w][\w .-]*$/.test(job.project) && job.project !== noProject;
+    const root = workFolder && one && named ? join(workFolder, job.project) : undefined;
+    const programs = join(workFolder ?? "", "programs");
+    const editors: Editor[] = [
+      { id: "cursor", name: "Cursor", exe: join(programs, "cursor", "Cursor.exe") },
+      ...(busy
+        ? [{ id: "code", name: "VS Code", exe: join(programs, "Microsoft VS Code", "Code.exe") }]
+        : []),
+    ];
+    return {
+      has: root !== undefined,
+      name: job.project,
+      async folder() {
+        if (!root) return undefined;
+        // Written once for each job, however often it is asked for.
+        let made = written.get(job.id);
+        if (!made) {
+          made = (async () => {
+            await mkdir(root, { recursive: true });
+            for (const file of one?.files ?? []) {
+              if (file.after === null) continue;
+              const path = join(root, file.path);
+              await mkdir(dirname(path), { recursive: true });
+              await writeFile(path, file.after);
+            }
+            return root;
+          })();
+          written.set(job.id, made);
+        }
+        return made;
+      },
+      editors: async () => editors,
+      last: () => editor,
+      used(id) {
+        editor = id;
+      },
+    };
   }
 
   function picks(job: Job | undefined): Pick[] {
@@ -668,7 +792,18 @@ export function sampleDesk(
     words(job) {
       const one = held.find((other) => other.job.id === job.id);
       const model = agents.find(({ id }) => id === one?.picks.agent);
-      return { branch: one?.branch ?? "", agent: model?.group ?? "", model: model?.name ?? "" };
+      return {
+        ...{ branch: one?.branch ?? "", agent: model?.group ?? "", model: model?.name ?? "" },
+        program: one !== undefined && takesWords(one),
+      };
+    },
+    outside,
+    files(job) {
+      // The sample's projects have made-up listings of their own; with no project, none.
+      const project = job ? job.project : home.project;
+      const named = /^[\w][\w .-]*$/.test(project) && project !== noProject;
+      if (!named || (job && !held.some((one) => one.job.id === job.id))) return undefined;
+      return { key: `sample\n${project}`, read: sampleTree(project) };
     },
     picks,
     choices: async (job, picker) => choices(job, picker),
@@ -774,16 +909,28 @@ export function sampleDesk(
         });
       return () => {
         changed = () => {};
-        for (const timer of timers) clearTimeout(timer);
-        timers.clear();
+        for (const cancel of [...ahead]) cancel();
       };
     },
   };
   return desk;
 }
 
+/** Waiting as he sees it: by the real clock, each wait as long as it is, times `pace`. */
+function realClock(pace: number): SampleClock {
+  return (ms, then) => {
+    const timer = setTimeout(then, ms * pace);
+    return () => clearTimeout(timer);
+  };
+}
+
 function groupOf(agent: string) {
   return agents.find(({ id }) => id === agent)?.group ?? "";
+}
+
+/** Whether an agent program works a sample job, and so takes words into its work itself. */
+function takesWords({ picks }: Held) {
+  return samplePrograms[groupOf(picks.agent)] !== undefined;
 }
 
 /** The agent and model, as they stand beside a creature's name. */

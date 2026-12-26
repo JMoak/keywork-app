@@ -248,7 +248,9 @@ export interface EnginePayloads {
   "turn.started": { userText: string; entryId?: string; origin?: PromptOrigin };
   "turn.delta": { delta: TurnDelta };
   "turn.completed": { message: Message; usage: Usage; delivery?: string | null };
-  "turn.interrupted": { message: Message };
+  // Since contract 1.49, `madeWay`: the turn ended only to make way for words sent into the
+  // work, and for no other reason (not a stop, not a failure, not a shutdown).
+  "turn.interrupted": { message: Message; madeWay?: true };
   "turn.waiting": TurnWaiting;
   "turn.resumed": TurnResumed;
   "queue.changed": { queued: QueuedPrompt[] };

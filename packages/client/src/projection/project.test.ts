@@ -299,6 +299,42 @@ describe("project", () => {
     ]);
   });
 
+  it("marks an ending that only made way for words sent into the work, and no other ending", () => {
+    const partial = { role: "assistant", parts: [] } as const;
+    const state = projectAll(emptyProjection, [
+      at("turn.started", { userText: "ping the gate", entryId: "p1" }),
+      at("turn.interrupted", { message: partial, madeWay: true }),
+      at("turn.started", { userText: "and say kettle", entryId: "p2" }),
+      at("turn.interrupted", { message: partial }),
+    ]);
+    const endings = state.entries.filter((entry) => entry.kind === "ending");
+    // It is still the interruption the engine told of, with its words, for a surface that
+    // draws every ending; the mark is what lets one draw nothing where nothing was stopped.
+    expect(endings).toEqual([
+      {
+        kind: "ending",
+        outcome: "interrupted",
+        text: "interrupted",
+        prompt: "ping the gate",
+        replay: false,
+        madeWay: true,
+      },
+      {
+        kind: "ending",
+        outcome: "interrupted",
+        text: "interrupted",
+        prompt: "and say kettle",
+        replay: false,
+      },
+    ]);
+    // An engine that does not say (contract 1.48) marks none.
+    const silent = projectAll(emptyProjection, [
+      at("turn.started", { userText: "ping the gate" }),
+      at("turn.interrupted", { message: partial }),
+    ]);
+    expect(silent.entries.at(-1)).not.toHaveProperty("madeWay");
+  });
+
   it("leaves a trace when the model answers with nothing at all", () => {
     const empty = { role: "assistant", parts: [] } as const;
     const usage = { inputTokens: 3, outputTokens: 0 };

@@ -57,6 +57,9 @@ export interface SessionDetail extends SessionSummary {
   reports?: readonly ReportMark[];
   verdicts?: readonly VerdictMark[];
   outcomes?: readonly OutcomeMark[];
+  // Since contract 1.49: what waits behind the running turn, as the latest `queue.changed`
+  // carries it; an empty list when nothing waits; absent on an engine that does not say.
+  queued?: readonly QueuedPrompt[];
   parentSession?: string;
   forkedFrom?: ForkOrigin;
   // Since contract 1.38: the ledger entry a short conversation is about, and when it ended.
@@ -75,6 +78,9 @@ export interface OutcomeMark {
   error?: string;
   // Since contract 1.41, on a completed turn: what its live `turn.completed` carried.
   delivery?: string | null;
+  // Since contract 1.49, on an interrupted turn: what its live `turn.interrupted` carried. The
+  // turn ended only to make way for words sent into the work.
+  madeWay?: true;
 }
 
 export type SummaryKind = "compaction" | "branch_summary";

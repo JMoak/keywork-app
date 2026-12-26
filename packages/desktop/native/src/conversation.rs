@@ -17,11 +17,14 @@ pub enum Role {
     Doing,
     Did,
     Slip,
+    /// Words of his that the engine holds: they are not said yet, and stand under all that is.
+    Waiting,
 }
 impl Role {
     fn read(word: &str) -> Option<Self> {
         Some(match word {
             "user" => Self::User,
+            "waiting" => Self::Waiting,
             "assistant" => Self::Assistant,
             "status" => Self::Status,
             "failure" => Self::Failure,
@@ -35,6 +38,43 @@ impl Role {
     /// A plain line of work rather than something said.
     pub fn deed(self) -> bool {
         matches!(self, Self::Doing | Self::Did | Self::Slip)
+    }
+    /// Words of his, said or still held by the engine.
+    pub fn his(self) -> bool {
+        matches!(self, Self::User | Self::Waiting)
+    }
+}
+
+/// How his words reach a job that is at work: into the work now, as Enter does in the agent
+/// programs' own windows, or kept until it is done with what it is at.
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
+pub enum Way {
+    Now,
+    /// What sending always was: a job at rest starts on his words, one at work keeps them.
+    #[default]
+    Later,
+}
+impl Way {
+    /// The line the reader is given his words on. `talk-send` is what it always was.
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Now => "talk-now",
+            Self::Later => "talk-send",
+        }
+    }
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Now => Self::Later,
+            Self::Later => Self::Now,
+        }
+    }
+    /// What stands beside his name on words the engine has taken and the conversation has not
+    /// told of yet. The reader says the same of them once it tells of them.
+    pub const fn held(self) -> &'static str {
+        match self {
+            Self::Now => "goes into the work now",
+            Self::Later => "waits until this is done",
+        }
     }
 }
 
@@ -88,7 +128,8 @@ pub struct ChatLine {
     pub role: Role,
     pub text: String,
     pub tail: Tail,
-    /// Where the log keeps the step this line of work stands for.
+    /// Where the log keeps the step this line of work stands for; on words that wait, the
+    /// number the reader takes them back by.
     pub step: Option<u32>,
     /// The pictures that went with words of his, in their order.
     pub pictures: Vec<Picture>,
@@ -131,6 +172,20 @@ impl Transcript {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        // What waits stands under all that was said and done, and nothing comes after it.
+        let held = lines.iter().position(|line| line.role == Role::Waiting);
+        if let Some(from) = held
+            && lines[from..].iter().any(|line| line.role != Role::Waiting)
+        {
+            return None;
+        }
+        // Only a line of work has a place in the log, and only words that wait a number.
+        if lines
+            .iter()
+            .any(|line| line.step.is_some() && !(line.role.deed() || line.role == Role::Waiting))
+        {
+            return None;
+        }
         let mut body = Self { name, lines };
         // After the lines, where pictures went with any of his words: how many lines have
         // them, and for each its place, how many, and each picture's file and size.
@@ -139,7 +194,7 @@ impl Transcript {
             for _ in 0..fields.count(body.lines.len()).filter(|&m| m > 0)? {
                 let at = fields.count(body.lines.len().checked_sub(1)?)?;
                 // In the lines' own order, each once, and only words of his.
-                if last.is_some_and(|last| at <= last) || body.lines[at].role != Role::User {
+                if last.is_some_and(|last| at <= last) || !body.lines[at].role.his() {
                     return None;
                 }
                 last = Some(at);
@@ -157,8 +212,22 @@ impl Transcript {
     }
 
     pub fn ending(&self) -> Option<&str> {
-        let line = self.lines.last()?;
+        let line = self.lines.get(self.said().checked_sub(1)?)?;
         matches!(line.role, Role::Status | Role::Failure).then_some(line.text.as_str())
+    }
+    /// How many of its lines are said and done: all but the words that wait at its foot.
+    pub fn said(&self) -> usize {
+        self.lines
+            .iter()
+            .rposition(|line| line.role != Role::Waiting)
+            .map_or(0, |at| at + 1)
+    }
+    /// The words of his that wait and can be taken back, each with its number, in their order.
+    pub fn waiting(&self) -> impl DoubleEndedIterator<Item = (u32, &ChatLine)> {
+        self.lines
+            .iter()
+            .filter(|line| line.role == Role::Waiting)
+            .filter_map(|line| Some((line.step?, line)))
     }
 }
 
@@ -174,6 +243,63 @@ pub struct Head {
     pub model: String,
     pub creature: String,
     pub short: String,
+    /// An agent program works the job, and takes words into its work itself. Where the engine
+    /// works it, or the reader does not say, words sent while it works only ever wait.
+    pub program: bool,
+    /// The job has a folder of its own that he can open from its head.
+    pub folder: bool,
+}
+
+/// The list behind the project's name in the open job's head: it is told as a picker's rows are,
+/// and stands after the message's own pickers.
+pub const PLACE: usize = PICKERS.len();
+/// The list of the files an `@` in his words may name, and the short one behind the plus beside
+/// the arrow: each is shown as a picker's list is, and is none of the message's pickers.
+pub const AT: usize = PICKERS.len() + 1;
+pub const ADD_MENU: usize = PICKERS.len() + 2;
+
+/// One thing an `@` may name: its own name, the folder it lies in from the job's own folder
+/// (with forward slashes; nothing for the job's own folder), and whether it is a folder itself.
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct AtRow {
+    pub name: String,
+    pub folder: String,
+    pub dir: bool,
+}
+
+/// What matches what he has typed after an `@`: the rows he may take, what the list says with
+/// none to take, and what its last line says when there are more files than were gathered.
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct AtRows {
+    pub rows: Vec<AtRow>,
+    pub empty: String,
+    pub more: String,
+}
+
+/// One thing the reader settled for the window to start outside itself.
+#[derive(Debug, PartialEq, Clone)]
+pub enum Leave {
+    /// A file or a folder in his editor: the editor's own program, what to open in it, and the
+    /// line where one is known (else 0).
+    Editor {
+        exe: String,
+        path: String,
+        line: u32,
+    },
+    /// A folder in Explorer.
+    Folder(String),
+    /// A file shown selected in its folder.
+    Select(String),
+    /// A web address for his browser.
+    Link(String),
+}
+
+/// What to start, and what to tell him once it started, or did not.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Out {
+    pub leave: Leave,
+    pub done: String,
+    pub failed: String,
 }
 
 /// One picker under the message box: which it is (its place in `PICKERS`) and what it says.
@@ -285,6 +411,10 @@ pub enum Event {
     Doing(u64, Tail),
     Replied(u64),
     Sent(u64, u64, bool, String),
+    /// What became of words he asked to have taken back: their number, whether they were, and
+    /// why not where they were not; then how many pictures went with them, and the files of
+    /// those that are at hand.
+    Back(u64, u32, bool, String, usize, Vec<String>),
     /// A note under the conversation, and whether it offers Try again.
     Notice(u64, String, bool),
     /// A request, or None once it is answered.
@@ -295,13 +425,26 @@ pub enum Event {
     Change(u64, u64, usize, Vec<Hunk>),
     Run(u64, usize, Step),
     Output(u64, usize, String),
+    /// Something of the open job leaves the window.
+    Out(u64, Out),
+    /// The words in backticks in the open job's replies that are files or folders of the job's
+    /// own folder, as the reader found them there: each is a press.
+    Names(u64, Vec<String>),
+    /// Whether an `@` in his words names a file where he writes now.
+    At(u64, bool),
+    AtRows(u64, AtRows),
 }
 
 impl Event {
     pub fn parse(kind: &str, f: &mut Fields<'_>) -> Option<Self> {
-        // Before the first job the pickers, the home page and its notes stand under turn 0.
         let turn: u64 = f.number()?;
-        if turn == 0 && !matches!(kind, "controls" | "home" | "notice" | "choices") {
+        // Before the first job the pickers, the home page and its notes stand under turn 0, and
+        // so does what an `@` names in the project chosen for the first one.
+        let at_home = matches!(
+            kind,
+            "controls" | "home" | "notice" | "choices" | "at" | "at-rows"
+        );
+        if turn == 0 && !at_home {
             return None;
         }
         Some(match kind {
@@ -318,6 +461,10 @@ impl Event {
                     model: f.words(120)?,
                     creature: f.key()?,
                     short: f.name(130)?,
+                    // Last, and only where the reader says it: whether a program works it, and
+                    // then whether it has a folder he can open.
+                    program: f.more() && f.flag()?,
+                    folder: f.more() && f.flag()?,
                 },
             ),
             "controls" => {
@@ -337,7 +484,10 @@ impl Event {
                 Self::Controls(turn, controls)
             }
             "choices" => {
-                let picker = picker(f.take()?)?;
+                let picker = match f.take()? {
+                    "place" => PLACE,
+                    word => picker(word)?,
+                };
                 let empty = f.words(120)?;
                 let rows = (0..f.count(500)?)
                     .map(|_| {
@@ -372,6 +522,21 @@ impl Event {
             "doing" => Self::Doing(turn, tail(f.take()?)?.0),
             "replied" => Self::Replied(turn),
             "sent" => Self::Sent(turn, f.positive()?, f.flag()?, f.text(2048)?),
+            "back" => {
+                let number = f.number().filter(|&n| n > 0 && n < 100_000)?;
+                let (taken, why) = (f.flag()?, f.words(400)?);
+                let had = f.count(MOST_PICTURES)?;
+                let mut files = Vec::new();
+                while f.more() {
+                    files.push(f.name(1000)?);
+                }
+                // Words taken back need no reason, and words that were not have one; and no
+                // more files are named than pictures went with them.
+                if taken != why.is_empty() || files.len() > had {
+                    return None;
+                }
+                Self::Back(turn, number, taken, why, had, files)
+            }
             "notice" => {
                 let text = f.text(2048)?;
                 let retry = f.more();
@@ -471,6 +636,63 @@ impl Event {
                 )
             }
             "run-output" => Self::Output(turn, f.count(1999)?, f.text(4_200_000)?),
+            "at" => Self::At(turn, f.flag()?),
+            "at-rows" => {
+                let (empty, more) = (f.words(120)?, f.words(120)?);
+                let rows = (0..f.count(16)?)
+                    .map(|_| {
+                        Some(AtRow {
+                            name: f.name(400)?,
+                            folder: f.words(400)?,
+                            dir: f.flag()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                // It has rows to take, or says in a line why it has none; never both or neither.
+                (rows.is_empty() != empty.is_empty()).then_some(())?;
+                // Nothing in a name or a folder leads out of the job's own folder.
+                let leaves = |path: &str| {
+                    path.starts_with('/')
+                        || path.contains([':', '\\'])
+                        || path.split('/').any(|part| part == ".." || part == ".")
+                };
+                if rows
+                    .iter()
+                    .any(|row| row.name.contains('/') || leaves(&row.name) || leaves(&row.folder))
+                {
+                    return None;
+                }
+                Self::AtRows(turn, AtRows { rows, empty, more })
+            }
+            "names" => Self::Names(
+                turn,
+                (0..f.count(400)?)
+                    .map(|_| f.name(300))
+                    .collect::<Option<_>>()?,
+            ),
+            "out" => {
+                let kind = f.take()?;
+                let (exe, target) = (f.words(1000)?, f.name(2100)?);
+                let line: u32 = f.number().filter(|line| *line < 10_000_000)?;
+                // Only an editor has a program and a line of its own.
+                let leave = match kind {
+                    "editor" if !exe.is_empty() => Leave::Editor {
+                        exe,
+                        path: target,
+                        line,
+                    },
+                    "folder" if exe.is_empty() && line == 0 => Leave::Folder(target),
+                    "select" if exe.is_empty() && line == 0 => Leave::Select(target),
+                    "link" if exe.is_empty() && line == 0 => Leave::Link(target),
+                    _ => return None,
+                };
+                let out = Out {
+                    leave,
+                    done: f.name(400)?,
+                    failed: f.name(400)?,
+                };
+                Self::Out(turn, out)
+            }
             _ => return None,
         })
     }
@@ -668,6 +890,119 @@ mod tests {
     }
 
     #[test]
+    fn words_the_engine_holds_come_under_all_that_is_said_each_with_the_number_it_is_taken_back_by()
+    {
+        let said = "chat\t7\t1\tWren\t5\tuser\t\tRebuild the form\tdoing\tq8 s\tRunning bun test";
+        let held = "waiting\tqgoes into the work now\tUse tabs\twaiting\tqwaits until this is done\u{1e}s3\tSort the list\twaiting\tqwaits until this is done\u{1e}q1 picture\u{1e}s12\t";
+        let file = r"C:\Users\keeper\AppData\Roaming\stead\native-pictures\6eb2\937e.png";
+        let Some(Event::Chat(7, true, body)) =
+            event(&format!("{said}\t{held}\t1\t4\t1\t{file}\t640\t360\n"))
+        else {
+            panic!()
+        };
+        let roles: Vec<Role> = body.lines.iter().map(|line| line.role).collect();
+        assert_eq!(
+            roles,
+            [
+                Role::User,
+                Role::Doing,
+                Role::Waiting,
+                Role::Waiting,
+                Role::Waiting
+            ]
+        );
+        // What is said and done ends at the running line: its seconds count on there.
+        assert_eq!(body.said(), 2);
+        assert_eq!(body.ending(), None);
+        // Words on their way into the work have no number, and nothing takes them back.
+        assert_eq!(body.lines[2].step, None);
+        let numbered: Vec<(u32, &str)> = body
+            .waiting()
+            .map(|(number, line)| (number, line.text.as_str()))
+            .collect();
+        assert_eq!(numbered, [(3, "Sort the list"), (12, "")]);
+        // Their pictures come as a said message's do, and their words beside his name.
+        assert_eq!(body.lines[4].pictures.len(), 1);
+        assert_eq!(body.lines[4].pictures[0].size, [640, 360]);
+        assert_eq!(
+            body.lines[3].tail,
+            [(Tone::Quiet, "waits until this is done".into())]
+        );
+        assert!(Role::Waiting.his() && Role::User.his() && !Role::Assistant.his());
+        assert!(!Role::Waiting.deed());
+        // The work ended under them: that is the conversation's ending all the same.
+        let Some(Event::Chat(_, _, ended)) = event(
+            "chat\t7\t1\tWren\t2\tstatus\t\tYou stopped the work.\twaiting\tqwaits until this is done\u{1e}s1\tSort the list\n",
+        ) else {
+            panic!()
+        };
+        assert_eq!(ended.ending(), Some("You stopped the work."));
+        assert_eq!(Transcript::default().said(), 0);
+        for bad in [
+            // Something said or done after words that wait.
+            "chat\t1\t1\tPip\t2\twaiting\tqwaits until this is done\u{1e}s1\tSort\tuser\t\tThanks\n",
+            "chat\t1\t1\tPip\t2\twaiting\t\tSort\tdoing\tq2 s\tWorking\n",
+            // A number that is none, and one on a line that is neither work nor waiting.
+            "chat\t1\t1\tPip\t1\twaiting\tsx\tSort\n",
+            "chat\t1\t1\tPip\t1\tuser\ts3\tSort\n",
+            "chat\t1\t1\tPip\t1\tassistant\tqOpus\u{1e}s3\tSorted\n",
+            // Pictures on a line that is no words of his.
+            "chat\t1\t1\tPip\t2\tdoing\tq2 s\tWorking\twaiting\t\tSort\t1\t0\t1\ta.png\t1\t1\n",
+        ] {
+            assert!(event(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_two_ways_have_a_line_each_and_what_was_taken_back_is_told_strictly() {
+        // The line he always sent is the one that waits; the other is new.
+        assert_eq!(
+            [Way::Later.verb(), Way::Now.verb()],
+            ["talk-send", "talk-now"]
+        );
+        assert_eq!(
+            [Way::Later.other(), Way::Now.other()],
+            [Way::Now, Way::Later]
+        );
+        assert_eq!(Way::default(), Way::Later);
+        assert_eq!(
+            [Way::Later.held(), Way::Now.held()],
+            ["waits until this is done", "goes into the work now"]
+        );
+        // Taken back, with two pictures of which one is at hand.
+        let Some(Event::Back(4, 3, true, why, 2, files)) =
+            event("back\t4\t3\t1\t\t2\tC:\\kept\\a.png\n")
+        else {
+            panic!()
+        };
+        assert!(why.is_empty());
+        assert_eq!(files, ["C:\\kept\\a.png"]);
+        // Not taken back, and why.
+        assert!(matches!(
+            event("back\t4\t3\t0\tThat message was no longer waiting. Nothing was taken back.\t0\n"),
+            Some(Event::Back(4, 3, false, why, 0, files)) if why.starts_with("That message") && files.is_empty()
+        ));
+        for bad in [
+            // No number, or none the reader gives.
+            "back\t4\t0\t1\t\t0\n",
+            "back\t4\tthree\t1\t\t0\n",
+            "back\t4\t100000\t1\t\t0\n",
+            // Taken back with a reason, or not with none.
+            "back\t4\t3\t1\tWhy\t0\n",
+            "back\t4\t3\t0\t\t0\n",
+            // More files than pictures, more pictures than a message takes, a file with no name.
+            "back\t4\t3\t1\t\t0\ta.png\n",
+            "back\t4\t3\t1\t\t9\n",
+            "back\t4\t3\t1\t\t2\ta.png\t\n",
+            // Half a line, and one of no turn.
+            "back\t4\t3\t1\n",
+            "back\t0\t3\t1\t\t0\n",
+        ] {
+            assert!(event(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_line_of_work_says_where_the_log_keeps_its_step_after_its_tail() {
         let step = |tail: &str| match event(&format!("chat\t1\t1\tPip\t1\tdid\t{tail}\tRan it\n")) {
             Some(Event::Chat(_, _, body)) => Some((body.lines[0].tail.clone(), body.lines[0].step)),
@@ -771,6 +1106,20 @@ mod tests {
             panic!()
         };
         assert!(head.running && head.branch == "pip/times" && head.short == "Pip");
+        // A line that does not say whether an agent program works the job says that none does:
+        // then nothing of his goes into its work.
+        assert!(!head.program);
+        let says = |flag: &str| event(&line.replace("\tPip\n", &format!("\tPip\t{flag}\n")));
+        assert!(matches!(says("1"), Some(Event::Job(4, head)) if head.program));
+        assert!(matches!(says("0"), Some(Event::Job(4, head)) if !head.program && head.running));
+        // After that it may say whether the job has a folder he can open; one that does not
+        // say has none.
+        assert!(matches!(says("1"), Some(Event::Job(4, head)) if !head.folder));
+        assert!(matches!(says("0\t1"), Some(Event::Job(4, head)) if head.folder && !head.program));
+        assert!(matches!(says("1\t0"), Some(Event::Job(4, head)) if !head.folder && head.program));
+        for bad in ["yes", "2", "", "1\t2", "1\t", "1\t1\t1"] {
+            assert!(says(bad).is_none(), "{bad:?}");
+        }
         assert!(event(&line.replace(&creature, "pip")).is_none());
         assert!(event(&line.replace("\t1\tClaude", "\tyes\tClaude")).is_none());
         let Some(Event::Controls(0, controls)) =
@@ -808,6 +1157,150 @@ mod tests {
         };
         assert!(choices.rows[0].tells && !choices.rows[0].chosen);
         assert!(row("0").is_some() && row("3").is_none() && row("").is_none());
+        // The list behind the project's name comes as a picker's rows do, and is none of the
+        // message's pickers: no control of theirs is ever it.
+        let Some(Event::Choices(4, place)) = event(
+            "choices\t4\tplace\t\t2\t\t0\tOpen folder\tIn Explorer\t\t0\t\t1\tOpen in Cursor\t\t\t0\n",
+        ) else {
+            panic!()
+        };
+        assert_eq!(place.picker, PLACE);
+        assert_eq!(place.rows[1].name, "Open in Cursor");
+        assert!(PLACE >= PICKERS.len());
+        assert!(event("controls\t1\t1\tplace\tgarden-site\t\t1\n").is_none());
+    }
+
+    #[test]
+    fn what_leaves_the_window_is_told_whole_or_not_at_all() {
+        let said =
+            "Opened src/a.ts at line 3 in Cursor.\tCursor did not start. Nothing was opened.";
+        let out = |fields: &str| event(&format!("out\t4\t{fields}\t{said}\n"));
+        let Some(Event::Out(4, editor)) =
+            out("editor\tC:\\Programs\\cursor\\Cursor.exe\tC:\\work\\garden\\src\\a.ts\t3")
+        else {
+            panic!()
+        };
+        assert_eq!(
+            editor.leave,
+            Leave::Editor {
+                exe: r"C:\Programs\cursor\Cursor.exe".into(),
+                path: r"C:\work\garden\src\a.ts".into(),
+                line: 3,
+            }
+        );
+        assert_eq!(editor.done, "Opened src/a.ts at line 3 in Cursor.");
+        assert_eq!(editor.failed, "Cursor did not start. Nothing was opened.");
+        let leaves = |fields: &str| {
+            out(fields).map(|event| match event {
+                Event::Out(4, out) => out.leave,
+                _ => panic!(),
+            })
+        };
+        assert_eq!(
+            leaves("folder\t\tC:\\work\\garden\t0"),
+            Some(Leave::Folder(r"C:\work\garden".into()))
+        );
+        assert_eq!(
+            leaves("select\t\tC:\\work\\garden\\a.ts\t0"),
+            Some(Leave::Select(r"C:\work\garden\a.ts".into()))
+        );
+        assert_eq!(
+            leaves("link\t\thttps://example.org/a%20b\t0"),
+            Some(Leave::Link("https://example.org/a%20b".into()))
+        );
+        // Only an editor has a program and a line; nothing else is a kind; and each says what
+        // to tell him both ways.
+        for bad in [
+            "editor\t\tC:\\work\\a.ts\t3",
+            "folder\tC:\\x\\Cursor.exe\tC:\\work\t0",
+            "folder\t\tC:\\work\t2",
+            "link\t\thttps://example.org/\t1",
+            "select\t\t\t0",
+            "run\t\tC:\\work\\a.cmd\t0",
+            "editor\tC:\\x\\Cursor.exe\tC:\\work\\a.ts\t-1",
+            "editor\tC:\\x\\Cursor.exe\tC:\\work\\a.ts\t10000000",
+        ] {
+            assert!(out(bad).is_none(), "{bad}");
+        }
+        assert!(event("out\t4\tfolder\t\tC:\\work\t0\tOpened.\n").is_none());
+        assert!(event("out\t4\tfolder\t\tC:\\work\t0\tOpened.\t\n").is_none());
+        assert!(event("out\t4\tfolder\t\tC:\\work\t0\tOpened.\tNo.\tmore\n").is_none());
+        // Before a job is open there is nothing of one to leave.
+        assert!(event("out\t0\tfolder\t\tC:\\work\t0\tOpened.\tNo.\n").is_none());
+    }
+
+    #[test]
+    fn what_an_at_may_name_comes_as_rows_inside_the_jobs_folder_or_as_a_line_that_says_why_none() {
+        assert!(matches!(event("at\t0\t1\n"), Some(Event::At(0, true))));
+        assert!(matches!(event("at\t7\t0\n"), Some(Event::At(7, false))));
+        assert!(event("at\t7\t2\n").is_none() && event("at\t7\n").is_none());
+        let Some(Event::AtRows(4, found)) = event(
+            "at-rows\t4\t\tMore files than are listed here.\t2\tparts\tsrc\t1\tREADME.md\t\t0\n",
+        ) else {
+            panic!()
+        };
+        assert_eq!(
+            found.rows,
+            [
+                AtRow {
+                    name: "parts".into(),
+                    folder: "src".into(),
+                    dir: true
+                },
+                AtRow {
+                    name: "README.md".into(),
+                    folder: String::new(),
+                    dir: false
+                },
+            ]
+        );
+        assert_eq!(found.more, "More files than are listed here.");
+        // At home too, under the turn before any job.
+        assert!(matches!(
+            event("at-rows\t0\tNo file matches.\t\t0\n"),
+            Some(Event::AtRows(0, found)) if found.rows.is_empty() && found.empty == "No file matches."
+        ));
+        for bad in [
+            // Rows and a line that says there are none, or neither.
+            "at-rows\t4\tNo file matches.\t\t1\ta.ts\t\t0\n",
+            "at-rows\t4\t\t\t0\n",
+            // More rows than it says, or fewer; a row cut short.
+            "at-rows\t4\t\t\t1\ta.ts\t\t0\tb.ts\t\t0\n",
+            "at-rows\t4\t\t\t2\ta.ts\t\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\t\n",
+            "at-rows\t4\t\t\t17\n",
+            // A name that is a path, and paths that lead out of the job's folder.
+            "at-rows\t4\t\t\t1\tsrc/a.ts\t\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\t../beside\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\tsrc/../..\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\t/etc\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\tC:/work\t0\n",
+            "at-rows\t4\t\t\t1\ta.ts\tsrc\\parts\t0\n",
+            "at-rows\t4\t\t\t1\t..\t\t1\n",
+            "at-rows\t4\t\t\t1\t\t\t0\n",
+        ] {
+            assert!(event(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_names_that_are_files_come_counted_and_each_says_something() {
+        let Some(Event::Names(4, names)) = event("names\t4\t2\tREADME.md\tsrc/my notes.md\n")
+        else {
+            panic!()
+        };
+        assert_eq!(names, ["README.md", "src/my notes.md"]);
+        assert!(matches!(event("names\t4\t0\n"), Some(Event::Names(4, names)) if names.is_empty()));
+        for bad in [
+            "names\t4\t2\tREADME.md\n",
+            "names\t4\t1\tREADME.md\tmore\n",
+            "names\t4\t1\t \n",
+            "names\t4\t401\n",
+            "names\t0\t1\tREADME.md\n",
+            "names\t4\n",
+        ] {
+            assert!(event(bad).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

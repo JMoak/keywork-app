@@ -1,4 +1,5 @@
 mod access;
+mod at;
 mod cards;
 mod chat;
 mod check;
@@ -10,6 +11,7 @@ mod frame;
 mod gate;
 mod motion;
 mod notice;
+mod out;
 mod paint;
 mod panel;
 mod picker;
@@ -211,10 +213,20 @@ const PLAN_CARD: i32 = 216;
 /// The pictures attached to the message box, and the press that adds one.
 const PICTURES: i32 = 217;
 const ADD: i32 = 218;
-const LAST_CONTROL: i32 = ADD;
+/// The other way to send, beside Send while the open job works.
+const LATER: i32 = 219;
+/// Where the open job is, in its head: its project and branch, and behind them the menu that
+/// opens its folder outside the window.
+const PLACE: i32 = 220;
+/// Opens the chosen changed file in his editor.
+const OPEN: i32 = 221;
+const LAST_CONTROL: i32 = OPEN;
 /// Not controls: he pasted more than text into the message box; and, in a sample only, the
 /// next of the sample's own pictures is attached, so stills can be made without a clipboard.
 const PASTED: i32 = 0x3a0;
+/// Not a control either: the caret may have moved in the message box, by a key or the pointer,
+/// so the list of the files an `@` names looks again at where it stands.
+const AT_CARET: i32 = 0x3a2;
 const ATTACH_SAMPLE: i32 = 0x3a1;
 const LB_GETTOPINDEX: u32 = 0x18e;
 const LB_SETTOPINDEX: u32 = 0x197;
@@ -247,6 +259,9 @@ fn button(id: i32) -> bool {
             | REPLY
             | PICTURES
             | ADD
+            | LATER
+            | PLACE
+            | OPEN
             | PANE_JOBS..=PANE_SIDE
             | GATE_ANSWER..=LAST_GATE_ANSWER
     ) || camera::CONTROLS.contains(&id)
@@ -377,6 +392,7 @@ impl Template {
         t.press(PANE_TALK, "Conversation", true);
         t.press(PANE_SIDE, "Changes", true);
         t.drawn(HEAD, "");
+        t.press(PLACE, "", true);
         t.press(CHANGES, "Changes", true);
         chat::add_controls(&mut t);
         for id in PICK..=LAST_PICK {
@@ -384,6 +400,7 @@ impl Template {
         }
         t.press(TAB_CHANGES, "Changes", true);
         t.press(TAB_LOG, "Log", true);
+        t.press(OPEN, "Open in your editor", true);
         t.press(PANEL_SHUT, "Close panel", true);
         t.rows(FILES, 0x10, false);
         t.rows(DIFF, 0x10, true);
@@ -970,6 +987,12 @@ struct App {
     sample: bool,
     /// The conversation has the keyboard: its ring and its key caps show.
     reads: bool,
+    /// What an `@` in the message box names, and its list.
+    at: at::At,
+    /// The one place anything outside the window is started from.
+    outside: out::Seam,
+    /// The reader was told where Windows' record says his editors are.
+    told_installed: bool,
 }
 
 pub fn run(
@@ -1026,6 +1049,11 @@ pub fn run(
         step: check::Step::default(),
         sample: folder.is_none() && !last,
         reads: false,
+        at: at::At::default(),
+        // A sample and the build's check start nothing outside the window, for as long as
+        // they run: they note what they would have started.
+        outside: out::Seam::new(check || (folder.is_none() && !last)),
+        told_installed: false,
     };
     app.refresh()?;
     if !check || app.sample {
@@ -1210,6 +1238,12 @@ impl Events {
             }
             if message.kind == 0x202 {
                 rail::released(app.window.0, &message);
+                // The pointer may have put the caret into the words after an `@`, or out.
+                if message.hwnd == app.window.child(chat::DRAFT) && app.names_files() {
+                    unsafe {
+                        PostMessageW(app.window.0, ACTION, AT_CARET as usize, 0);
+                    }
+                }
             }
             // A press in the conversation opens a step, copies a block or says where a link
             // leads; the control still has the message, for its own selecting.
@@ -1231,6 +1265,15 @@ impl Events {
                 0x201 | 0x204 | 0x20a | KEY_DOWN | ALT_KEY_DOWN => tips::hush(false),
                 0x200 => tips::hush(true),
                 _ => {}
+            }
+            // Where a link leads shows as soon as the pointer is on it, before any press.
+            if matches!(message.kind, 0x200 | 0x2a3)
+                && message.hwnd == app.window.child(chat::HISTORY)
+            {
+                // Not while he drags to select, nor once the pointer has left.
+                let over = message.kind == 0x200 && message.w & 1 == 0;
+                let point = [message.l as i16 as i32, (message.l >> 16) as i16 as i32];
+                app.talk_hover(over.then_some(point));
             }
             if message.kind == 0x201 || message.kind == KEY_DOWN && matches!(message.w, 9 | 0x75) {
                 room::took_keyboard();
@@ -1427,6 +1470,17 @@ impl App {
             }
             return Ok(true);
         }
+        // A key that moves the caret in the message box may take it into the words after an
+        // `@`, or out of them: the list of files follows once the box has moved it.
+        if focus == chat::DRAFT && matches!(key, 0x21..=0x28) && self.names_files() {
+            unsafe {
+                PostMessageW(self.window.0, ACTION, AT_CARET as usize, 0);
+            }
+        }
+        // Up in the empty message box takes back the latest of his words that wait.
+        if key == 0x26 && !ctrl && !shift && self.back_key(focus, repeat)? {
+            return Ok(true);
+        }
         // The conversation's own keys, while it has the keyboard.
         if focus == chat::HISTORY && !ctrl && self.talk_key(key, repeat)? {
             return Ok(true);
@@ -1533,6 +1587,12 @@ impl App {
             return Ok(true);
         }
         match key {
+            // Alt+Enter sends the other way while the open job works.
+            0x0d => {
+                if !repeat && !self.other_way_key(self.focused())? {
+                    return Ok(false);
+                }
+            }
             0x26 | 0x28 => self.size_town(if key == 0x28 { 1 } else { -1 })?,
             0x24 => self.usual_town()?,
             0x25 | 0x27 if self.side.open.is_some() => {
@@ -1611,6 +1671,8 @@ impl App {
             PICK..=LAST_PICK if self.home && gate::answers().is_some() => {}
             PICK..=LAST_PICK => self.open_picker((id - PICK) as usize)?,
             WORKSPACE => self.reader.send("folder")?,
+            PLACE => self.open_place()?,
+            OPEN => self.open_change()?,
             GAUGE => self.step_plan(),
             chat::STOP => self.stop()?,
             _ => {}
@@ -1626,8 +1688,9 @@ impl App {
             POP_FIND if code == 0x300 => self.type_to_find()?,
             chat::DRAFT if code == 0x300 => self.words_changed(id)?,
             PASTED => self.pasted()?,
+            AT_CARET => self.at_follow()?,
             ATTACH_SAMPLE if self.sample => self.attach_sample()?,
-            ADD => self.add_pictures()?,
+            ADD => self.press_add()?,
             PICTURES => self.strip_pressed()?,
             REFRESH => self.refresh()?,
             GATE_NAME => {
@@ -1642,7 +1705,7 @@ impl App {
             GAUGE..=LAST_GAUGE => self.press_plan((id - GAUGE) as usize, false),
             TAB_LOG => self.open_panel(panel::Tab::Log)?,
             PANE_SIDE => self.show_pane(room::Pane::Side)?,
-            NEW..=PANE_SIDE | HOME_MARK if id != REPLY => self.act(id)?,
+            NEW..=PANE_SIDE | HOME_MARK | PLACE | OPEN if id != REPLY => self.act(id)?,
             2 => self.escape(self.focused())?,
             town::FIRST..=town::AFTER | camera::FLAT..=camera::VIEW => self.town_press(id)?,
             _ => self.chat_command(id)?,
@@ -1723,8 +1786,10 @@ impl App {
                     return Ok(());
                 }
             }
-            // A new reader knows nothing of the turns of the one before it.
+            // A new reader knows nothing of the turns of the one before it, nor of where
+            // Windows says his editors are.
             self.chat.forget();
+            self.told_installed = false;
             self.home = true;
         }
         self.close_picker();
@@ -1873,6 +1938,8 @@ const WORKSPACE: i32 = 111;
 fn shortcut(key: usize, shift: bool) -> Option<i32> {
     Some(match (key, shift) {
         (0x41, true) => PICK + 4,
+        (0x44, true) => OPEN,
+        (0x4f, true) => PLACE,
         (_, true) => return None,
         (0x31, _) => SKY,
         (0x32, _) => LIST,

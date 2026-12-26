@@ -8,7 +8,7 @@ import type { Choice } from "./picks.ts";
 import type { Offer } from "./programs.ts";
 import type { Question } from "./questions.ts";
 import { bookingFormJob } from "./sample-long.ts";
-import { sampleMark } from "./sample-pictures.ts";
+import { sampleMark, samplePictures } from "./sample-pictures.ts";
 import type { ChatLine } from "./talk.ts";
 
 /** Something said, and when, for his own words. */
@@ -27,6 +27,14 @@ export interface SampleJob {
   readonly files?: readonly ChangedFile[];
   /** The model that does it, by its id among the sample's; the usual one where none is said. */
   readonly agent?: string;
+  /** Words of his that wait until it is done with what it is at, in their order. */
+  readonly waiting?: readonly Waits[];
+}
+
+/** Words that wait, and the pictures that went with them. */
+export interface Waits {
+  readonly text: string;
+  readonly pictures?: readonly { path: string; width: number; height: number }[];
 }
 
 const minute = 60_000;
@@ -73,7 +81,10 @@ export function quietJobs(now: number): SampleJob[] {
           "The invitation says when the garden opens but not when the talk starts. Put both on the card, in the reader's own time zone.",
         ),
         reply(
-          "Both times live in `src/times.ts`, so I will format them there and show them together under the date. The card already has room for a second line.",
+          // A file with its line, a page on the web and a file named plainly: each is a press
+          // that leaves the window. `event.opens` and `localhost:3000` are written the same ways
+          // and are no files.
+          "Both times live in `src/times.ts:2`, so I will format them there, the way [the page on time zones](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat) has it, and show them together under the date in `src/invitation.tsx`, from `event.opens` and the talk's own start. The card already has room for a second line; it is up on `localhost:3000`.",
         ),
         did("read", "src/invitation.tsx", 210, { output: invitationSource.slice(0, 48) }),
         did("read", "src/times.ts", 90, { output: times(false).split("\n") }),
@@ -171,6 +182,8 @@ export function quietJobs(now: number): SampleJob[] {
         did("read", "src/calendar.ts", 110),
         { tool: "bash", subject: "bun test hours", state: "doing", since: now - 21_000 },
       ],
+      // He wrote again while it worked: his words wait, in sight, until it is done with this.
+      waiting: [{ text: "Keep Saturday's hours as they are." }],
     },
     {
       id: "sample-dates",
@@ -452,6 +465,31 @@ const busyStates: readonly JobState[] = [
 const longJob = 16;
 
 /**
+ * Which of the busy day's jobs he wrote to twice while it worked, and what waits there: words
+ * alone, and words with a picture.
+ */
+const waitingJob = 1;
+
+/**
+ * Which of the busy day's jobs no agent program works: the engine works it itself, on the small
+ * model of this computer. It is at work, and words sent to it while it works only ever wait.
+ */
+const engineJob = 6;
+const busyWaiting: readonly Waits[] = [
+  { text: "Count the places for the evening walk too." },
+  {
+    text: "And mark the plots that are full, as on this sketch.",
+    pictures: [
+      {
+        path: `${sampleMark}sketch`,
+        width: samplePictures.sketch.width,
+        height: samplePictures.sketch.height,
+      },
+    ],
+  },
+];
+
+/**
  * A busy day: sixteen creatures and thirty-six jobs in six projects, and three more that wait
  * with a request each (`busyAsks`). One of the thirty-six is a long run with all that a real one
  * has, and it is the newest delivery of the day.
@@ -520,6 +558,8 @@ function dayJobs(now: number, names: readonly string[]): SampleJob[] {
       at,
       branch: "",
       parts: words,
+      ...(i === waitingJob ? { waiting: busyWaiting } : {}),
+      ...(i === engineJob ? { agent: "local" } : {}),
     };
   });
 }

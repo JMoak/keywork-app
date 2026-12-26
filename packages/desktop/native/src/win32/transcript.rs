@@ -7,7 +7,7 @@ use paint::{Canvas, Color, kit};
 use std::cell::RefCell;
 
 mod prose {
-    use crate::conversation::{ChatLine, Picture, Role, Tone, Transcript};
+    use crate::conversation::{ChatLine, Picture, Role, Tone, Transcript, Way};
 
     /// A line of the page: its words, how it stands, and the runs of them that are not plain.
     #[derive(Clone, PartialEq, Debug, Default)]
@@ -35,6 +35,9 @@ mod prose {
         /// A row of a message's pictures: each with where it begins and how wide it is, in
         /// logical pixels from the row's left.
         pub pictures: Vec<(Picture, i32, i32)>,
+        /// Beside his name over words that wait: the run that takes them back when it is
+        /// pressed, and the number the reader knows them by.
+        pub back: Option<(Range, u32)>,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -100,6 +103,8 @@ mod prose {
         /// The running line, and a message on its way.
         Lit,
         Sending,
+        /// Words that do something when they are pressed, where no button stands.
+        Press,
     }
     /// From one character of a line to another, in UTF-16 units.
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -146,11 +151,13 @@ mod prose {
             };
             self.run(text, style);
         }
-        /// Code keeps the look of the words it stands in, and is marked as a file where it
-        /// names one with a line: `src/form.tsx:42`.
+        /// Code keeps the look of the words it stands in, and is marked as a file where the
+        /// reader found what it names in the job's own folder: `src/form.tsx`, or with its
+        /// line, `src/form.tsx:42`. The window never takes words for a file by their shape:
+        /// `localhost:3000` is written like one.
         fn code(&mut self, text: &str, look: Look) {
             let style = match look {
-                _ if file_reference(text) => Style::File,
+                _ if is_there(text) => Style::File,
                 Look { bold: true, .. } => Style::BoldCode,
                 Look { italic: true, .. } => Style::ItalicCode,
                 _ => Style::Code,
@@ -170,25 +177,29 @@ mod prose {
             self.links.push((range, target.to_owned()));
         }
     }
+    thread_local! {
+        /// The words in backticks that name a file or a folder of the open job's own folder,
+        /// as the reader found them there.
+        static THERE: std::cell::RefCell<std::collections::HashSet<String>> =
+            std::cell::RefCell::default();
+    }
+    /// Takes the names the reader found. True where they are others than before.
+    pub(super) fn names_there(names: Vec<String>) -> bool {
+        let names: std::collections::HashSet<String> = names.into_iter().collect();
+        THERE.with_borrow_mut(|there| {
+            let changed = *there != names;
+            *there = names;
+            changed
+        })
+    }
+    fn is_there(text: &str) -> bool {
+        THERE.with_borrow(|there| there.contains(text))
+    }
     /// Whether a link leads to the web; anything else is taken for a file of the work.
     pub(super) fn web(target: &str) -> bool {
         ["http://", "https://", "mailto:"]
             .iter()
             .any(|scheme| target.starts_with(scheme))
-    }
-    /// A file with a line: a path with a dot in its name, a colon, and a number.
-    fn file_reference(text: &str) -> bool {
-        let Some((path, line)) = text.rsplit_once(':') else {
-            return false;
-        };
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        !line.is_empty()
-            && line.len() <= 6
-            && line.bytes().all(|b| b.is_ascii_digit())
-            && !path.contains(char::is_whitespace)
-            && name.contains('.')
-            && !name.starts_with('.')
-            && !path.contains("//")
     }
     /// `[words](where)` at the start of `text`: the words, where they lead, and what follows.
     fn link_at(text: &str) -> Option<(&str, &str, &str)> {
@@ -336,8 +347,11 @@ mod prose {
     const BETWEEN: usize = 3;
     /// Round his words inside their box: above and below, in logical pixels.
     pub(super) const HIS: i32 = 7;
-    /// What stands beside his name while his words wait for the turn at hand to end.
-    pub(super) const WAITS: &str = "waits for this turn to end";
+    /// What stands beside his name while his words wait for the creature to be done with what
+    /// it is at; and the press beside that, which takes them back.
+    #[cfg(test)]
+    pub(super) const WAITS: &str = Way::Later.held();
+    pub(super) const TAKE_BACK: &str = "Take back";
 
     /// The whole of a request: its own words, and what it quotes in the work's face beside a rule.
     /// A bar begins each quoted line, so nothing quoted can pass for the request's own words.
@@ -371,12 +385,13 @@ mod prose {
 
     /// The conversation's lines. `columns` is how many characters of the work face fit a line, so
     /// what the creature did keeps to one and a table to its width; `sending` his message on
-    /// its way, and `waiting` those the engine holds until the turn at hand is over.
+    /// its way, and `taken` those the engine has taken that the conversation does not tell of
+    /// yet, each with the way it was sent.
     pub(super) fn page(
         body: &Transcript,
         columns: usize,
         sending: Option<&str>,
-        waiting: &[String],
+        taken: &[(String, Way)],
     ) -> Vec<Line> {
         let mut page: Vec<Line> = Vec::new();
         let mut count = Count::default();
@@ -446,27 +461,57 @@ mod prose {
                     }
                     deeds = false;
                 }
+                // Words of his that the engine holds: in grey in their own box, with what
+                // becomes of them beside his name and, where they can be, the press that
+                // takes them back.
+                Role::Waiting => {
+                    let mut by = Line::new(Stand::By, above(TURN + low));
+                    by.styled("You", Style::You);
+                    tail(&mut by, line);
+                    if let Some(number) = line.step {
+                        by.push("  ");
+                        let start = units(&by.text);
+                        by.styled(TAKE_BACK, Style::Press);
+                        let end = units(&by.text);
+                        by.back = Some((Range { start, end }, number));
+                    }
+                    page.push(by);
+                    let from = page.len();
+                    words(&mut page, &line.text, false, 0, columns, &mut count);
+                    grey(&mut page[from..]);
+                    if !line.pictures.is_empty() {
+                        picture_rows(&mut page, &line.pictures, columns, count.his);
+                    }
+                    speaker = None;
+                    deeds = false;
+                }
             }
         }
-        // His words that are not in the conversation yet stand at its foot, in grey: those that
-        // wait for the turn at hand say so beside his name, the one on its way says nothing.
-        let later = waiting.iter().map(|text| (text.as_str(), true));
-        for (text, waits) in later.chain(sending.map(|text| (text, false))) {
+        // His words that are not in the conversation yet stand at its foot, in grey: those the
+        // engine has taken say beside his name what becomes of them, as the reader will say
+        // it once it tells of them; the one on its way says nothing.
+        let held = taken.iter().map(|(text, way)| (text.as_str(), Some(*way)));
+        for (text, way) in held.chain(sending.map(|text| (text, None))) {
             let mut by = Line::new(Stand::By, if page.is_empty() { 0 } else { TURN });
             by.styled("You", Style::You);
-            if waits {
+            if let Some(way) = way {
                 by.push(" ");
-                by.styled(WAITS, Style::Quiet);
+                by.styled(way.held(), Style::Quiet);
             }
             page.push(by);
             let from = page.len();
             words(&mut page, text, false, 0, columns, &mut count);
-            for line in &mut page[from..] {
-                let end = units(&line.text);
-                line.spans = vec![(Range { start: 0, end }, Style::Sending)];
-            }
+            grey(&mut page[from..]);
         }
         page
+    }
+
+    /// Words of his that are not said yet are grey, whole.
+    fn grey(lines: &mut [Line]) {
+        for line in lines {
+            let end = units(&line.text);
+            line.spans = vec![(Range { start: 0, end }, Style::Sending)];
+        }
     }
 
     fn tail(line: &mut Line, from: &ChatLine) {
@@ -1318,9 +1363,29 @@ mod prose {
 
         #[test]
         fn a_link_reads_as_one_and_a_file_with_a_line_is_marked_as_a_file() {
-            let rows = said(
-                "See [the API's page](https://example.org/docs/api#slots) and [src/booking/form.tsx:18](src/booking/form.tsx#L18), or `docs/booking-api.md:15`; not `a:b`, [x], or `12:30`.",
+            let words = "See [the API's page](https://example.org/docs/api#slots) and [src/booking/form.tsx:18](src/booking/form.tsx#L18), or `docs/booking-api.md:15`; not `a:b`, [x], or `12:30`.";
+            // A file with its line in backticks is one only by the reader's word. Until it has
+            // found it, and for what is only written like one, the words are code and no press;
+            // a link someone made is a link all the same.
+            let unknown = said(&format!(
+                "{words} Nor `localhost:3000` or `127.0.0.1:8080`."
+            ));
+            let styles: Vec<Style> = looks(&unknown[0]).into_iter().map(|(_, s)| s).collect();
+            assert_eq!(
+                styles,
+                [
+                    Style::Link,
+                    Style::File,
+                    Style::Code,
+                    Style::Code,
+                    Style::Code,
+                    Style::Code,
+                    Style::Code
+                ]
             );
+            assert_eq!(unknown[0].links.len(), 2);
+            assert!(super::names_there(vec!["docs/booking-api.md:15".into()]));
+            let rows = said(words);
             let row = &rows[0];
             assert_eq!(
                 row.text,
@@ -1395,7 +1460,7 @@ mod prose {
                     line(Role::Doing, "Running bun test"),
                 ],
             };
-            let waiting = ["And sort the list".to_owned()];
+            let waiting = [("And sort the list".to_owned(), Way::Later)];
             let page = page(&body, 80, None, &waiting);
             // Under everything the conversation has, his name with what it waits for, and his
             // words in grey in their own box.
@@ -1423,7 +1488,7 @@ mod prose {
             assert_eq!(
                 texts,
                 [
-                    "You waits for this turn to end",
+                    "You waits until this is done",
                     "And sort the list",
                     "You",
                     "On its way"
@@ -1433,6 +1498,107 @@ mod prose {
             assert_eq!(
                 super::page(&body, 80, None, &[]).last().unwrap().text,
                 "Running bun test"
+            );
+            // Words that went into the work say that, until the conversation tells of them.
+            let now = [("Use tabs".to_owned(), Way::Now)];
+            let went = super::page(&body, 80, None, &now);
+            assert_eq!(went[went.len() - 2].text, "You goes into the work now");
+            // Nothing he reads there is the engine's word for it.
+            for words in [Way::Now.held(), Way::Later.held(), TAKE_BACK] {
+                for engine in ["steer", "queue", "turn", "behavio", "prompt"] {
+                    assert!(!words.to_lowercase().contains(engine), "{words}");
+                }
+            }
+        }
+
+        #[test]
+        fn words_the_engine_holds_stand_under_the_running_line_with_the_press_that_takes_them_back()
+        {
+            let held = |text: &str, tail: &str, number: Option<u32>| ChatLine {
+                step: number,
+                tail: vec![(Tone::Quiet, tail.into())],
+                ..line(Role::Waiting, text)
+            };
+            let mut sketch = held("As in this\r\nsketch", "waits until this is done", Some(7));
+            sketch.tail.push((Tone::Quiet, "1 picture".into()));
+            sketch.pictures = vec![Picture {
+                file: "C:\\kept\\a.png".into(),
+                size: [640, 360],
+            }];
+            let body = Transcript {
+                name: "Pip".into(),
+                lines: vec![
+                    line(Role::User, "First"),
+                    line(Role::Doing, "Running bun test"),
+                    held("Use tabs", "goes into the work now", None),
+                    held("Sort the list", "waits until this is done", Some(3)),
+                    sketch,
+                ],
+            };
+            let page = page(&body, 80, None, &[]);
+            let texts: Vec<&str> = page.iter().map(|row| row.text.as_str()).collect();
+            assert_eq!(
+                texts[2..],
+                [
+                    "Running bun test",
+                    "You goes into the work now",
+                    "Use tabs",
+                    "You waits until this is done  Take back",
+                    "Sort the list",
+                    "You waits until this is done 1 picture  Take back",
+                    "As in this",
+                    "sketch",
+                    ""
+                ]
+            );
+            // Each stands as words of his do: his name, then his words in grey in a box of
+            // their own, and its pictures in that box.
+            assert_eq!(
+                looks(&page[5]),
+                [
+                    ("You".to_owned(), Style::You),
+                    ("waits until this is done".to_owned(), Style::Quiet),
+                    (TAKE_BACK.to_owned(), Style::Press)
+                ]
+            );
+            assert_eq!(
+                looks(&page[6]),
+                [("Sort the list".to_owned(), Style::Sending)]
+            );
+            let boxes: Vec<Group> = [4, 6, 8, 9, 10].map(|at| page[at].group).to_vec();
+            assert!(matches!(boxes[0], Group::His(_)) && boxes[0] != boxes[1]);
+            assert!(boxes[2] == boxes[3] && boxes[3] == boxes[4] && boxes[1] != boxes[2]);
+            assert_eq!(
+                (page[10].stand, page[10].pictures.len()),
+                (Stand::Pictures, 1)
+            );
+            // The press is the run of his name's line that says so, and carries the number the
+            // reader takes the words back by. Words on their way into the work have none.
+            let run = |line: &Line| {
+                let start = units(&line.text) - units(TAKE_BACK);
+                Range {
+                    start,
+                    end: units(&line.text),
+                }
+            };
+            assert_eq!(page[5].back, Some((run(&page[5]), 3)));
+            assert_eq!(page[7].back, Some((run(&page[7]), 7)));
+            assert!(page.iter().filter(|row| row.back.is_some()).count() == 2);
+            // What the window itself still holds of his stands under what the engine holds.
+            let taken = [("And this".to_owned(), Way::Later)];
+            let both = super::page(&body, 80, Some("On its way"), &taken);
+            let foot: Vec<&str> = both[both.len() - 4..]
+                .iter()
+                .map(|row| row.text.as_str())
+                .collect();
+            assert_eq!(
+                foot,
+                [
+                    "You waits until this is done",
+                    "And this",
+                    "You",
+                    "On its way"
+                ]
             );
         }
 
@@ -1610,6 +1776,13 @@ mod prose {
 }
 use prose::{Group, Line, Mark, Range, Stand, Style, units};
 
+/// The words in backticks that the reader found as files or folders of the open job's own
+/// folder: each is drawn as a file and is a press. True where they are others than before, and
+/// the conversation is to be drawn again.
+pub(super) fn names_there(names: Vec<String>) -> bool {
+    prose::names_there(names)
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
@@ -1710,8 +1883,13 @@ struct Page {
 enum Made {
     #[default]
     Plain,
-    /// The conversation, his message on its way, and those that wait for the turn at hand.
-    Talk(crate::conversation::Transcript, Option<String>, Vec<String>),
+    /// The conversation, his message on its way, and those the engine has taken that the
+    /// conversation does not tell of yet.
+    Talk(
+        crate::conversation::Transcript,
+        Option<String>,
+        Vec<(String, crate::conversation::Way)>,
+    ),
 }
 /// Where the reader stands in it: the first line in view, how far that line is cut, and whether
 /// the foot is in view and is followed.
@@ -1748,6 +1926,8 @@ pub(super) enum Press {
     Link(String),
     /// A picture of a message: the line its row is on, and its place in that row.
     Picture(usize, usize),
+    /// Words of his that wait are taken back, by the number the reader knows them by.
+    Back(u32),
 }
 /// One thing in the page that can be pressed: the line it is on, the run of that line where it
 /// is a link, and what a press does.
@@ -1783,6 +1963,13 @@ fn targets(lines: &[Line]) -> Vec<Target> {
                 line: at,
                 run: Some(*range),
                 press: Press::Link(to.clone()),
+            });
+        }
+        if let Some((range, number)) = line.back {
+            found.push(Target {
+                line: at,
+                run: Some(range),
+                press: Press::Back(number),
             });
         }
         for which in 0..line.pictures.len() {
@@ -1918,19 +2105,61 @@ fn area_of(child: Handle, page: &Page, target: &Target, dpi: i32) -> [i32; 4] {
             let (_, x, across) = &line.pictures[*which];
             [left + px(HIS_IN + x), top, px(*across), px(prose::THUMB)]
         }
-        (_, Some(run)) => {
-            let [x, y] = position(child, start + run.start);
-            let [end, _] = position(child, start + run.end);
-            let row = if y == position(child, start)[1] {
-                top
-            } else {
-                y
-            };
-            let wide = if end > x { end - x } else { right - x };
-            [x - px(2), row, wide + px(4), px(line_height(line.stand))]
-        }
+        (_, Some(run)) => run_areas(child, line, start, run, dpi)[0],
         _ => [left - px(4), top, right - left + px(8), foot - top],
     }
+}
+/// Every part of a target: a run of words that wraps has one on each line of the page it
+/// stands on, and anything else is one.
+fn areas_of(child: Handle, page: &Page, target: &Target, dpi: i32) -> Vec<[i32; 4]> {
+    match (&target.press, target.run) {
+        (Press::Copy(_) | Press::Picture(..), _) | (_, None) => {
+            vec![area_of(child, page, target, dpi)]
+        }
+        (_, Some(run)) => {
+            let (line, start) = (&page.lines[target.line], page.starts[target.line]);
+            run_areas(child, line, start, run, dpi)
+        }
+    }
+}
+/// Where a run of a line's words stands: from its first letter to its last, and where the
+/// column breaks it, on each line from its first letter there to the column's end or to its
+/// own last letter. There is always one.
+fn run_areas(child: Handle, line: &Line, start: i32, run: Range, dpi: i32) -> Vec<[i32; 4]> {
+    const EM_EXLINEFROMCHAR: u32 = 0x436;
+    const EM_LINEINDEX: u32 = 0xbb;
+    let px = |n: i32| (n * dpi + 48) / 96;
+    let tall = px(line_height(line.stand));
+    let [top, _] = rows(child, line, start, dpi);
+    let [_, right] = column(child, dpi);
+    let first_row = position(child, start)[1];
+    // The line's first row stands lower by the space above it.
+    let row = |y: i32| if y == first_row { top } else { y };
+    let line_of =
+        |at: i32| unsafe { SendMessageW(child, EM_EXLINEFROMCHAR, 0, at as isize) } as i32;
+    let (from, to) = (start + run.start, start + run.end);
+    let [x, y] = position(child, from);
+    let [end, last_y] = position(child, to);
+    let (first, last) = (line_of(from), line_of((to - 1).max(from)));
+    if last <= first || last - first > 40 {
+        let wide = if end > x && last_y == y {
+            end - x
+        } else {
+            right - x
+        };
+        return vec![[x - px(2), row(y), wide + px(4), tall]];
+    }
+    let mut areas = vec![[x - px(2), row(y), right - x + px(4), tall]];
+    for n in first + 1..=last {
+        let begins = unsafe { SendMessageW(child, EM_LINEINDEX, n as usize, 0) } as i32;
+        let [left, y] = position(child, begins);
+        // Its last line ends with its last letter; one between goes to the column's end.
+        let stops = if n == last && last_y == y { end } else { right };
+        if stops > left {
+            areas.push([left - px(2), row(y), stops - left + px(4), tall]);
+        }
+    }
+    areas
 }
 /// What a press at this point of the control does, if anything.
 fn press_at(child: Handle, point: [i32; 2]) -> Option<Press> {
@@ -1952,17 +2181,15 @@ fn press_at(child: Handle, point: [i32; 2]) -> Option<Press> {
                 y > -4000 && y < view.bottom + 200
             })
             .find(|target| {
-                let area = area_of(child, page, target, dpi);
                 // A step is pressed on its words and its mark, not on the empty line beyond.
-                let area = match target.press {
-                    Press::Step(_) => {
-                        let (line, start) = (&page.lines[target.line], page.starts[target.line]);
-                        let end = position(child, start + units(&line.text))[0];
-                        [area[0], area[1], end - area[0] + 8 * dpi / 96, area[3]]
-                    }
-                    _ => area,
-                };
-                inside(area)
+                if let Press::Step(_) = target.press {
+                    let area = area_of(child, page, target, dpi);
+                    let (line, start) = (&page.lines[target.line], page.starts[target.line]);
+                    let end = position(child, start + units(&line.text))[0];
+                    return inside([area[0], area[1], end - area[0] + 8 * dpi / 96, area[3]]);
+                }
+                // Words that wrap are pressed on every line they stand on.
+                areas_of(child, page, target, dpi).into_iter().any(inside)
             })
             .map(|target| target.press)
     })
@@ -2140,6 +2367,30 @@ pub(super) fn ring_moves(w: Handle, forward: bool) {
     }
     unsafe { InvalidateRect(child, std::ptr::null(), 0) };
 }
+/// Where each link of the conversation leads, in reading order.
+pub(super) fn links() -> Vec<String> {
+    PAGE.with_borrow(|page| {
+        targets(&page.lines)
+            .into_iter()
+            .filter_map(|target| match target.press {
+                Press::Link(to) => Some(to),
+                _ => None,
+            })
+            .collect()
+    })
+}
+/// The ring stays on what it was on when the page is drawn again with other things to press
+/// before it: it is found again by what a press on it does.
+pub(super) fn ring_on(press: &Press) {
+    let at = PAGE.with_borrow(|page| {
+        targets(&page.lines)
+            .iter()
+            .position(|target| target.press == *press)
+    });
+    if at.is_some() {
+        RING.set(at);
+    }
+}
 /// What the ringed thing does when it is pressed by key.
 pub(super) fn ringed() -> Option<Press> {
     PAGE.with_borrow(|page| {
@@ -2314,9 +2565,11 @@ fn draw_groups(child: Handle, c: &Canvas, page: &Page, keys: bool) {
     }
     let all = targets(&page.lines);
     if let Some(target) = RING.get().and_then(|at| all.get(at)) {
-        let [x, y, wide, tall] = area_of(child, page, target, c.dpi);
-        if seen(y, y + tall) {
-            c.focus([x, y, wide, tall]);
+        // Words that wrap are ringed on every line they stand on.
+        for [x, y, wide, tall] in areas_of(child, page, target, c.dpi) {
+            if seen(y, y + tall) {
+                c.focus([x, y, wide, tall]);
+            }
         }
     }
 }
@@ -2346,10 +2599,10 @@ impl Window {
         &self,
         body: &crate::conversation::Transcript,
         sending: Option<&str>,
-        waiting: &[String],
+        taken: &[(String, crate::conversation::Way)],
         reset: bool,
     ) {
-        let made = Made::Talk(body.clone(), sending.map(str::to_owned), waiting.to_vec());
+        let made = Made::Talk(body.clone(), sending.map(str::to_owned), taken.to_vec());
         let position = if reset || sending.is_some() {
             Position::End
         } else {
@@ -2364,10 +2617,10 @@ impl Window {
     }
     fn render(&self, made: Made, position: Position) {
         let columns = columns(self.0);
-        let Made::Talk(body, sending, waiting) = &made else {
+        let Made::Talk(body, sending, taken) = &made else {
             return;
         };
-        let mut lines = prose::page(body, columns, sending.as_deref(), waiting);
+        let mut lines = prose::page(body, columns, sending.as_deref(), taken);
         // The pictures of his message on its way stand under it at once.
         let rides = RIDES.with_borrow(Vec::clone);
         if sending.is_some() && !rides.is_empty() {
@@ -2556,7 +2809,8 @@ fn foot(child: Handle) -> i32 {
             0
         };
         let y = position(child, end)[1];
-        y + ((line_height(line.stand) + above) * dpi + 48) / 96
+        // Words of his end in a box: the room under them is part of the page.
+        y + ((line_height(line.stand) + above + line.below) * dpi + 48) / 96
     })
 }
 /// How tall the whole text is in its present width.
@@ -3029,6 +3283,10 @@ fn format(child: Handle, stand: Stand, style: Option<Style>) {
         Some(Style::Removed) => ink = k.cut,
         Some(Style::Lit) => ink = k.glyph,
         Some(Style::Sending) => ink = k.label,
+        Some(Style::Press) => {
+            ink = k.label;
+            underline = true;
+        }
     }
     const WEIGHT: u32 = 0x0040_0000;
     let mut fmt = CharFormat {
@@ -3171,8 +3429,52 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_name_in_backticks_is_a_press_only_once_the_reader_found_it_there() {
+        use crate::conversation::Role;
+        let said = "It is in `src/times.ts`, read from `event.opens`, in a table:\n\n\
+                    | File | What |\n| --- | --- |\n| `README.md` | **`src/times.ts`** |";
+        let links = |lines: &[Line]| -> Vec<String> {
+            targets(lines)
+                .into_iter()
+                .filter_map(|target| match target.press {
+                    Press::Link(to) => Some(to),
+                    _ => None,
+                })
+                .collect()
+        };
+        let file_runs = |lines: &[Line]| {
+            lines
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .filter(|(_, style)| *style == Style::File)
+                .count()
+        };
+        // By their shape alone they are words of code, and nothing to press.
+        let plain = talk(vec![(Role::Assistant, said, None)]);
+        assert!(links(&plain).is_empty() && file_runs(&plain) == 0);
+        // Found in the job's folder, the name is a file wherever it stands, and leads to itself.
+        assert!(names_there(vec!["src/times.ts".into(), "README.md".into()]));
+        let found = talk(vec![(Role::Assistant, said, None)]);
+        assert_eq!(links(&found), ["src/times.ts", "README.md", "src/times.ts"]);
+        assert_eq!(file_runs(&found), 3);
+        // What is written the same way and is no file stays as it was, and so do his own words.
+        assert!(!links(&found).iter().any(|to| to == "event.opens"));
+        let his = talk(vec![(Role::User, "Open `src/times.ts`", None)]);
+        assert!(links(&his).is_empty());
+        // The same names told again are no change; none at all are, and take the look away.
+        assert!(!names_there(vec![
+            "README.md".into(),
+            "src/times.ts".into()
+        ]));
+        assert!(names_there(Vec::new()));
+        assert!(links(&talk(vec![(Role::Assistant, said, None)])).is_empty());
+    }
+
+    #[test]
     fn what_can_be_pressed_is_each_step_each_block_of_code_and_each_link_in_reading_order() {
         use crate::conversation::Role;
+        // The file with its line is one the reader found in the job's folder.
+        names_there(vec!["src/a.ts:3".into()]);
         let lines = talk(vec![
             (Role::User, "Do it", None),
             (Role::Did, "Read 6 files", Some(0)),
@@ -3220,6 +3522,25 @@ mod tests {
         assert_eq!(
             String::from_utf16_lossy(&text[run.start as usize..run.end as usize]),
             "the page"
+        );
+        // Words of his that wait are taken back by a press on the words that say so beside
+        // his name, and nowhere else on them; words on their way into the work by none.
+        let held = talk(vec![
+            (Role::Doing, "Running bun test", Some(4)),
+            (Role::Waiting, "Use tabs", None),
+            (Role::Waiting, "Sort the list", Some(3)),
+        ]);
+        let presses = targets(&held);
+        assert_eq!(
+            presses.iter().map(|t| t.press.clone()).collect::<Vec<_>>(),
+            [Press::Step(4), Press::Back(3)]
+        );
+        let back = &presses[1];
+        let text: Vec<u16> = held[back.line].text.encode_utf16().collect();
+        let run = back.run.unwrap();
+        assert_eq!(
+            String::from_utf16_lossy(&text[run.start as usize..run.end as usize]),
+            "Take back"
         );
     }
 

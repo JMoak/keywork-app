@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { expectedContract } from "../../../src/main/serve-process.ts";
 import { session } from "../../bridge.ts";
 import { openStead, type ReaderPlace, readerUserData } from "../../front-door.ts";
+import { editorsIn } from "../../out.ts";
 import { draftsFolderName, draftsIn } from "../../pictures.ts";
 import { keptFolderName, keptIn } from "../../pictures-kept.ts";
 
@@ -36,7 +37,20 @@ if (import.meta.main) {
   const kept = keptIn(join(data, keptFolderName));
   // A draft nobody sent for a week is nobody's any more.
   void drafts.sweep();
-  const connection = session(folder, send, stead?.attach, undefined, undefined, drafts, kept);
+  // What leaves the window. A home looks for his editors where this machine keeps its programs;
+  // the sample looks nowhere, and has made-up projects among the temporary files.
+  const outside =
+    opening.kind === "home" ? { finder: editorsIn(process.env) } : { work: join(data, "work") };
+  const connection = session(
+    folder,
+    send,
+    stead?.attach,
+    undefined,
+    undefined,
+    drafts,
+    kept,
+    outside,
+  );
   const input = createInterface({ input: process.stdin });
   input.on("line", connection.receive);
   input.once("close", () => {

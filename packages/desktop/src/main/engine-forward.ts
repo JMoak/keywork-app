@@ -46,6 +46,16 @@ export function olderEngineInTheWay(output: string): boolean {
   return refusal.success && refusedForAnOlderEngine.has(refusal.data.code);
 }
 
+const waits = z.object({ deferred: z.object({ version: z.string(), reason: z.string() }) });
+
+/**
+ * What a start that went well says about the engine: that a newer one on the same contract is
+ * stored and waits, while the older one runs on.
+ */
+export function newerEngineWaits(output: string): boolean {
+  return waits.safeParse(parsed(output)).success;
+}
+
 /** Changes nothing. Undefined when no older engine is in the way, or none that can say so. */
 export async function newerEngineReady(seams: ForwardSeams): Promise<NewerEngine | undefined> {
   const ran = await seams.run(seams.sidecar, forwardArgs(seams, true));
@@ -73,16 +83,21 @@ export function forwardCard(
     working.length === 0
       ? "Nothing is being worked on right now."
       : `Work is under way in ${inWords(working.map(folderName))}. It stops there, and you can ask for it again afterwards.`;
+  // On the same contract the engine that runs now serves this app too, so the update can wait.
+  const canWait = from.contract === to.contract;
   return {
     title: `${name}: engine update`,
     message: `Update the engine on ${machine}?`,
     detail: [
-      `This ${name} needs engine ${to.version}. Engine ${from.version} is on this computer now.`,
+      canWait
+        ? `Engine ${to.version} came with this ${name}. Engine ${from.version} is running now, and ${name} opens on it if you leave it.`
+        : `This ${name} needs engine ${to.version}. Engine ${from.version} is on this computer now.`,
       work,
       "Everything saved is copied first. If the new engine does not come up, the old one goes back to work with everything as it was.",
     ].join("\n\n"),
     install: "Update",
     decline: "Not now",
+    ...(canWait && { optional: true as const }),
   };
 }
 

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { FeedItem } from "@keywork-app/protocol";
+import { atRowsFrame, type Files, makeFiles } from "./at.ts";
 import { type Ahead, glideOf, type TownStage, townStage } from "./blocks.ts";
 import { type Desk, folderChoice } from "./desk.ts";
 import { createDoings } from "./doings.ts";
@@ -9,11 +10,25 @@ import { type Job, jobKey, jobsFrame, listsFrame, signsFrame, wantsHim } from ".
 import { liveDesk } from "./live.ts";
 import { makeNews } from "./news.ts";
 import {
+  type Finder,
+  fileOut,
+  linkPressed,
+  makeNames,
+  type Names,
+  namesFrame,
+  outFrame,
+  words as outWords,
+  placeRows,
+  placeTaken,
+  type Settled,
+} from "./out.ts";
+import {
   type Choice,
   choicesFrame,
   controlsFrame,
   isPicker,
   type Picker,
+  placePicker,
   plansFrame,
 } from "./picks.ts";
 import { type Drafts, noDrafts, picturePath } from "./pictures.ts";
@@ -23,7 +38,7 @@ import { looksAgain } from "./returning.ts";
 import { busySample, emptySample, requestSample } from "./sample.ts";
 import { writeSamplePictures } from "./sample-pictures.ts";
 import { clean, NotOpened, type Snapshot } from "./source.ts";
-import { draft, makeTalk, type TalkFacts, wordsBeside } from "./talk.ts";
+import { draft, makeTalk, repliesIn, type Talk, type TalkFacts, wordsBeside } from "./talk.ts";
 import { type Contact, townFrame } from "./town.ts";
 
 /** How often the words for a job's age are looked at again. */
@@ -40,6 +55,12 @@ export function session(
   drafts: Drafts = noDrafts,
   /** Where the reader keeps the pictures of sent ones; without it his words name them and show none. */
   kept: Kept = noKept,
+  /**
+   * What lets a job's files and folder leave the window: for a home what finds his editors, and
+   * for the sample the folder its made-up projects may be written in. Without either nothing
+   * leaves but a web link.
+   */
+  outside: { readonly finder?: Finder; readonly work?: string } = {},
 ) {
   let desk: Desk | undefined;
   let revision = 0;
@@ -53,9 +74,30 @@ export function session(
   const looks = looksAgain();
   const news = makeNews();
   let returning: ReturnType<typeof setTimeout> | undefined;
-  let open: { turn: number; job: Job; asked: boolean; facts?: TalkFacts } | undefined;
+  let open:
+    | {
+        turn: number;
+        job: Job;
+        asked: boolean;
+        facts?: TalkFacts;
+        talk?: Talk;
+        /** What finds the files its replies name plainly, where the job has a folder. */
+        names?: Names | undefined;
+      }
+    | undefined;
   // What was last offered in a picker, so a row he takes is the row he was shown.
   let offered: { turn: number; picker: Picker; rows: readonly Choice[] } | undefined;
+  // And what was last offered behind the project's name in the open job's head.
+  let places: { turn: number; rows: readonly Choice[] } | undefined;
+  /**
+   * The files of the place he writes for, gathered since he first typed `@` there, and what he
+   * has typed after it while its list shows. They are kept while he stays in that place and
+   * the open job's changes are the same.
+   */
+  let naming:
+    | { key: string; files: Files; asked?: { turn: string; typed: string } | undefined }
+    | undefined;
+  let namedRows = "";
   const last = new Map<string, string>();
   const doings = createDoings(() => {
     // What the open conversation is doing between feed changes wakes the town.
@@ -96,7 +138,46 @@ export function session(
   }
 
   function publishControls() {
-    if (desk) publish(controlsFrame(open?.turn ?? talk.turn(), desk.picks(open?.job, open?.facts)));
+    if (!desk) return;
+    const turn = open?.turn ?? talk.turn();
+    publish(controlsFrame(turn, desk.picks(open?.job, open?.facts)));
+    // Whether `@` names a file where he writes now: in a job of a project, or at home with a
+    // project chosen for the next one.
+    publish(["at", turn, desk.files?.(open?.job) ? 1 : 0].join("\t"));
+  }
+
+  /** The files there were to name are forgotten: they are gathered anew when he next asks. */
+  function forgetFiles() {
+    naming?.files.dispose();
+    naming = undefined;
+  }
+
+  /** Tells the window what matches what he typed after the `@`, when that is other than before. */
+  function tellFiles() {
+    const asked = naming?.asked;
+    if (disposed || !naming || !asked || asked.turn !== String(talk.turn())) return;
+    const line = atRowsFrame(asked.turn, naming.files.find(asked.typed));
+    if (line !== namedRows) emit(line);
+    namedRows = line;
+  }
+
+  /** He typed after an `@`: what matches is told now, and again as more of it is gathered. */
+  function findFiles(turn: string | undefined, hex: string | undefined) {
+    const typed = hex === "-" ? "" : draft(hex);
+    if (!desk || turn !== String(talk.turn()) || typed === undefined || typed.length > 400) return;
+    const source = desk.files?.(open?.job);
+    if (!source) return forgetFiles();
+    if (naming?.key !== source.key) {
+      forgetFiles();
+      const files = makeFiles(source);
+      naming = { key: source.key, files };
+      files.onMore(() => {
+        if (naming?.files === files) tellFiles();
+      });
+    }
+    naming.asked = { turn, typed };
+    namedRows = "";
+    tellFiles();
   }
 
   function publishJob() {
@@ -117,6 +198,10 @@ export function session(
         clean(words.model, 120),
         job.creature,
         clean(job.short, 130),
+        // Whether an agent program works it: only then may his words go into its work.
+        words.program ? 1 : 0,
+        // Whether it has a folder of its own that he can open from its head.
+        desk.outside?.(job).has ? 1 : 0,
       ].join("\t"),
     );
   }
@@ -138,6 +223,7 @@ export function session(
 
   /** The job cannot be shown: the window goes home and says why. */
   function away(turn: number, words: string) {
+    open?.names?.dispose();
     open = undefined;
     emit(["home", turn].join("\t"));
     emit(["notice", turn, words].join("\t"));
@@ -146,7 +232,42 @@ export function session(
 
   function leaveJob() {
     if (open) seen.set(open.job.id, Date.now());
+    open?.names?.dispose();
+    if (open) forgetFiles();
     open = undefined;
+  }
+
+  /**
+   * What looks for the files a job's replies name plainly, in the job's own folder: it hears the
+   * conversation's lines as they go to the window. A name is looked for once when it is first
+   * said, and all of them again when a reply has ended and when the job's changes are others
+   * than before.
+   */
+  function namesOf(entered: NonNullable<typeof open>) {
+    const outside = desk?.outside?.(entered.job);
+    if (!outside?.has) return undefined;
+    const names = makeNames(
+      () => outside.folder(),
+      (there) => {
+        if (!disposed && open === entered) emit(namesFrame(entered.turn, there));
+      },
+    );
+    let changes = "";
+    return {
+      names,
+      hear(line: string) {
+        const kind = line.slice(0, line.indexOf("\t"));
+        // The line is kept as it is, and read for its replies only when it is looked at.
+        if (kind === "chat") names.heard(() => repliesIn(line));
+        else if (kind === "replied") names.look();
+        else if (kind === "changes") {
+          // The list is told again with every reading; only another list is a change.
+          const [, , , ...list] = line.split("\t");
+          if (list.join("\t") !== changes) names.look();
+          changes = list.join("\t");
+        }
+      },
+    };
   }
 
   /** Opens a job's conversation under a turn of the window's. */
@@ -157,24 +278,41 @@ export function session(
     const entered: NonNullable<typeof open> = { turn, job, asked };
     open = entered;
     offered = undefined;
+    places = undefined;
     // The window hears of the job and its pickers before the first line of its conversation.
     publishJob();
     publishControls();
+    const named = namesOf(entered);
+    entered.names = named?.names;
+    // Another place has other files to name.
+    forgetFiles();
+    let changes: string | undefined;
     try {
       const conversation = desk.open(
         job,
         turn,
         (line) => {
-          if (!disposed && open === entered) emit(line);
+          if (disposed || open !== entered) return;
+          emit(line);
+          named?.hear(line);
+          // Once the job's changes are others than they were, so may its files be.
+          if (line.startsWith("changes\t")) {
+            const [, , , ...list] = line.split("\t");
+            if (changes !== undefined && list.join("\t") !== changes) forgetFiles();
+            changes = list.join("\t");
+          }
         },
         doings,
         (facts) => {
           if (disposed || open !== entered) return;
+          // Work that is over, however it ended, may have left files that its words name.
+          if (entered.facts?.running && !facts.running) entered.names?.look();
           entered.facts = facts;
           publishJob();
           publishControls();
         },
       );
+      entered.talk = conversation;
       publishJobs();
       publishSigns();
       return conversation;
@@ -259,6 +397,7 @@ export function session(
     stage = undefined;
     desk = undefined;
     offered = undefined;
+    forgetFiles();
     last.clear();
   }
 
@@ -344,8 +483,8 @@ export function session(
     if (bare) emptyStreet();
     try {
       const next = attach
-        ? liveDesk(await attach(folder, gatesBefore), drafts, kept)
-        : sampleDesk(practice, drafts, kept);
+        ? liveDesk(await attach(folder, gatesBefore), drafts, kept, outside.finder)
+        : sampleDesk(practice, drafts, kept, outside.work);
       if (disposed || request !== revision) return;
       if (attach) await next.people(true).catch(() => []);
       if (disposed || request !== revision) return;
@@ -404,9 +543,67 @@ export function session(
     if (seated) talk.opened(next, seated);
   }
 
+  /** Tells the window what to start for the job that was open then, or says why nothing is. */
+  function leave(at: NonNullable<typeof open>, settled: Settled) {
+    if (disposed || open !== at) return;
+    if (typeof settled === "string") emit(["notice", at.turn, clean(settled, 400)].join("\t"));
+    else emit(outFrame(at.turn, settled));
+  }
+
+  /** The open job, where the window's act was made in its turn. */
+  function openAt(turn: string | undefined) {
+    return desk && open && turn === String(open.turn) && turn === String(talk.turn())
+      ? { at: open, outside: desk.outside?.(open.job) }
+      : undefined;
+  }
+
+  /** A link in the conversation was pressed: a web link, or a file the creature named. */
+  async function linkOut(turn: string | undefined, hex: string | undefined) {
+    const here = openAt(turn);
+    const target = draft(hex);
+    if (!here || target === undefined || target.length > 4_000) return;
+    const settled = await linkPressed(target, here.outside).catch(() => outWords.notAFile);
+    leave(here.at, settled);
+  }
+
+  /** A changed file was opened from the side panel, by its place in the list he was shown. */
+  async function changeOut(turn: string | undefined, revision: string, index: string) {
+    const here = openAt(turn);
+    if (!here || !/^\d{1,15}$/.test(revision) || !/^(0|[1-9]\d{0,4})$/.test(index)) return;
+    const file = here.at.talk?.changed?.(Number(revision), Number(index));
+    if (!file) return leave(here.at, outWords.changed);
+    const missing = file.waits ? outWords.notYet : outWords.gone;
+    const settled = await fileOut(file.path, file.line, here.outside, missing).catch(
+      () => outWords.notAFile,
+    );
+    leave(here.at, settled);
+  }
+
+  /** The menu behind the project's name: its rows, and then the one he took. */
+  async function place(turn: string, act: string | undefined, value: string) {
+    const here = openAt(turn);
+    if (!here) return;
+    if (act === "open") {
+      const rows = await placeRows(here.outside).catch(() => []);
+      if (disposed || open !== here.at) return;
+      places = { turn: here.at.turn, rows };
+      const numbered = rows.map((row, index) => ({ ...row, id: String(index) }));
+      const none = "This job has no project folder.";
+      emit(choicesFrame(here.at.turn, placePicker, numbered, "", none));
+      return;
+    }
+    if (act !== "take" || !/^(0|[1-9]\d?)$/.test(value)) return;
+    const row = places?.turn === here.at.turn ? places.rows[Number(value)] : undefined;
+    places = undefined;
+    if (!row) return;
+    leave(here.at, await placeTaken(row.id, here.outside).catch(() => outWords.projectGone));
+  }
+
   async function choose(args: readonly string[]) {
     const [turn, picker, act, value, ...rest] = args;
     const from = desk;
+    if (from && !rest.length && turn && picker === placePicker && value)
+      return place(turn, act, value);
     if (!from || rest.length || turn !== String(talk.turn()) || !isPicker(picker) || !value) return;
     const at = open;
     if (act === "open") {
@@ -496,6 +693,24 @@ export function session(
       case "gate":
         if (args.length === 4) cards.receive(args, draft);
         return;
+      case "out-link":
+        if (args.length === 2) void linkOut(args[0], args[1]);
+        return;
+      case "out-change":
+        if (args.length === 3) void changeOut(args[0], args[1] ?? "", args[2] ?? "");
+        return;
+      case "at-find":
+        if (args.length === 2) findFiles(args[0], args[1]);
+        return;
+      case "at-shut":
+        // Its list is shut: nothing more is told of it until he asks again.
+        if (args.length === 1 && naming) naming.asked = undefined;
+        return;
+      case "out-installed":
+        // What Windows' record of installed programs names, as the window read it for a home.
+        if (attach && args.length <= 64)
+          outside.finder?.installed(args.flatMap((hex) => draft(hex) ?? []));
+        return;
       default:
         if (desk) talk.receive(input);
     }
@@ -505,6 +720,8 @@ export function session(
     receive,
     dispose() {
       disposed = true;
+      open?.names?.dispose();
+      forgetFiles();
       clearInterval(ages);
       clearTimeout(returning);
       talk.dispose();

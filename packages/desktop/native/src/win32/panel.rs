@@ -109,78 +109,153 @@ pub(super) fn empty_words(id: i32) -> String {
     })
 }
 
-/// The open job's head: its title, its project and its branch.
+/// The mark of a branch: a trunk with a twig.
+const BRANCH: [u16; 11] = [
+    0b011000000,
+    0b011000000,
+    0b011000000,
+    0b011000000,
+    0b011000110,
+    0b011000110,
+    0b011001100,
+    0b011111000,
+    0b011110000,
+    0b011000000,
+    0b011000000,
+];
+/// The mark of what opens outside the window: an arrow up and out.
+const OUT: [u16; 9] = [63, 3, 5, 9, 17, 33, 64, 128, 256];
+/// What the press says that opens the chosen changed file in his editor.
+const OPEN_WORDS: &str = "Open";
+
+/// The open job's head: its title. Its project and its branch stand after it, as a press of
+/// their own (`draw_place`).
 pub(super) fn draw_head(c: &Canvas) {
     HELD.with_borrow(|held| {
-        let k = kit();
-        let head = &held.head;
         // The row's middle, above the rule at its foot.
         let tall = c.px(room::HEAD_ROW - 1 - 2 * 5);
-        let left = c.px(20);
-        let gap = c.px(10);
+        let left = c.px(room::HEAD_LEFT);
+        c.write(
+            [left, 0, c.w - left, tall],
+            &held.head.title,
+            HEAD_TITLE,
+            kit().ink,
+            Align::Left,
+        );
+    });
+}
+/// What the head's title needs, its project with the mark that it opens a menu, and its branch
+/// with its own mark before it; nothing while no job is open.
+pub(super) fn head_widths(c: &Canvas) -> [i32; 3] {
+    HELD.with_borrow(|held| {
+        let head = &held.head;
+        if head.key.is_empty() {
+            return [0; 3];
+        }
+        let chevron = if head.folder { c.px(6 + 9) } else { 0 };
         let branch = if head.branch.is_empty() {
             0
         } else {
-            gap + c.px(9 + 6) + c.width(&head.branch, WHERE)
+            c.px(10 + 9 + 6) + c.width(&head.branch, WHERE)
         };
-        let project = gap + c.width(&head.project, WHERE);
-        let room = c.w - left - gap;
-        let title = c.width(&head.title, HEAD_TITLE);
-        // The title keeps its words first, then the project, then the branch.
-        let branch = if title + project + branch <= room {
-            branch
-        } else {
-            0
-        };
-        let project = if title.min(c.px(160)) + project <= room {
-            project
-        } else {
-            0
-        };
-        let title = title.min(room - project - branch);
+        [
+            c.width(&head.title, HEAD_TITLE),
+            c.width(&head.project, WHERE) + chevron,
+            branch,
+        ]
+    })
+}
+/// Where the open job is: its project, its branch where there is room for it, and the mark
+/// that a press opens the menu of its folder. A job with no folder to open has plain words.
+pub(super) fn draw_place(c: &Canvas, press: Press) {
+    HELD.with_borrow(|held| {
+        let k = kit();
+        let head = &held.head;
+        let free = head.folder && !press.disabled;
+        if free && (press.hot || press.pressed) {
+            let fill = if press.pressed { k.well } else { k.raise };
+            c.boxed(c.full(), fill, fill);
+        }
+        let lit = free && (press.hot || press.focused);
+        let ink = if lit { k.ink } else { k.quiet };
+        let pad = c.px(room::PLACE_PAD);
+        let mut x = pad;
+        let project = c.width(&head.project, WHERE);
         c.write(
-            [left, 0, title + 1, tall],
-            &head.title,
-            HEAD_TITLE,
-            k.ink,
+            [x, 0, project + 1, c.h],
+            &head.project,
+            WHERE,
+            ink,
             Align::Left,
         );
-        let mut x = left + title + gap;
-        if project > 0 {
-            c.write(
-                [x, 0, project, tall],
-                &head.project,
-                WHERE,
-                k.quiet,
-                Align::Left,
-            );
-            x += project;
-        }
-        if branch > 0 {
-            const BRANCH: [u16; 11] = [
-                0b011000000,
-                0b011000000,
-                0b011000000,
-                0b011000000,
-                0b011000110,
-                0b011000110,
-                0b011001100,
-                0b011111000,
-                0b011110000,
-                0b011000000,
-                0b011000000,
-            ];
-            c.glyph(&BRANCH, 9, x + c.px(9) / 2, tall / 2, k.quiet);
+        x += project;
+        let chevron = if head.folder { c.px(6 + 9) } else { 0 };
+        let branch = c.width(&head.branch, WHERE);
+        let with_branch = x + c.px(10 + 9 + 6) + branch + chevron + pad;
+        if !head.branch.is_empty() && with_branch <= c.w + c.px(1) {
+            x += c.px(10);
+            c.glyph(&BRANCH, 9, x + c.px(9) / 2, c.h / 2, ink);
             x += c.px(9 + 6);
             c.write(
-                [x, 0, c.w - x, tall],
+                [x, 0, branch + 1, c.h],
                 &head.branch,
                 WHERE,
-                k.quiet,
+                ink,
                 Align::Left,
             );
+            x += branch;
+        }
+        if head.folder {
+            let mark = if lit { k.glyph } else { k.quiet };
+            c.glyph(
+                &picker::CHEVRON,
+                9,
+                x + c.px(6) + 9 * c.px(1) / 2,
+                c.h / 2,
+                mark,
+            );
+        }
+        if press.focused && free {
+            c.focus(c.full());
         }
     });
+}
+/// Whether the open job has a folder he can open from its head.
+pub(super) fn has_folder() -> bool {
+    HELD.with_borrow(|held| held.head.folder)
+}
+
+/// How wide the press is that opens the chosen changed file; nothing where there is none to
+/// open, or no folder it lies in.
+pub(super) fn open_width(c: &Canvas) -> i32 {
+    HELD.with_borrow(|held| {
+        if !held.head.folder || held.files.is_empty() {
+            return 0;
+        }
+        c.width(OPEN_WORDS, PICK_WORDS) + 2 * c.px(9) + c.px(6 + 9)
+    })
+}
+pub(super) fn draw_open(c: &Canvas, press: Press) {
+    let ink = quiet_button(c, press, kit().panel);
+    let words = c.width(OPEN_WORDS, PICK_WORDS);
+    let left = c.px(9);
+    c.write(
+        [left, 0, words + 1, c.h],
+        OPEN_WORDS,
+        PICK_WORDS,
+        ink,
+        Align::Left,
+    );
+    c.glyph(
+        &OUT,
+        9,
+        left + words + c.px(6) + 9 * c.px(1) / 2,
+        c.h / 2,
+        ink,
+    );
+    if press.focused {
+        c.focus(c.full());
+    }
 }
 
 /// How many lines came and went, as the head and the switch row say it.
@@ -672,15 +747,35 @@ impl App {
                 rail::fill(&self.window, id, &[], None, 0);
             }
         }
-        let mut words = format!("{}, {}", head.title, head.project);
+        let mut place = head.project.clone();
         if !head.branch.is_empty() {
-            words.push_str(", branch ");
-            words.push_str(&head.branch);
+            place.push_str(", branch ");
+            place.push_str(&head.branch);
         }
+        let words = format!("{}, {place}", head.title);
+        let folder = head.folder;
+        // Other words in the head take other room: the title, and the press after it.
+        let fits = HELD.with_borrow(|held| {
+            let now = &held.head;
+            (&now.title, &now.project, &now.branch, now.folder)
+                == (&head.title, &head.project, &head.branch, head.folder)
+        });
         HELD.with_borrow_mut(|held| held.head = head);
         self.window.say(HEAD, &words);
+        // What the press after the title is called: where the job is, and what a press does.
+        if folder {
+            place.push_str(": open this folder");
+        }
+        self.window.say(PLACE, &place);
+        self.window.enable(PLACE, folder);
         self.name_changes();
-        self.window.repaint(&[HEAD, CHANGES]);
+        if !fits {
+            if !folder && self.picker.listed() == Some(crate::conversation::PLACE) {
+                self.close_picker();
+            }
+            layout(self.window.0);
+        }
+        self.window.repaint(&[HEAD, PLACE, CHANGES, OPEN]);
     }
     fn name_changes(&self) {
         let words = HELD.with_borrow(|held| match held.counts {
@@ -755,6 +850,31 @@ impl App {
                 .send(format!("change-open {} {index}", self.chat.turn())),
             None => Ok(()),
         }
+    }
+    /// Opens the chosen changed file outside the window: in his editor, at its first changed
+    /// line. With Changes shut, they open first, so that he sees which file is the chosen one.
+    pub(super) fn open_change(&mut self) -> Outcome {
+        if !self.connected || self.home {
+            return Ok(());
+        }
+        let narrow = room::narrow(self.window.0);
+        let shows =
+            self.side.open == Some(Tab::Changes) && (!narrow || self.pane == room::Pane::Side);
+        if !shows {
+            return self.open_panel(Tab::Changes);
+        }
+        let chosen = HELD.with_borrow(|held| {
+            (held.head.folder && held.chosen < held.files.len())
+                .then_some((held.revision, held.chosen))
+        });
+        let Some((revision, index)) = chosen else {
+            return Ok(());
+        };
+        self.tell_installed()?;
+        self.reader.send(format!(
+            "out-change {} {revision} {index}",
+            self.chat.turn()
+        ))
     }
     pub(super) fn choose_file(&mut self, row: usize) -> Outcome {
         let changed = HELD.with_borrow_mut(|held| {
@@ -948,7 +1068,7 @@ impl App {
         self.ask_lines()
     }
     pub(super) fn close_panel(&mut self) -> Outcome {
-        let held = matches!(self.focused(), TAB_CHANGES..=LOG);
+        let held = matches!(self.focused(), TAB_CHANGES..=LOG | OPEN);
         self.side = Side {
             shut: true,
             asked: self.side.asked,

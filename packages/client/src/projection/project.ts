@@ -76,7 +76,7 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
         delivered: typeof envelope.payload.delivery === "string",
       };
     case "turn.interrupted":
-      return endTurnWith(state, "interrupted", undefined, replay);
+      return endTurnWith(state, "interrupted", undefined, replay, envelope.payload.madeWay);
     case "turn.waiting":
       return notice(
         state,
@@ -238,9 +238,11 @@ function endTurnWith(
   outcome: TurnEnding,
   error: string | undefined,
   replay: boolean,
+  madeWay?: true,
 ): SessionProjection {
   const ended = endTurn(state);
-  return { ...ended, entries: [...ended.entries, endingOf(state, outcome, error, replay)] };
+  const ending = endingOf(state, outcome, error, replay, madeWay);
+  return { ...ended, entries: [...ended.entries, ending] };
 }
 
 function failTurn(state: SessionProjection, message: string, replay: boolean): SessionProjection {
@@ -255,10 +257,13 @@ function endingOf(
   outcome: TurnEnding,
   error: string | undefined,
   replay: boolean,
+  madeWay?: true,
 ): EndingEntry {
   const prompt = state.entries.findLast(isUserEntry);
   const recorded = prompt?.entryId === undefined ? undefined : state.outcomes[prompt.entryId];
   const ended = recorded?.outcome === "shutdown" ? "shutdown" : outcome;
+  // Only an interruption makes way: the event says so live, and the turn's own mark once read.
+  const yielded = ended === "interrupted" && (madeWay ?? recorded?.madeWay) === true;
   return {
     kind: "ending",
     outcome: ended,
@@ -266,6 +271,7 @@ function endingOf(
       ended === "failed" ? (recorded?.error ?? error ?? endingLines.failed) : endingLines[ended],
     prompt: resendablePrompt(state, prompt),
     replay,
+    ...(yielded && { madeWay: true as const }),
   };
 }
 

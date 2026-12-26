@@ -118,6 +118,7 @@ impl App {
                 retry: room::retrying(),
                 lines: room::draft_lines(self.window.0),
                 pictures: self.attached().len() as i32,
+                later: self.shows_other_way(),
                 viewing: transcript::viewing(),
                 reviewing: self.reviewing(),
                 ask,

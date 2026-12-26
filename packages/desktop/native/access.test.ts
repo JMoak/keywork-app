@@ -4,9 +4,10 @@ import { contractVersion } from "@keywork-app/protocol";
 import { fakeHome } from "./fake-home.ts";
 import { serverOf, workspaceClients } from "./source.ts";
 
-test("only the conversation may queue text, answer once, stop, or choose its model and effort", async () => {
+test("only the conversation may send text the two ways, take back what waits, answer once, stop, or choose its model and effort", async () => {
   const ticket = { url: "http://127.0.0.1:4321/", token: "test-only" };
   const posts: [string, unknown][] = [];
+  const taken: string[] = [];
   const controller = new AbortController();
   let stream: RequestInit | undefined;
   const transport: Fetch = async (url, options = {}) => {
@@ -25,9 +26,15 @@ test("only the conversation may queue text, answer once, stop, or choose its mod
       controller.abort();
       return new Response();
     }
-    expect(options.method).toBe("POST");
     expect(options.redirect).toBe("error");
     expect(new Headers(options.headers).get("authorization")).toBe("Bearer test-only");
+    // The one act that is no POST takes back words that wait, and carries nothing.
+    if (options.method === "DELETE") {
+      expect(options.body).toBeUndefined();
+      taken.push(url);
+      return Response.json({ queued: [] });
+    }
+    expect(options.method).toBe("POST");
     posts.push([url, options.body ? JSON.parse(String(options.body)) : undefined]);
     return Response.json({ queued: true });
   };
@@ -38,8 +45,26 @@ test("only the conversation may queue text, answer once, stop, or choose its mod
   expect("grantWorkspaceRule" in talk).toBe(false);
   await expect(client.prompt("s1", "hi", "queue")).rejects.toThrow("Read only");
   await expect(client.answerAsk("c1", "granted", "once")).rejects.toThrow("Read only");
-  await expect(talk.prompt("s1", "hi", "steer")).rejects.toThrow("Unsupported");
-  await expect(talk.prompt("..", "hi", "queue")).rejects.toThrow("Unsupported");
+  // His words go the two ways the window sends them, and no third: nothing here sets waiting
+  // words aside for new ones, and nothing is said without a way.
+  for (const way of ["now", "interrupt", "", undefined, 1, ["steer"]])
+    await expect(talk.prompt("s1", "hi", way as never)).rejects.toThrow("Unsupported");
+  for (const way of ["queue", "steer"] as const) {
+    await expect(talk.prompt("..", "hi", way)).rejects.toThrow("Unsupported");
+    await expect(talk.prompt("s1", " ", way)).rejects.toThrow("Unsupported");
+  }
+  // Words that wait are taken back by the conversation and the name the engine gave them, and
+  // by nothing that could be another address.
+  for (const [conversation, item] of [
+    ["..", "q1"],
+    ["s1", ".."],
+    ["a/b", "q1"],
+    ["s1", "a/b"],
+    ["s1", "a?b"],
+    ["s1", "a%b"],
+    ["s1", "a\\b"],
+  ] as const)
+    await expect(talk.cancelQueued?.(conversation, item)).rejects.toThrow("Unsupported");
   await expect(talk.answerAsk("c1", "granted")).rejects.toThrow("Unsupported");
   await expect(talk.answerAsk("c1", "granted", "workspace")).rejects.toThrow("Unsupported");
   await expect(talk.answerAsk("c1", "granted", "session")).rejects.toThrow("Unsupported");
@@ -56,11 +81,19 @@ test("only the conversation may queue text, answer once, stop, or choose its mod
     () => talk.setEffort?.("a?b", "high"),
   ])
     await expect(refused()).rejects.toThrow("Unsupported");
-  for (const beyond of ["compact", "undo", "fork", "inject", "revertChanges", "createCreature"])
+  // Neither the order of what waits nor setting it aside for new words is the window's.
+  for (const beyond of [
+    ...["compact", "undo", "fork", "inject", "revertChanges", "createCreature"],
+    ...["sendNow", "moveQueued"],
+  ])
     expect(beyond in talk).toBe(false);
   expect(posts).toHaveLength(0);
+  expect(taken).toHaveLength(0);
 
   expect(await talk.prompt("s1", "hi\nthere", "queue")).toBe("queued");
+  expect(await talk.prompt("s1", "and this", "steer")).toBe("queued");
+  expect(await talk.cancelQueued?.("s1", "q|1")).toEqual({ queued: [] });
+  expect(taken).toEqual([`${ticket.url}sessions/s1/queue/q%7C1`]);
   expect(await talk.answerAsk("call|1", "granted", "once")).toBe("settled");
   expect(await talk.answerAsk("c2", "denied")).toBe("settled");
   await talk.abort?.("s1");
@@ -68,6 +101,7 @@ test("only the conversation may queue text, answer once, stop, or choose its mod
   await talk.setEffort?.("s1", "high");
   expect(posts).toEqual([
     [`${ticket.url}sessions/s1/prompt`, { text: "hi\nthere", behavior: "queue" }],
+    [`${ticket.url}sessions/s1/prompt`, { text: "and this", behavior: "steer" }],
     [`${ticket.url}asks/call%7C1`, { verdict: "granted", scope: "once" }],
     [`${ticket.url}asks/c2`, { verdict: "denied" }],
     [`${ticket.url}sessions/s1/abort`, undefined],

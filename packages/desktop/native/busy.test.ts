@@ -4,16 +4,20 @@ import { jobKey } from "./jobs.ts";
 import { type Practice, stretch } from "./practice.ts";
 import { sampleCommand, sampleRequest, sampleSnapshot } from "./sample.ts";
 import { sampleReason } from "./sample-work.ts";
-import { lastOf, rowsOf, until } from "./testing.ts";
+import { eventually, handClock, lastOf, rowsOf, until } from "./testing.ts";
 
-// The sample's own times, scaled down so a test need not wait for its creatures to walk.
-const pace = 0.004;
-
+/**
+ * The sample with a clock the test steps by hand: nothing its creatures wait for happens until
+ * the test lets that much of their time pass, so what a test finds does not hang on how fast the
+ * machine is.
+ */
 function sample(practice: Practice) {
   const lines: string[] = [];
-  const channel = session("", (line) => lines.push(line), undefined, undefined, practice);
+  const time = handClock();
+  const stepped = { ...practice, clock: time.clock };
+  const channel = session("", (line) => lines.push(line), undefined, undefined, stepped);
   channel.receive("refresh");
-  return { ...channel, lines };
+  return { ...channel, lines, pass: time.pass };
 }
 
 test("a busy day fills every state, and its long request settles only in the sample", async () => {
@@ -107,7 +111,7 @@ test("a question and a request stand in the rail and the town until each is answ
     [1, "did\tRan bun add @date-fns/tz\t1.2 s"],
     [2, "slip\tWanted to run bun add @date-fns/tz\tnot allowed"],
   ] as const) {
-    const { lines, receive, dispose } = sample({ request: true, pace });
+    const { lines, receive, dispose, pass } = sample({ request: true });
     const row = (title: string) =>
       rowsOf(lastOf(lines, "jobs")).rows.find((one) => one.title.startsWith(title));
     try {
@@ -118,7 +122,7 @@ test("a question and a request stand in the rail and the town until each is answ
       // What stopped today and has not been looked at waits for him all the same.
       expect(first.filter((one) => one.needs === "1").map((one) => one.state)).toEqual(["stopped"]);
       expect(lines.some((line) => line.startsWith("jobs\t2\t"))).toBe(false);
-      await Bun.sleep(stretch.question * pace + 30);
+      pass(stretch.question);
       expect(row("Take bookings")).toMatchObject({
         short: "Moss",
         state: "needs-you",
@@ -126,18 +130,25 @@ test("a question and a request stand in the rail and the town until each is answ
         group: "Needs you",
         list: "1",
       });
-      // Seven fields a resident; Moss is the second.
-      expect(lastOf(lines, "town").split("\t").slice(11, 14)).toEqual([
-        "Moss",
-        "Needs you",
-        "Take bookings on Sundays",
-      ]);
+      // Seven fields a resident; Moss is the second. The town is told a moment after the rail,
+      // once its creatures are read again.
+      await eventually(() =>
+        expect(lastOf(lines, "town").split("\t").slice(11, 14)).toEqual([
+          "Moss",
+          "Needs you",
+          "Take bookings on Sundays",
+        ]),
+      );
       // It waits in the rail. Nothing opens over whatever he reads.
       expect(lines.some((line) => line.startsWith("question\t"))).toBe(false);
 
       receive(`job-open 1 ${jobKey("sample-times")}`);
       expect(lines.some((line) => line.startsWith("ask\t"))).toBe(false);
-      const ask = (await until(lines, (line) => line.startsWith("ask\t1\t1\t"))).split("\t");
+      // It asks a moment after he opens it, and not before that moment has passed.
+      pass(stretch.ask - 1);
+      expect(lines.some((line) => line.startsWith("ask\t"))).toBe(false);
+      pass(1);
+      const ask = (lines.find((line) => line.startsWith("ask\t1\t1\t")) ?? "").split("\t");
       expect(ask[3]?.split("\x1f")).toEqual([
         "asks to run bun add @date-fns/tz",
         "Offline sample. No command will run.",
@@ -187,7 +198,7 @@ test("a question and a request stand in the rail and the town until each is answ
       const mark = lines.length;
       receive("home 3");
       receive(`job-open 4 ${jobKey("sample-sundays")}`);
-      await Bun.sleep(stretch.question * pace + 30);
+      pass(stretch.question);
       expect(lines.slice(mark).some((line) => /^(question|ask)\t/.test(line))).toBe(false);
     } finally {
       dispose();
@@ -308,7 +319,7 @@ test("the busy day's requests are like the real ones: long answers, thirty lines
 });
 
 test("a new person's first window has one creature, no jobs and nothing it does not know", async () => {
-  const { lines, receive, dispose } = sample({ empty: true, pace });
+  const { lines, receive, dispose } = sample({ empty: true });
   try {
     await Bun.sleep(0);
     expect(rowsOf(lastOf(lines, "jobs"))).toEqual({

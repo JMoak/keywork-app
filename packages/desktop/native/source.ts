@@ -154,7 +154,7 @@ export async function workspaceClients(
       });
     const acting = sending();
     const { creatures, creature, session, events, asks, changes, changedFile } = client;
-    const { prompt, abort, setModel, setEffort, setMode } = acting;
+    const { prompt, cancelQueued, abort, setModel, setEffort, setMode } = acting;
     const { answerAsk, answerWith, answerQuestions } = acting;
     const { createCreature, updateCreature, trustWorkspace } = acting;
     const { bindCreatureProject, startCreatureProjectThread } = acting;
@@ -162,14 +162,14 @@ export async function workspaceClients(
       client,
       talk: {
         ...{ creatures, creature, session, events, asks, changes, changedFile },
-        ...{ prompt, abort, setModel, setEffort, setMode },
+        ...{ prompt, cancelQueued, abort, setModel, setEffort, setMode },
         ...{ answerAsk, answerWith, answerQuestions },
-        async promptWith(id, text, images) {
+        async promptWith(id, text, images, behavior = "queue") {
           let answer: Response | undefined;
           const carrying = sending(images, (given) => {
             answer = given;
           });
-          const outcome = await carrying.prompt(id, text, "queue");
+          const outcome = await carrying.prompt(id, text, behavior);
           const told: unknown = await answer?.json().catch(() => undefined);
           return { outcome, images: referencesIn(imagesIn(told)) };
         },
@@ -232,18 +232,24 @@ const said = ({ text, images }: Fields) =>
     ? words(text)
     : typeof text === "string" && arePictures(images) && (words(text) || images.length > 0);
 
+/** The two ways his words reach a job: kept until it is done with what it is at, or into it now. */
+const ways: readonly unknown[] = ["queue", "steer"];
+
 /**
- * The only acts of the window's that reach the engine: queue his words and the pictures that ride
- * with them, answer one request, stop the work, choose how the open conversation works, and set up
- * a creature, a folder and a job.
+ * The only acts of the window's that reach the engine: send his words and the pictures that ride
+ * with them, to wait behind the work at hand or to go into it; take back words that wait; answer
+ * one request, stop the work, choose how the open conversation works, and set up a creature, a
+ * folder and a job. Nothing here sets waiting words aside for new ones or puts them in another
+ * order.
  */
 const acts: readonly Rule[] = [
   [
     "POST",
     new RegExp(`^/sessions/(${segment})/prompt$`),
     (fields) =>
-      only(fields, "text", "behavior", "images") && said(fields) && fields.behavior === "queue",
+      only(fields, "text", "behavior", "images") && said(fields) && ways.includes(fields.behavior),
   ],
+  ["DELETE", new RegExp(`^/sessions/(${segment})/queue/(${segment})$`), (fields) => only(fields)],
   ["POST", new RegExp(`^/sessions/(${segment})/abort$`), (fields) => only(fields)],
   [
     "POST",

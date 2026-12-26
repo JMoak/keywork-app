@@ -62,3 +62,35 @@ test("without an engine beside the reader nothing is taken for ready", async () 
   await start();
   expect(did).toEqual(["prepare", "open", "prepare", "open"]);
 });
+
+test("an engine that waits behind an older one is not taken for ready, so the next start asks again", async () => {
+  const files = new Map<string, string>();
+  const did: string[] = [];
+  let waits = true;
+  const readied = readiedEngine(
+    "/data/ready",
+    "/app/keywork.exe",
+    {
+      readText: async (path) => files.get(path),
+      writeText: async (path, text) => void files.set(path, text),
+    },
+    async () => "115 1",
+  );
+  const start = () =>
+    openReadied(
+      readied,
+      async () => {
+        did.push("prepare");
+        return !waits;
+      },
+      async () => did.push("open"),
+    );
+  await start();
+  await start();
+  expect(did).toEqual(["prepare", "open", "prepare", "open"]);
+  // He agreed at the second asking: from then on the window goes straight in.
+  waits = false;
+  await start();
+  await start();
+  expect(did.slice(4)).toEqual(["prepare", "open", "open"]);
+});

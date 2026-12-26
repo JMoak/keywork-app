@@ -121,7 +121,12 @@ function replayEnding(mark: OutcomeMark, emit: Emit): void {
     emit({ type: "engine.error", payload: { error, replay: true } });
     return;
   }
-  emit({ type: "turn.interrupted", payload: { message: noReply, replay: true } });
+  // A turn that only made way for words sent into the work says so again when it is replayed.
+  const madeWay = mark.outcome === "interrupted" && mark.madeWay === true;
+  emit({
+    type: "turn.interrupted",
+    payload: { message: noReply, ...(madeWay && { madeWay: true as const }), replay: true },
+  });
 }
 
 const unexplainedFailure = "the turn failed";

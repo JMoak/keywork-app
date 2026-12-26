@@ -25,6 +25,7 @@ import { heldPicks } from "./kept.ts";
 import { jobRows, type LiveJob, noJobs, standingNow } from "./listed.ts";
 import { emptyMarket, marketAfter, plansShown } from "./market.ts";
 import { nextJob, type WorksWith } from "./next.ts";
+import type { Finder } from "./out.ts";
 import type { Pick as Picked } from "./picks.ts";
 import {
   type Drafts,
@@ -36,10 +37,24 @@ import {
 } from "./pictures.ts";
 import { type Kept, noKept } from "./pictures-kept.ts";
 import { modeChoices, modePick, type Program } from "./programs.ts";
-import { type Place, projectChoices, projectStarter, settleFolder, whyNot } from "./projects.ts";
+import {
+  isSameFolder,
+  type Place,
+  projectChoices,
+  projectStarter,
+  settleFolder,
+  whyNot,
+} from "./projects.ts";
 import { jobSettings } from "./settings.ts";
 import type { Snapshot } from "./source.ts";
-import { type Began, type Hearing, liveTalk, type TalkClient, talkOnceReached } from "./talk.ts";
+import {
+  type Began,
+  type Hearing,
+  type Held,
+  liveTalk,
+  type TalkClient,
+  talkOnceReached,
+} from "./talk.ts";
 import { type Contact, contactBook, shortNames } from "./town.ts";
 import { watch } from "./watch.ts";
 import { findProgram, hatch } from "./welcome.ts";
@@ -50,7 +65,24 @@ const tidyMs = 20_000;
 const answersWithinMs = 12_000;
 const nobodyYet = "There is no creature here to take it yet.";
 
-export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept = noKept): Desk {
+/**
+ * The folder a job works in, as its project's server may know it: from the project's own folder
+ * where it lies inside that, and whole where it does not.
+ */
+function copyOf(root: string, works: string) {
+  const [top, there] = [root, works].map((path) => path.replaceAll("\\", "/").replace(/\/+$/, ""));
+  if (top === undefined || there === undefined) return undefined;
+  const inside = there.toLowerCase().startsWith(`${top.toLowerCase()}/`);
+  return inside ? there.slice(top.length + 1) : there;
+}
+
+export function liveDesk(
+  first: Snapshot,
+  drafts: Drafts = noDrafts,
+  shelf: Kept = noKept,
+  /** Finds his editors. Without it nothing of a job leaves the window. */
+  finder?: Finder,
+): Desk {
   const { talk, work, setup, projects: servers, kept = heldPicks() } = first;
   let snapshot = first;
   let cast: readonly Contact[] = [];
@@ -58,9 +90,25 @@ export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept
   let models: ModelsReport | undefined;
   /** Jobs he started here that the home does not list yet. */
   let started: readonly LiveJob[] = [];
-  let open: { readonly id: string; readonly reread: () => void } | undefined;
+  let open:
+    | {
+        readonly id: string;
+        readonly reread: () => void;
+        readonly waits: (held: Held) => void;
+      }
+    | undefined;
   /** Words he just sent from home with pictures, until the job they went to is opened. */
   const began = new Map<string, Began>();
+  /**
+   * What each job was last heard to hold of his words behind its work, by whichever stream said
+   * so: the open conversation's, the home's, or a project's while it is followed. The engine tells
+   * it only as it changes, so a job opened again starts from what is remembered here.
+   */
+  const waited = new Map<string, Held>();
+  const nowWaits = (id: string, held: Held) => {
+    if (held.queued.length) waited.set(id, held);
+    else waited.delete(id);
+  };
   const program = Promise.withResolvers<void>();
   const book = contactBook(talk && { creatures: () => creaturesWithConversations(talk) });
   const startIn = servers && setup && projectStarter(servers, setup);
@@ -271,6 +319,9 @@ export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept
             drafts,
             kept: shelf,
             began: first,
+            program: (model) => programOf(model ?? jobOf(job.id)?.model) !== undefined,
+            waited: waited.get(job.id),
+            waits: (held) => nowWaits(job.id, held),
           },
         );
       };
@@ -281,7 +332,11 @@ export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept
       const { root } = row;
       const reach = async () => (root ? serverFor(root) : talk);
       const here = talkOnceReached(reach, job.short, turn, emit, begin, why);
-      const entry = { id: job.id, reread: () => here.reread?.() };
+      const entry = {
+        id: job.id,
+        reread: () => here.reread?.(),
+        waits: (held: Held) => here.waits?.(held),
+      };
       open = entry;
       follow();
       return {
@@ -297,7 +352,42 @@ export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept
     words(job, facts) {
       const { model } = worksWith(job, facts);
       const branch = jobOf(job.id)?.branch ?? "";
-      return { branch, ...(model ? modelWords(models, model) : { agent: "", model: "" }) };
+      // What works it now, not a model that waits for the work at hand to be over.
+      const program = programOf(facts?.model ?? jobOf(job.id)?.model) !== undefined;
+      const names = model ? modelWords(models, model) : { agent: "", model: "" };
+      return { branch, ...names, program };
+    },
+    outside(job) {
+      // A job in a project works in a folder of his: the project's own, or a copy of it made for
+      // the job. A creature's own conversation stays at home, and has none to open.
+      const folder = () => {
+        const row = jobOf(job.id);
+        return row?.root ? (row.directory ?? row.root) : undefined;
+      };
+      return {
+        has: finder !== undefined && folder() !== undefined,
+        name: job.project,
+        folder: async () => folder(),
+        editors: async () => (await finder?.find()) ?? [],
+        last: () => kept.now.editor,
+        used: (editor) => kept.keep({ ...kept.now, editor }),
+      };
+    },
+    files(job) {
+      // A job's files are its project's, listed by the project's own server; with no job they
+      // are those of the project chosen for the next one. A creature's own conversation at
+      // home, and a folder that is no project yet, have none.
+      const row = job ? jobOf(job.id) : undefined;
+      const place = job ? undefined : next.place();
+      const root = job ? row?.root : place?.project ? place.root : undefined;
+      if (!root || !servers) return undefined;
+      const works = row?.directory;
+      const copy = works && !isSameFolder(works, root) ? copyOf(root, works) : undefined;
+      return {
+        key: `${root}\n${copy ?? ""}`,
+        read: async (folder) => (await servers.reach(root)).client.tree(folder),
+        copy,
+      };
     },
     picks(job, facts) {
       if (job) return workPicks(worksWith(job, facts));
@@ -369,6 +459,13 @@ export function liveDesk(first: Snapshot, drafts: Drafts = noDrafts, shelf: Kept
       const heard = ear(hearing);
       let left = false;
       const hear = (event: Parameters<typeof heard>[1]) => {
+        if (event.type === "queue.changed") {
+          // The open conversation hears it on its own stream too, sooner or later: it takes
+          // what is news to it, and says itself what it then holds.
+          const held = { queued: event.payload.queued, at: event.id };
+          if (event.sessionId === open?.id) open.waits(held);
+          else nowWaits(event.sessionId, held);
+        }
         if (!isHeard(event) || event.sessionId === open?.id) return;
         const job = jobOf(event.sessionId);
         if (job) heard({ key: job.creature, plan: candidateOf(job.model ?? "")?.provider }, event);

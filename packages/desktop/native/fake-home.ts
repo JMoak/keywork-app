@@ -1,7 +1,8 @@
 // A home in memory with two projects, which answers as the engine does at contract 1.47. The reader
 // reaches it as it reaches the real one, through a door that gives tickets and the client's
 // transport, so its tests and `live-check.ts` meet the whole way from a route to a line.
-// It also takes, names and serves pictures as the engine that knows them does.
+// It also takes, names and serves pictures as the engine that knows them does, and with `saysMore`
+// it tells what an engine at contract 1.49 tells: what waits, and that a turn only made way.
 import { createHash } from "node:crypto";
 import type { Fetch, ServerTicket } from "@keywork-app/client";
 import {
@@ -12,11 +13,13 @@ import {
   type JobProject,
   type Message,
   type ModelsReport,
+  type OutcomeMark,
   type OutsideAgentReport,
   type PendingAsk,
   type PromptOrigin,
   type ReportMark,
   type ToolCallPart,
+  type TreeEntry,
 } from "@keywork-app/protocol";
 import type { ImageReference, MediaType, PromptImage } from "./pictures.ts";
 import { type Door, projectServers } from "./servers.ts";
@@ -42,6 +45,16 @@ export interface FakeSession {
   lastActivityAt: string;
   readonly messages: Message[];
   readonly reports: ReportMark[];
+  /** How its turns ended, kept only by a server that `saysMore`. */
+  readonly outcomes: OutcomeMark[];
+}
+
+/** Words the fake engine holds behind a running turn. */
+interface Waiting {
+  readonly id: string;
+  readonly text: string;
+  readonly behavior: "queue" | "steer";
+  readonly images: PromptImage[];
 }
 
 export type FakeServer = ReturnType<typeof fakeServer>;
@@ -81,7 +94,7 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
     Map<string, { mediaType: MediaType; bytes: Uint8Array<ArrayBuffer> }>
   >();
   /** What was sent while a turn ran, and waits for its own; its pictures are not served yet. */
-  const waiting = new Map<string, { text: string; images: PromptImage[] }[]>();
+  const waiting = new Map<string, Waiting[]>();
   /** Every picture that was asked for, as its conversation and its name. */
   const fetched: string[] = [];
   let calls = 0;
@@ -98,6 +111,19 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
     if (!session) throw new Error(`No session ${id}`);
     session.lastActivityAt = new Date().toISOString();
     return session;
+  }
+
+  /** What waits in a conversation, as the engine tells it on `queue.changed` and to a cancel. */
+  function queued(id: string) {
+    return (waiting.get(id) ?? []).map(({ images, ...told }) => ({
+      ...told,
+      ...(images.length && { images: images.map(referenceOf) }),
+    }));
+  }
+
+  /** The engine says what waits whenever that changes. */
+  function announce(id: string) {
+    event(id, "queue.changed", { queued: queued(id) });
   }
 
   const server = {
@@ -120,7 +146,25 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
      * its contract. Every engine before that answers 400 to a body with a field it does not know.
      */
     takesPictures: true,
+    /** Whether steered words end the turn at hand and start their own at once, as a model's do. */
+    steerEndsTheTurn: true,
+    /**
+     * Whether it tells what an engine at contract 1.49 tells: a conversation's detail says what
+     * waits (`queued`) and how each turn ended, and a turn that ended only to make way for
+     * steered words says so (`madeWay`), live and in its mark. The engines released so far do not.
+     */
+    saysMore: false,
     trusted: true,
+    /** The folder its jobs say they work in, where that is not the project's own. */
+    worksIn: undefined as string | undefined,
+    /**
+     * Its files as the engine lists them, one folder at a time: each folder's entries by the
+     * folder's path from the project's own, the project's own under "". A folder it does not
+     * hold is missing.
+     */
+    tree: {} as Record<string, readonly TreeEntry[]>,
+    /** Every folder whose listing was asked for, in the order of the asking. */
+    listed: [] as string[],
     /** The identity it has once it was trusted and started anew, when that gives it another. */
     reopensAs: undefined as string | undefined,
     seat(session: Pick<FakeSession, "id" | "title" | "creature"> & Partial<FakeSession>) {
@@ -131,6 +175,7 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
         lastActivityAt,
         messages: [],
         reports: [],
+        outcomes: [],
         ...session,
       };
       sessions.set(seated.id, seated);
@@ -175,12 +220,17 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
       event(id, "turn.started", told);
       changed();
     },
-    /** The turn of what waited longest begins. */
+    /** The turn of what waited longest begins: it leaves the list, and then its turn starts. */
     takesNext(id: string) {
       const next = waiting.get(id)?.shift();
-      if (next) server.begins(id, next.text, undefined, next.images);
+      if (next) {
+        announce(id);
+        server.begins(id, next.text, undefined, next.images);
+      }
       return next !== undefined;
     },
+    /** What waits in a conversation now. */
+    queued,
     /** The id the next step will have: a request for it is a request for that call. */
     nextCall: () => `call-${calls + 1}`,
     /** Starts a step and gives what ends it. */
@@ -220,9 +270,20 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
       event(id, "turn.completed", { message, usage: counts });
       changed();
     },
-    interrupted(id: string) {
-      held(id).working = false;
-      event(id, "turn.interrupted", { message: { role: "assistant", parts: [] } });
+    /** Ends the turn at hand before it is done: a stop, or `madeWay` for steered words. */
+    interrupted(id: string, madeWay = false) {
+      const session = held(id);
+      session.working = false;
+      const says = madeWay && server.saysMore;
+      // The mark stands on the turn's own prompt: the last words said in the conversation.
+      const index = session.messages.findLastIndex(({ role }) => role === "user");
+      if (server.saysMore && index >= 0)
+        session.outcomes.push({
+          ...{ index, entryId: `p${index}`, outcome: "interrupted" },
+          ...(says && { madeWay: true as const }),
+        });
+      const message = { role: "assistant", parts: [] };
+      event(id, "turn.interrupted", { message, ...(says && { madeWay: true }) });
       changed();
     },
   };
@@ -245,12 +306,26 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
     ["GET", /^\/events$/, () => refused(500, "answered by its stream")],
     [
       "GET",
+      /^\/tree$/,
+      (_, __, url) => {
+        const path = url.searchParams.get("path") ?? "";
+        server.listed.push(path);
+        const entries = server.tree[path];
+        if (path.includes("..")) return refused(403, "outside the workspace");
+        return entries ? Response.json({ path, entries }) : missing();
+      },
+    ],
+    [
+      "GET",
       /^\/sessions\/([^/]+)$/,
       ([id = ""]) => {
         const session = sessions.get(id);
         if (!session) return missing();
-        const { lastActivityAt } = session;
-        return Response.json({ ...session, createdAt: lastActivityAt, asOf: events.length });
+        const { lastActivityAt, outcomes, ...told } = session;
+        return Response.json({
+          ...{ ...told, lastActivityAt, createdAt: lastActivityAt, asOf: events.length },
+          ...(server.saysMore && { outcomes, queued: queued(id) }),
+        });
       },
     ],
     [
@@ -266,18 +341,52 @@ function fakeServer(root: string, identity: string, port: number, changed: () =>
     [
       "POST",
       verb("prompt"),
-      ([id = ""], { text, images }) => {
+      ([id = ""], { text, images, behavior = "queue" }) => {
         const session = sessions.get(id);
         if (!session) return missing();
         if (images !== undefined && !server.takesPictures) return noPictures();
+        if (behavior !== "queue" && behavior !== "steer")
+          return refused(400, "the fake home takes words to wait or to steer, and nothing else");
         const queued = session.working;
         const sent = sentWith(images);
         if (sent.length && server.modelTakesNone)
           return refused(422, server.modelTakesNone, { refused: "images" });
         if (!queued) server.begins(id, String(text), undefined, sent);
-        else waiting.set(id, [...(waiting.get(id) ?? []), { text: String(text), images: sent }]);
+        else {
+          const all = waiting.get(id) ?? [];
+          const one: Waiting = { id: `q${++calls}`, text: String(text), behavior, images: sent };
+          // Steered words go before all that only waits, after any steered before them.
+          const at =
+            behavior === "steer"
+              ? all.findLastIndex((other) => other.behavior === "steer") + 1
+              : all.length;
+          waiting.set(id, [...all.slice(0, at), one, ...all.slice(at)]);
+          announce(id);
+          // The engine's own models make way for steered words by ending the turn at hand;
+          // an agent program takes them into its work, which a test plays with `takesNext`.
+          if (behavior === "steer" && server.steerEndsTheTurn) {
+            server.interrupted(id, true);
+            server.takesNext(id);
+          }
+        }
         // The answer names the pictures it took, also while their message waits its turn.
         return Response.json({ queued, ...(sent.length && { images: sent.map(referenceOf) }) });
+      },
+    ],
+    [
+      "DELETE",
+      /^\/sessions\/([^/]+)\/queue\/([^/]+)$/,
+      ([id = "", item = ""]) => {
+        if (!sessions.has(id)) return missing();
+        const all = waiting.get(id) ?? [];
+        if (!all.some((one) => one.id === item))
+          return refused(404, "no queued prompt has that id");
+        waiting.set(
+          id,
+          all.filter((one) => one.id !== item),
+        );
+        announce(id);
+        return Response.json({ queued: queued(id) });
       },
     ],
     [
@@ -424,6 +533,8 @@ export function fakeHome() {
   const kitchen = project("/work/kitchen", "kitchen-id", 4102);
   const servers = [home, garden, kitchen];
   const open = new Set<string>();
+  /** How many of the next job starts the home refuses as too slow to take, before it takes one. */
+  const slow = { starts: 0 };
 
   function tell() {
     home.event("", "jobs.changed", {});
@@ -476,7 +587,7 @@ export function fakeHome() {
             lastActivityAt: session.lastActivityAt,
             working: server.answering && session.working,
             waiting: { asks: asked.length, tools: asked.map(({ tool }) => tool) },
-            directory: server.root,
+            directory: server.worksIn ?? server.root,
             branch: "main",
             ...(session.model && { model: { provider, model: model.join("/") } }),
             ...(session.effort && { effort: session.effort }),
@@ -496,6 +607,13 @@ export function fakeHome() {
 
   function thread([slug = "", identity = ""]: readonly string[], body: Body) {
     const server = servers.find((one) => one.identity === identity);
+    // A project that is too slow to take the work: the home says so, and nothing has started.
+    if (slow.starts > 0) {
+      slow.starts--;
+      return refused(503, "the project context is temporarily unavailable", {
+        code: "unavailable",
+      });
+    }
     if (!server?.answering || !open.has(server.root))
       return refused(503, "The project's server is not running.", { code: "unavailable" });
     if (!server.trusted) return refused(403, "This project is not trusted yet.");
@@ -637,7 +755,7 @@ export function fakeHome() {
   };
 
   return {
-    ...{ home, garden, kitchen, creatures, items, bound, models, door, transport, tell },
+    ...{ home, garden, kitchen, creatures, items, bound, models, door, transport, tell, slow },
     /** The home as the window finds it when it opens. */
     async snapshot(more: Partial<Snapshot> = {}): Promise<Snapshot> {
       const found = await homeSnapshot(await serverOf(home.root, door, transport));

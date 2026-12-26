@@ -2,7 +2,9 @@
 //! rows, taken with the pointer or by key.
 
 use super::*;
-use crate::conversation::{Choice, Choices, Control, hex};
+use crate::conversation::{
+    ADD_MENU, AT as AT_LIST, Choice, Choices, Control, PLACE as PLACE_LIST, Way, hex,
+};
 use paint::{Align, Canvas, PICK_WORDS, Press, SMALL, WORK, kit};
 
 const ONE_LINE: i32 = 28;
@@ -13,7 +15,7 @@ const SHORT: i32 = 200;
 /// The most of a list that shows at once; a longer one scrolls.
 const MOST: i32 = 336;
 const PAD: i32 = 7;
-const CHEVRON: [u16; 5] = [387, 198, 108, 56, 16];
+pub(super) const CHEVRON: [u16; 5] = [387, 198, 108, 56, 16];
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -31,7 +33,26 @@ impl Picker {
     pub(super) fn listed(&self) -> Option<usize> {
         self.asked.filter(|_| self.shown)
     }
+    /// The list that shows or is on its way from the reader.
+    pub(super) fn asked(&self) -> Option<usize> {
+        self.asked
+    }
+    /// A list is on its way: it opens when its rows come.
+    pub(super) fn ask(&mut self, list: usize) {
+        self.asked = Some(list);
+    }
+    /// Whether a press on a list's own control only shuts it: it shows, or that same press
+    /// has just shut it.
+    pub(super) fn shuts(&mut self, list: usize) -> bool {
+        let just_shut = self
+            .shut
+            .take()
+            .is_some_and(|(shut, at)| shut == list && at.elapsed().as_millis() < 500);
+        self.listed() == Some(list) || just_shut
+    }
 }
+/// How wide the list of the files an `@` names is: room for a name and its folder.
+const AT_WIDE: i32 = 440;
 
 #[derive(Default)]
 struct List {
@@ -45,6 +66,40 @@ thread_local! {
     static CHOICES: RefCell<List> = RefCell::default();
     /// Send stops the work instead.
     static STOPS: Cell<bool> = const { Cell::new(false) };
+    /// The open job works, so there are two ways to send: this is Send's own, and the press
+    /// beside it has the other.
+    static WAYS: Cell<Option<Way>> = const { Cell::new(None) };
+    /// The open list is the short one behind the project's name: it has no find field.
+    static PLAIN: Cell<bool> = const { Cell::new(false) };
+}
+/// What the reader knows a list by, for one whose rows it is asked for by that name.
+fn list_name(picker: usize) -> &'static str {
+    match picker {
+        PLACE_LIST => "place",
+        AT_LIST | ADD_MENU => "",
+        picker => crate::model::PICKERS[picker],
+    }
+}
+/// The control a list hangs from; none for the one that follows his words.
+fn own_control(picker: usize) -> i32 {
+    match picker {
+        PLACE_LIST => PLACE,
+        ADD_MENU => ADD,
+        AT_LIST => 0,
+        picker => PICK + picker as i32,
+    }
+}
+
+/// The mark of each way to send: an arrow for what goes now, a clock for what waits.
+const ARROW: [u16; 9] = [16, 8, 4, 2, 8191, 2, 4, 8, 16];
+const CLOCK: [u16; 13] = [
+    496, 1548, 2114, 2114, 4161, 4161, 4217, 4097, 4097, 2050, 2050, 1548, 496,
+];
+fn way_mark(way: Way) -> &'static [u16] {
+    match way {
+        Way::Now => &ARROW,
+        Way::Later => &CLOCK,
+    }
 }
 
 fn heads(rows: &[Choice], i: usize) -> bool {
@@ -225,19 +280,44 @@ pub(super) fn draw_send(c: &Canvas, press: Press) {
         };
         let edge = if paint::high() { k.edge } else { fill };
         c.boxed(face, fill, edge);
-        const ARROW: [u16; 9] = [16, 8, 4, 2, 8191, 2, 4, 8, 16];
-        c.glyph(&ARROW, 13, c.w / 2, c.h / 2, k.champagne_ink);
+        // While the job works Send wears the mark of its own way; else it is the arrow.
+        let mark = way_mark(WAYS.get().unwrap_or(Way::Now));
+        c.glyph(mark, 13, c.w / 2, c.h / 2, k.champagne_ink);
     }
     if press.focused {
         c.focus(face);
     }
 }
 
-/// The open list's own box, its find field's rule beneath.
+/// The press beside Send while the job works: the other way to send, quiet, in the kit's own
+/// lines.
+pub(super) fn draw_other_way(c: &Canvas, press: Press) {
+    let k = kit();
+    let area = c.full();
+    if (press.hot || press.pressed) && !press.disabled {
+        c.boxed(area, if press.pressed { k.well } else { k.on }, k.edge_hi);
+    }
+    let ink = if press.disabled {
+        k.quiet
+    } else if press.hot || press.focused {
+        k.ink
+    } else {
+        k.label
+    };
+    let mark = way_mark(chat::ENTER_WHILE_IT_WORKS.other());
+    c.glyph(mark, 13, c.w / 2, c.h / 2, ink);
+    if press.focused {
+        c.focus(area);
+    }
+}
+
+/// The open list's own box, its find field's rule beneath where it has one.
 pub(super) fn draw_box(c: &Canvas) {
     let k = kit();
     c.boxed(c.full(), k.raise, k.edge_hi);
-    c.fill(c.px(1), c.px(35), c.w - 2 * c.px(1), c.px(1), k.rule);
+    if !PLAIN.get() {
+        c.fill(c.px(1), c.px(35), c.w - 2 * c.px(1), c.px(1), k.rule);
+    }
 }
 
 /// `below` is how much of the list lies under this row's top, in device pixels.
@@ -363,12 +443,31 @@ impl App {
         self.picker.asked = Some(picker);
         self.ask_choices(picker, "")
     }
+    /// The short list behind the project's name in the open job's head: its folder in
+    /// Explorer, and in each editor found. Its rows come from the reader, as a picker's do.
+    pub(super) fn open_place(&mut self) -> Outcome {
+        if self.picker.shuts(PLACE_LIST) {
+            self.close_picker();
+            return Ok(());
+        }
+        if !self.connected || self.home || self.reviewing() || !panel::has_folder() {
+            return Ok(());
+        }
+        self.close_picker();
+        self.close_plan();
+        if self.pane != room::Pane::Talk {
+            self.show_pane(room::Pane::Talk)?;
+        }
+        self.picker.asked = Some(PLACE_LIST);
+        self.tell_installed()?;
+        self.ask_choices(PLACE_LIST, "")
+    }
     fn ask_choices(&self, picker: usize, typed: &str) -> Outcome {
         let typed = hex(typed.trim()).filter(|hex| !hex.is_empty());
         self.reader.send(format!(
             "choose {} {} open {}",
             self.chat.turn(),
-            crate::model::PICKERS[picker],
+            list_name(picker),
             typed.as_deref().unwrap_or("-")
         ))
     }
@@ -386,6 +485,10 @@ impl App {
             return;
         }
         let first = !self.picker.shown;
+        // The lists that are no picker's are all rows, with no field to find in; the one that
+        // follows his words changes with them, and leaves the keyboard in his words.
+        let plain = choices.picker >= PLACE_LIST;
+        let follows = choices.picker == AT_LIST;
         let dpi = unsafe { GetDpiForWindow(self.window.0) }.max(96) as i32;
         let chosen = choices.rows.iter().position(|row| row.chosen);
         let words: Vec<String> = choices
@@ -405,10 +508,11 @@ impl App {
                 words
             })
             .collect();
-        CHOICES.with_borrow_mut(|list| {
+        let resized = CHOICES.with_borrow_mut(|list| {
             list.rows = choices.rows;
             list.empty = choices.empty;
-            if first {
+            let before = list.size;
+            if first || follows {
                 let rows: i32 = (0..list.rows.len()).map(|i| height_of(&list.rows, i)).sum();
                 let widest = paint::with_canvas(self.window.0, dpi, |c| {
                     list.rows
@@ -428,9 +532,22 @@ impl App {
                 // A long list keeps a scroll bar beside its rows.
                 let bar = if rows > SHORT { 18 } else { 0 };
                 let wide = (widest * 96 + dpi - 1) / dpi + 10 + 34 + 2 + bar;
-                let tall = rows_within(&list.rows, MOST).clamp(ONE_LINE, MOST);
-                list.size = [wide.clamp(248, 420), tall];
+                // With no row it is as high as the line that says why.
+                let tall = if list.rows.is_empty() {
+                    ONE_LINE
+                } else {
+                    rows_within(&list.rows, MOST).clamp(ONE_LINE, MOST)
+                };
+                // A short list of acts is as wide as its words; a picker's has room to find in;
+                // the one of files keeps one width while its rows come and go.
+                let wide = if follows {
+                    AT_WIDE
+                } else {
+                    wide.clamp(if plain { 190 } else { 248 }, 420)
+                };
+                list.size = [wide, tall];
             }
+            list.size != before
         });
         // What he types keeps the first row found under Enter; the list opens on what is chosen.
         let top = CHOICES.with_borrow(|list| list.rows.iter().position(|row| !row.tells));
@@ -438,6 +555,7 @@ impl App {
         rail::fill(&self.window, POP_LIST, &words, at, 0);
         if first {
             self.picker.shown = true;
+            PLAIN.set(plain);
             paint::hint(&self.window, POP_FIND, "Type to find");
             self.window.text(POP_FIND, "");
             motion::sheet(self.window.0);
@@ -445,15 +563,24 @@ impl App {
             if let Some(at) = chosen {
                 self.window.send(POP_LIST, LB_SELECT, at, 0);
             }
-            self.window.focus(POP_FIND);
+            if !follows {
+                self.window.focus(if plain { POP_LIST } else { POP_FIND });
+            }
         } else {
-            self.window.repaint(&[POP_LIST]);
+            // Other rows may make it another height.
+            if resized {
+                layout(self.window.0);
+            }
+            self.window.repaint(&[POP, POP_LIST]);
         }
     }
 
     pub(super) fn close_picker(&mut self) {
-        if self.picker.asked.take().is_none() {
+        let Some(picker) = self.picker.asked.take() else {
             return;
+        };
+        if picker == AT_LIST {
+            self.at_closed();
         }
         if !std::mem::take(&mut self.picker.shown) {
             return;
@@ -461,7 +588,11 @@ impl App {
         let held = matches!(self.focused(), POP_FIND | POP_LIST);
         self.compose();
         if held {
-            self.window.focus(chat::DRAFT);
+            // The keyboard goes back where it was: to the press a list hangs from, where it
+            // has one of its own that shows.
+            let own = own_control(picker);
+            let back = picker >= PLACE_LIST && own != 0 && town::shown(self.window.0, own);
+            self.window.focus(if back { own } else { chat::DRAFT });
         }
     }
 
@@ -469,6 +600,13 @@ impl App {
         let Some(picker) = self.picker.listed() else {
             return Ok(());
         };
+        // The window's own lists are taken here; a picker's row is the reader's to take.
+        match picker {
+            AT_LIST if self.at_takes(row) => return self.at_take(row),
+            AT_LIST => return Ok(()),
+            ADD_MENU => return self.take_add(row),
+            _ => {}
+        }
         let id = CHOICES.with_borrow(|list| {
             let row = list.rows.get(row).filter(|row| !row.tells);
             row.map(|row| row.id)
@@ -477,11 +615,13 @@ impl App {
             return Ok(());
         };
         self.close_picker();
-        self.window.focus(chat::DRAFT);
+        if picker != PLACE_LIST {
+            self.window.focus(chat::DRAFT);
+        }
         self.reader.send(format!(
             "choose {} {} take {id}",
             self.chat.turn(),
-            crate::model::PICKERS[picker]
+            list_name(picker)
         ))
     }
 
@@ -489,6 +629,28 @@ impl App {
     pub(super) fn picker_key(&mut self, key: usize, ctrl: bool) -> Outcome<bool> {
         let count = self.window.send(POP_LIST, LB_COUNT, 0, 0);
         let at = self.window.send(POP_LIST, LB_CURRENT, 0, 0).max(0);
+        // The list of files follows his words, and the keyboard stays in them: Esc shuts it
+        // and leaves the words, Enter or Tab takes a row, and with no row to take each does
+        // what it always does.
+        if self.picker.listed() == Some(AT_LIST) {
+            let shift = unsafe { GetKeyState(0x10) } < 0;
+            match key {
+                0x1b => {
+                    self.at_dismiss();
+                    return Ok(true);
+                }
+                0x0d | 0x09 if !shift && !ctrl && self.at_takes(at as usize) => {
+                    self.at_take(at as usize)?;
+                    return Ok(true);
+                }
+                0x0d | 0x09 => {
+                    self.close_picker();
+                    return Ok(false);
+                }
+                0x26 | 0x28 | 0x21 | 0x22 => {}
+                _ => return Ok(false),
+            }
+        }
         let step = match key {
             0x1b | 0x09 => {
                 self.close_picker();
@@ -511,6 +673,9 @@ impl App {
         if count > 0 {
             let next = CHOICES.with_borrow(|list| step_to(&list.rows, at as usize, step));
             self.window.send(POP_LIST, LB_SELECT, next, 0);
+            if self.picker.listed() == Some(AT_LIST) {
+                self.at_said(next);
+            }
         }
         Ok(true)
     }
@@ -524,17 +689,17 @@ impl App {
         if hwnd != self.window.0 && matches!(id, POP | POP_FIND | POP_LIST) {
             return;
         }
-        if id == PICK + picker as i32 {
+        if id == own_control(picker) {
             self.picker.shut = Some((picker, Instant::now()));
         }
         self.close_picker();
     }
 
-    /// What the message box's key does now: with work under way and nothing written, it stops it.
-    pub(super) fn show_stop(&self, stops: bool) {
-        if STOPS.replace(stops) != stops {
-            self.window
-                .say(chat::SEND, if stops { "Stop" } else { "Send" });
+    /// What the message box's key does now: with work under way and nothing written, it stops
+    /// it; with something written, it sends it Send's own way of the two there then are.
+    pub(super) fn show_send(&self, stops: bool, ways: Option<Way>) {
+        if (STOPS.replace(stops), WAYS.replace(ways)) != (stops, ways) {
+            self.window.say(chat::SEND, send_name(stops, ways));
             self.window.repaint(&[chat::SEND]);
         }
     }
@@ -542,10 +707,44 @@ impl App {
 pub(super) fn stops() -> bool {
     STOPS.get()
 }
+/// Send's own way while the open job works; none while there is one way to send.
+pub(super) fn ways() -> Option<Way> {
+    WAYS.get()
+}
+/// What Send is called: what a press on it does at this moment.
+fn send_name(stops: bool, ways: Option<Way>) -> &'static str {
+    match (stops, ways) {
+        (true, _) => "Stop",
+        (false, Some(way)) => chat::way_act(way),
+        (false, None) => "Send",
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_is_called_by_what_a_press_on_it_does_and_each_way_has_its_mark() {
+        assert_eq!(send_name(false, None), "Send");
+        assert_eq!(send_name(true, None), "Stop");
+        assert_eq!(send_name(true, Some(Way::Now)), "Stop");
+        assert_eq!(send_name(false, Some(Way::Now)), "Send into the work now");
+        assert_eq!(
+            send_name(false, Some(Way::Later)),
+            "Send after this is done"
+        );
+        // An arrow for what goes now, a clock for what waits: each fits Send's 13 columns.
+        assert_ne!(way_mark(Way::Now), way_mark(Way::Later));
+        for way in [Way::Now, Way::Later] {
+            let mark = way_mark(way);
+            assert!(mark.len() <= 13 && mark.iter().all(|row| *row < 1 << 13));
+            // It is drawn whole about its middle: as much of it left as right.
+            let mirrored =
+                |row: &u16| (0..13).all(|col| (row >> col) & 1 == (row >> (12 - col)) & 1);
+            assert!(way == Way::Now || mark.iter().filter(|row| !mirrored(row)).count() == 1);
+        }
+    }
 
     #[test]
     fn the_chevron_follows_the_whole_words_and_the_quiet_ones_give_way_first() {

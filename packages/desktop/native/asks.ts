@@ -183,6 +183,8 @@ export function makeAsks(
       waiting
         .filter(({ questions }) => !questions?.length)
         .map(({ callId, tool, sessionId: from }) => ({ callId, tool, own: from === sessionId })),
+    /** Whether anything waits on him here, a request or a question. */
+    asks: () => waiting.length > 0,
     reply(serial: number, picks: readonly number[], own: string | undefined) {
       questions?.reply(serial, picks, own);
     },

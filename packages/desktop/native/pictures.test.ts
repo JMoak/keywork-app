@@ -294,16 +294,22 @@ test("pictures go out with his words, stand beside them at once, and their files
       expect(window.last("chat")).toContain("\tdoing\t");
     });
 
-    // While it works the next one waits its turn, and stands at the foot above the running line.
+    // While it works the next one waits, and the line by the message box says so in plain words.
     const alone = put("2-1.png");
     await send(2, `- ${hex(alone)}`);
     expect(prompts().at(-1)?.[1]).toEqual({ text: "", behavior: "queue", images: [image(png)] });
-    expect(window.last("sent")).toBe("sent\t1\t2\t1\tQueued after the current turn.");
+    expect(window.last("sent")).toBe(
+      "sent\t1\t2\t1\tYour message waits until Pip is done with this.",
+    );
     await eventually(() => expect(existsSync(alone)).toBe(false));
-    expect(said(window.last("chat")).slice(-2)).toEqual([
-      ["user", "q1 picture", ""],
-      ["doing", expect.stringMatching(/^q\d+ s$/), "Working"],
-    ]);
+    // The engine says it holds it: it stands under the running line, marked as waiting, with
+    // its picture and the number it is taken back by.
+    await eventually(() =>
+      expect(said(window.last("chat")).slice(-2)).toEqual([
+        ["doing", expect.stringMatching(/^q\d+ s$/), "Working"],
+        ["waiting", "qwaits until this is done\x1eq1 picture\x1es1", ""],
+      ]),
+    );
     // A message without pictures goes as it always did.
     garden.replies("times", "It leans on the old margin.");
     await send(3, `${hex("Thanks")}`);
@@ -510,8 +516,9 @@ test("only whole pictures pass the list of allowed acts, on the two routes that 
   await expect(
     setup.startCreatureProjectThread("pip", "garden-id", { ...start, pictures: [good] } as never),
   ).rejects.toThrow("Unsupported");
-  // The list takes pictures on these two routes and nowhere else, and still queues only.
-  await expect(talk.prompt("s1", "hi", "steer")).rejects.toThrow("Unsupported");
+  // The list takes pictures on these two routes and nowhere else, and his words the two ways the
+  // window sends them and no third.
+  await expect(talk.prompt("s1", "hi", "now" as never)).rejects.toThrow("Unsupported");
   await expect(client.prompt("s1", "hi", "queue")).rejects.toThrow("Read only");
   expect(posts).toEqual([]);
 

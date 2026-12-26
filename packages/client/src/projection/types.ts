@@ -111,6 +111,11 @@ export interface EndingEntry {
   readonly text: string;
   readonly prompt: string | undefined;
   readonly replay: boolean;
+  /**
+   * The turn ended only to make way for words sent into the work (since contract 1.49): nothing
+   * was stopped, so a surface may draw no line for it.
+   */
+  readonly madeWay?: true;
 }
 
 export type NoticeLevel = "info" | "error" | "progress";

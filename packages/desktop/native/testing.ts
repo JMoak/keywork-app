@@ -60,6 +60,43 @@ export function choicesOf(line: string) {
   });
 }
 
+/**
+ * A clock for the sample that a test steps by hand. Nothing the sample waits for happens until the
+ * test lets that much of the sample's own time pass, and then it happens in the order and at the
+ * moments it was due, so a test finds the sample at exactly the step it asks for, however slow the
+ * machine is. Give `clock` to the sample as its `Practice.clock`.
+ */
+export function handClock() {
+  let now = 0;
+  let made = 0;
+  const due: { at: number; made: number; then: () => void }[] = [];
+  return {
+    clock(ms: number, then: () => void) {
+      const wait = { at: now + ms, made: made++, then };
+      due.push(wait);
+      return () => {
+        const place = due.indexOf(wait);
+        if (place >= 0) due.splice(place, 1);
+      };
+    },
+    /** Lets `ms` of the sample's time pass: all that is due within it happens, in its order. */
+    pass(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        due.sort((a, b) => a.at - b.at || a.made - b.made);
+        const [next] = due;
+        if (!next || next.at > until) break;
+        due.shift();
+        now = next.at;
+        next.then();
+      }
+      now = until;
+    },
+    /** How many waits are still to come. */
+    ahead: () => due.length,
+  };
+}
+
 /** The last line of one kind the reader sent. */
 export function lastOf(lines: readonly string[], kind: string) {
   return lines.findLast((line) => line.startsWith(`${kind}\t`)) ?? "";
@@ -106,6 +143,8 @@ export async function openedOn(
   more: Partial<Snapshot> = {},
   drafts?: Drafts,
   kept?: Kept,
+  /** What finds his editors; without it nothing of a job leaves the window. */
+  outside?: Parameters<typeof session>[7],
 ) {
   const lines: string[] = [];
   let doings: Doings | undefined;
@@ -120,6 +159,7 @@ export async function openedOn(
     undefined,
     drafts,
     kept,
+    outside,
   );
   const settle = async () => {
     let count: number;
@@ -342,8 +382,8 @@ export function pictureDesk() {
 
 /**
  * The lines of a `chat` line as the window is to read them: each line's role, tail and words, and
- * for words of his that pictures went with, each picture's file, width and height. It throws when
- * the fields do not come out even.
+ * for words of his that pictures went with, said or still waiting, each picture's file, width and
+ * height. It throws when the fields do not come out even.
  */
 export function chatOf(line: string) {
   const [kind, , , , count, ...fields] = line.split("\t");
@@ -359,7 +399,8 @@ export function chatOf(line: string) {
   for (let n = 0; n < Number(rest[0]); n++) {
     const [index, pictures] = [Number(rest[at]), Number(rest[at + 1])];
     const said = lines[index];
-    if (said?.role !== "user" || !(pictures > 0)) throw new Error(`Not his line: ${index}`);
+    const his = said?.role === "user" || said?.role === "waiting";
+    if (!said || !his || !(pictures > 0)) throw new Error(`Not his line: ${index}`);
     for (let k = 0; k < pictures; k++) {
       const [path = "", width = "", height = ""] = rest.slice(at + 2 + k * 3, at + 5 + k * 3);
       said.pictures.push({ path, width: Number(width), height: Number(height) });

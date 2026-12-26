@@ -73,7 +73,7 @@ export function openStead(place: ReaderPlace, announce: (line: string) => void):
   const picks = keptPicks(join(readerUserData(place), "native-window.json"), files);
   let come = false;
   // Trying again while a card stands, or an update runs, waits for that one.
-  let preparing: Promise<void> | undefined;
+  let preparing: Promise<boolean> | undefined;
   const prepare = (gates: Gates) => {
     preparing ??= prepareEngine(consentPlace(place), gates).finally(() => {
       preparing = undefined;
@@ -189,9 +189,10 @@ type EnginePlace = Pick<NodeConsentSeams, "userData" | "sidecar"> & Partial<Node
 /**
  * Sees that the shared engine is there, agreed to and new enough, on the cards of the first minute.
  * A card that only tells of something in the way offers to try again; what he declines stays as it
- * is, and the window says that Stead did not open.
+ * is, and the window says that Stead did not open. Answers whether the engine beside the reader is
+ * the one in charge: `false` while it waits behind an older one, which the next start asks about again.
  */
-export async function prepareEngine(place: EnginePlace, gates: Gates): Promise<void> {
+export async function prepareEngine(place: EnginePlace, gates: Gates): Promise<boolean> {
   const run = place.run ?? sidecarRunner(nodeInstallPatienceMs);
   let declined = false;
   /** From his yes until the engine is up, which takes a moment and says so. */
@@ -203,12 +204,14 @@ export async function prepareEngine(place: EnginePlace, gates: Gates): Promise<v
     folder: undefined,
     async ask(card) {
       const { answer } = await gates.ask(consentGate(card));
-      declined = answer !== "yes";
-      starting = declined ? undefined : "asked";
-      return !declined;
+      const yes = answer === "yes";
+      // A card he may pass by leaves the window to open on the engine that runs now.
+      declined = !yes && card.optional !== true;
+      starting = yes ? "asked" : undefined;
+      return yes;
     },
     async tell(card) {
-      await gates.ask(toldGate(card, updated ? "Go on" : "Try again"));
+      await gates.ask(toldGate(card, updated || card.goesOn ? "Go on" : "Try again"));
     },
     async run(binary, args, cwd) {
       const updating = runsToItsEnd(args);
@@ -235,7 +238,8 @@ export async function prepareEngine(place: EnginePlace, gates: Gates): Promise<v
           ? "It works through the shared engine, which background work turns on."
           : "It needs the newer engine. Nothing was changed.",
       ]);
-    if (offer.kind !== "failed" && offer.kind !== "kept-older") return;
+    if (offer.kind !== "failed" && offer.kind !== "kept-older")
+      return !("waits" in offer && offer.waits === true);
   }
 }
 

@@ -326,7 +326,7 @@ test("an open job takes another effort and mode at once, and another model when 
     await window.take("asks", 1);
     await window.take("agent", 0);
     expect(window.last("notice")).toBe(
-      "notice\t1\tIt goes on with GPT-5.5 once this turn is over.",
+      "notice\t1\tIt goes on with GPT-5.5 once it is done with this.",
     );
     expect(window.picks()).toEqual([
       ...["agent|Codex|GPT-5.5", "effort|Low|", "asks|Your own settings|"],

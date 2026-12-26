@@ -196,6 +196,55 @@ test("an update he puts off leaves everything as it is", async () => {
   expect(minute.said).not.toContain("upgrade");
 });
 
+const waiting = {
+  kind: "attached",
+  runtime: { version: "0.3.0", contract: expectedContract },
+  deferred: { version: bundledEngineVersion, reason: "runtime-running" },
+};
+const fix = {
+  ...{ kind: "needed", serves: 2, working: [], open: [] },
+  from: { version: "0.3.0", contract: expectedContract },
+  to: { version: bundledEngineVersion, contract: expectedContract },
+};
+
+test("a newer engine on the same contract is offered, and takes over when he agrees", async () => {
+  const minute = firstMinute(
+    {
+      ...{ status: [status], install: [waiting], check: [fix] },
+      upgrade: [{ kind: "brought-forward", left: [] }],
+    },
+    ["yes"],
+    true,
+  );
+  expect(await minute.prepare()).toBe(true);
+  expect(minute.said).toEqual([
+    ...["install", "check", "Update the engine on desk? [Update, Not now] yes"],
+    ...["Updating the engine.", "upgrade", "-"],
+  ]);
+});
+
+test("an update that can wait, put off, still opens the window", async () => {
+  const minute = firstMinute({ status: [status], install: [waiting], check: [fix] }, ["no"], true);
+  // Not settled: the window opens, and the next start asks again.
+  expect(await minute.prepare()).toBe(false);
+  expect(minute.said).toEqual([
+    ...["install", "check", "Update the engine on desk? [Update, Not now] no"],
+  ]);
+});
+
+test("an update that can wait and went back says so once, and the window opens", async () => {
+  const minute = firstMinute(
+    { status: [status], install: [waiting], check: [fix], upgrade: [refused] },
+    ["yes", "on"],
+    true,
+  );
+  expect(await minute.prepare()).toBe(false);
+  expect(minute.said.filter((line) => line.includes("["))).toEqual([
+    "Update the engine on desk? [Update, Not now] yes",
+    "The engine on desk was not updated. [Go on] on",
+  ]);
+});
+
 test("each way starting can fail is told in the Electron shell's words", () => {
   const ticket: ServerTicket = { url: "http://127.0.0.1:4242", token: "secret-token" };
   const cases: [ServeFailure, string[]][] = [

@@ -8,6 +8,7 @@ import {
   forwardCard,
   leftBehindCard,
   newerEngineReady,
+  newerEngineWaits,
   olderEngineInTheWay,
   stayedCard,
 } from "./engine-forward.ts";
@@ -59,12 +60,16 @@ export interface ConsentCard {
   detail: string;
   install: string;
   decline: string;
+  /** He may pass it by: the app opens whatever he answers. */
+  optional?: true;
 }
 
 export interface FailureCard {
   title: string;
   message: string;
   detail: string;
+  /** What it tells of did not keep the app from opening. */
+  goesOn?: true;
 }
 
 export interface SidecarRun {
@@ -90,11 +95,12 @@ export interface NodeConsentSeams {
   now(): Date;
 }
 
+/** `waits`: a newer engine that came with this app could take over and has not. */
 export type NodeOffer =
-  | { kind: "answered"; answer: NodeAnswer }
+  | { kind: "answered"; answer: NodeAnswer; waits?: true }
   | { kind: "no-sidecar" }
   | { kind: "declined" }
-  | { kind: "installed" }
+  | { kind: "installed"; waits?: true }
   | { kind: "kept-older" }
   | { kind: "failed"; code: number | null; detail: string };
 
@@ -154,9 +160,42 @@ export async function offerNodeAtFirstRun(
     await seams.tell(nodeFailureCard(seams.machine, ran.code, detail, profile));
     return { kind: "failed", code: ran.code, detail };
   }
+  const waits =
+    ran.code === 0 &&
+    newerEngineWaits(ran.output) &&
+    (await offerWaitingEngine(seams, profile, installation));
   await seams.writeText(join(seams.userData, runtimeConsumerFile), `${installation}\n`);
   await recordAnswer(seams, "installed");
-  return earlier === "installed" ? { kind: "answered", answer: earlier } : { kind: "installed" };
+  const still = waits ? { waits } : {};
+  return earlier === "installed"
+    ? { kind: "answered", answer: earlier, ...still }
+    : { kind: "installed", ...still };
+}
+
+/**
+ * A newer engine on the same contract is stored and waits while the older one runs. He is asked at
+ * this start, before this app holds the engine. The app opens whatever he answers, and on the older
+ * engine when the update goes back. While another window holds the engine the update would be
+ * refused, so nothing is asked. Answers whether a newer engine that could take over still waits
+ * afterwards, which is when the next start asks again.
+ */
+async function offerWaitingEngine(
+  seams: NodeConsentSeams,
+  profile: ProductProfile,
+  installation: string,
+): Promise<boolean> {
+  const forward = { ...seams, profile, installation };
+  const newer = await newerEngineReady(forward);
+  if (newer === undefined) return false;
+  if (newer.open.length > 0) return true;
+  if (!(await seams.ask(forwardCard(newer, seams.machine, profile)))) return true;
+  const brought = await bringEngineForward(forward);
+  if (brought.kind === "failed") {
+    await seams.tell({ ...stayedCard(brought.detail, seams.machine, profile), goesOn: true });
+    return true;
+  }
+  if (brought.left.length > 0) await seams.tell(leftBehindCard(brought.left, profile));
+  return false;
 }
 
 async function offerForward(

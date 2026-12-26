@@ -57,12 +57,17 @@ A press on one shows that project’s jobs.
 | Ctrl+H | Go home |
 | Ctrl+T | Switch focus between the jobs and the message box |
 | Up, Down, Enter in the jobs | Choose a job and open it |
-| Enter in the message box | Send. Shift+Enter adds a line. While a question or a request waits, your words answer it, and Enter with an empty box does nothing |
+| Enter in the message box | Send. Shift+Enter adds a line. While an agent program works the job, your words go into the work now. While a question or a request waits, your words answer it, and Enter with an empty box does nothing |
+| Alt+Enter in the message box | While an agent program works the job, send your words to wait until it is done with what it is at. At any other time in a job it sends as Enter does |
+| Up in the empty message box | Take back the latest of your messages that wait: it is in the box again |
+| @ in the message box | Name a file of the job's folder: a list over the box finds it as you type. Up and Down move in it, Enter or Tab takes the row, Esc shuts it and leaves your words. With no row to take, Enter sends |
 | Ctrl+. | Stop the work |
 | Ctrl+K, Ctrl+E, Ctrl+Shift+A | Choose the agent and model, the effort, or when it asks |
 | Ctrl+P, Ctrl+R at home | Choose the project or the creature |
 | Ctrl+O | Open another folder. It is also the last row of the project picker |
 | Ctrl+D, Ctrl+L | Open or close Changes or the Log |
+| Ctrl+Shift+D | Open the chosen changed file in your editor, at its first changed line. With Changes shut it opens them first |
+| Ctrl+Shift+O | Open the list behind the open job's project: its folder in Explorer, or in an editor. Up, Down and Enter take a row, Esc closes it |
 | Ctrl+U | Show each limit of a plan |
 | Alt with the letter on a request’s choice | Answer the request with it, wherever the keyboard is |
 | Alt+S | Show the whole request |
@@ -72,8 +77,8 @@ A press on one shows that project’s jobs.
 | Esc on a card | Give the keyboard back to the message box |
 | Ctrl+Enter | Send what you picked where a question takes several |
 | F6 | Go round the message box, the card where one stands, and the conversation |
-| J, K in the conversation | Move a ring to the next or the previous thing that can be pressed: a step, a block of code, a link |
-| Enter in the conversation | Press the ringed one: open the step in the Log, copy the block, or say where the link leads |
+| J, K in the conversation | Move a ring to the next or the previous thing that can be pressed: a step, a block of code, a link. A link the ring lands on says where it leads |
+| Enter in the conversation | Press the ringed one: open the step in the Log, copy the block, take back a message that waits, or open the link: a web address in your browser, a file of the job in your editor at its line |
 | C in the conversation | Copy the ringed block of code, or the first one in view |
 | Home, End in the conversation | Go to its start, or to its foot |
 | Ctrl+V in the message box | Paste: copied files are attached or give their paths, text is text, and a bitmap with no text beside it is attached |
@@ -117,9 +122,20 @@ or Left and Right, picks it: it steps forward and the name on the card stands ov
 ## The samples
 
 `--sample` opens the quiet day by itself. Pip is at work on an invitation. Send it a message
-and it reads, runs a check, writes its answer and carries its delivery to the hall.
+and it reads, runs a check, writes its answer and carries its delivery to the hall. Write again
+while it does and both ways to send are there: words sent to wait stand as waiting and can be
+taken back, and words sent into the work are said at once. Its reply names a file with its
+line, a page on the web and a file plainly (`src/invitation.tsx`, which is in the sample's
+folder and so is a press; `event.opens` and `localhost:3000` beside it are none), its Changes
+have **Open**, and the list behind its project's name has the folder and Cursor: each press
+says what it opened, and the sample's window starts nothing. An `@` in the message box lists the project's made-up files: a few folders, one the
+project ignores and names that begin with a dot. Moss's job on Sundays opens with a message
+that waits.
 `--sample --request` has Moss come with questions and Pip ask before it runs a command.
-`--sample --busy` has 16 creatures and 36 jobs in six projects.
+`--sample --busy` has 16 creatures and 36 jobs in six projects. One job at work holds two
+messages that wait, the second with a picture. Another at work is one the engine works itself,
+on this computer's small model: it has no clock, and words sent while it works wait. The busy
+day has two editors, so the list behind a project's name marks the one that opens files.
 `--sample --empty` is a new person’s first window: one creature and no jobs.
 `--sample --away` loses its engine after six seconds and finds it again.
 `--sample --first` with `engine`, `consent`, `creature`, `project` or `program` shows that card of
@@ -147,6 +163,16 @@ first job, not before.
 ```powershell
 & '.\target\preview\Stead Native.exe' --workspace 'C:/path/to/folder'
 ```
+
+A job you start in a project is handed over by the home, which gives the project ten seconds to
+take it. An agent program that runs your own start-up steps can need longer, and the home then
+refuses for the moment. The reader asks again by itself with the same request, a second apart,
+for up to about forty seconds, while the window shows the job starting; the same request starts
+one job however often it is asked. If the project still has not taken it, the line by the box
+says “This project took too long to start the job. Your words are still in the box: send them
+again, and it starts only once.”, which is true: your words stay in the box until they are a
+job's, and the same words sent again are the same request. A refusal the engine means (a
+project that is not trusted, a mode a program does not have) is told at once in its words.
 
 **Choose a folder…** in the project picker, or Ctrl+O, sets a folder up at once. Choosing it is the
 consent: the reader opens it, trusts it and binds the creature to it. Without a project a job goes to
@@ -233,12 +259,20 @@ the first two levels is the conversation's face, large and heavy; one below is t
 heavy. Code inside bold or slanted words has both looks. A block of code names its language and
 has **Copy** at its top right; a line too long for the column wraps and goes on two letters in
 from its own first letter. A link to a web address is underlined in the colour of work under
-way; a press on it shows where it leads in a tip and opens nothing yet. A file with a line,
-such as `src/booking/form.tsx:42`, is underlined in the work's face.
+way. A file or a folder named in backticks, `src/times.ts`, `README.md` or with its line
+`src/booking/form.tsx:42`, is underlined in the work's face once the reader has found it in
+the job's own folder. Words in backticks that name nothing there, `event.opens`, `v1.2.3` or
+`localhost:3000`, stay words of code, however like a file they are written. A link a creature
+made on purpose, `[the form](src/booking/form.tsx)`, is a link whether or not its file is
+there; a press on it says if it is gone. A tip says where a link leads as soon as the
+pointer is on it or the ring lands on it, and a press opens it outside the window (see below).
+A link that wraps is ringed, and pressed, on every line it stands on.
 
-Your own messages stand in a quiet box that hugs the words, as you wrote them. A message sent
-while the creature works stays at the conversation's foot in grey, with “waits for this turn to
-end” beside your name, until the conversation has it.
+Your own messages stand in a quiet box that hugs the words, as you wrote them.
+
+Work that ended before it was done says so in plain words where it ended: “Stopped before it
+was done.”, “Stopped before it was done: Stead's engine went away.”, “It could not finish
+this.”, or the reason the engine recorded for a failure.
 
 A press on a step opens the Log at that step with its output under it; a folded line such as
 “Read 6 files” opens at its first step. In a narrow window that is the Log's own tab. The
@@ -248,6 +282,174 @@ pointer is a hand over whatever can be pressed. A step that failed says so after
 A selection that runs over a table copies each row once, a tab between its cells. Copy on a
 block of code and that are the only times the window writes to the clipboard, and it does so
 only while it is the window in front.
+
+## Out of the window
+
+Three things leave the window, each by a press and by a key, and the line by the message box
+says what happened: “Opened src/a.ts at line 3 in Cursor.”, “Opened garden-site in Explorer.”,
+“Opened example.org in your browser.”, or why nothing was opened.
+
+* **A file, in your editor, at its line.** A file a creature names in its reply is a link: a
+  press on it, or Enter with the ring on it, opens it at the line it named, or as it stands
+  where it named none. In Changes, **Open** at the end of the panel's head, or
+  **Ctrl+Shift+D**, opens the chosen file at its first changed line.
+* **The job's folder.** Where the open job is stands after its title, the project and its
+  branch, with a small mark: a press on it, or **Ctrl+Shift+O**, opens a short list. “Open
+  folder” shows it in Explorer; “Open in Cursor” opens it in the editor. A narrow window shows
+  no head; the key opens the list there at the conversation's top.
+* **A web link, in your browser.** A press on an `http` or `https` link opens it.
+
+The editor is found, not asked for: Cursor, VS Code, VS Code Insiders, Windsurf and Zed, each
+in its usual place under your own programs (`%LOCALAPPDATA%\Programs`) and under everyone's
+(`%ProgramFiles%`), and wherever Windows' record of installed programs says it is. With more
+than one, the list names each, and the one you last opened a folder in from the window is the
+one a file opens in; that is kept with the window's other picks in `native-window.json`, and
+the list marks it “opens files”. With none, a file is shown selected in its folder, and the
+list has “Open folder” alone.
+
+What may leave is settled in the reader, which knows the job's own folder (the project's, or
+the copy of it the job works in). A path is taken from that folder, its links and junctions
+are followed, and what is really there must be a plain file, or a folder, inside that folder
+on one of this machine's own disks. Otherwise nothing starts, and the line says why: “That
+file is no longer there.”, “That path is outside this project. Nothing was opened.” A network
+place, a device, a `file:` address and every other address but `http` and `https` is refused
+as written, before anything is looked at. A web link is one only when a URL parser says its
+scheme is `http:` or `https:`, it has a host and no name or password; what is handed over is
+the parser's own writing of it. A creature's own conversation at home has no project folder,
+and opens no file.
+
+Which names in backticks are files is the reader's to say, since it knows the folder; the
+window never guesses by the look of the words, with a line after them or without. The reader takes the words in backticks of the open
+job's replies, outside blocks of code, keeps those that may be a name (no space at their ends,
+no address, a slash in them or a dot and a few letters at their end; at most three hundred,
+the newest reply's first), and settles each by the rules above, away from anything that is
+drawn. It tells the window the ones that are there (`names`), and the conversation is drawn
+again. A name is looked for once, a moment after it is said. All are looked for again when a
+reply or the work has ended and when the job's changes are others than before, and never by
+the clock: a file a creature writes later becomes a press by itself. A press settles the name again at that
+moment, so one that has gone since says “That file is no longer there.” A job with no folder
+of its own has nothing looked for.
+
+The window starts what the reader settled, because it is the one in front when you press, and
+only in three ways (`src/win32/out.rs`):
+
+* an editor's own program, started directly with its arguments, each its own: `--goto
+  <path>:<line>` for Cursor, VS Code and Windsurf, `<path>:<line>` for Zed. Nothing is started
+  as an editor whose file name is not one of those five programs', whatever the reader names;
+* Explorer, with a folder to show, or `/select,` and a file to show selected in its folder;
+* a web address, handed to Windows as it is.
+
+No file is ever given its own “open”, so a changed file that is a script is never run. No
+shell, command interpreter or script stands between the window and the program. All three go
+through one seam, `Seam::start`. In a sample and in the build's check that seam starts nothing
+and only notes what it would have started, for as long as that window runs; the sample's
+projects are folders among the temporary files and its editors are made up. None of this
+reaches the engine.
+
+## Writing while a creature works
+
+While an agent program (Claude Code, Codex) works the open job there are two ways to send, and
+the message box's row shows both once you have written something. **Enter**, or the arrow, sends
+your words into the work now, as Enter does in those programs' own windows: the program is
+handed them and takes them up at its next pause, with nothing it was doing cut short. The clock
+beside the arrow, or **Alt+Enter**, keeps them until the job is done with what it is at; then
+they are said and answered in their turn. The clock stands there only while such a job works
+and the box holds something to send.
+
+A job the engine works itself, on a model with no agent program behind it, has one way while it
+works: your words wait, with the waiting line and Take back as below, and there is no clock.
+Sending into that work would cut the step it is at, which Enter never does. The reader tells
+the window which kind the open job is, and holds the line itself: words the window asked to
+send into such a job's work are sent to wait. Each of the two has a tip that says which it is. The
+line by the message box says where your message went: “Your message goes into Pip's work now.”
+or “Your message waits until Pip is done with this.” A job at rest takes your words the one way
+there is, and says nothing. While a job waits for your answer to a request or a question,
+nothing goes into its work: what you send then waits, as the note there says.
+
+What waits stays in sight. Each message the engine holds stands under the running line at the
+conversation's foot, in grey in its own box, with “waits until this is done” beside your name
+and its pictures under its words. **Take back** beside that takes it back, by a press, or by
+Enter once J or K has put the ring on it. **Up** in the empty message box takes back the latest
+one. The latest goes back into the message box when the box is empty, with the pictures the
+reader still has of it; an earlier one, or any while the box holds something, is taken back
+and gone, and the line by the box says which happened. Words on their way into the work say
+“goes into the work now” and cannot be taken back.
+
+An engine at contract 1.49 or later says what waits whenever a conversation is read, so a
+message that was already waiting when the window started shows at once. An earlier engine tells
+it only as it changes: for that one the reader remembers it for each job while it runs, so a job
+you leave and open again shows what waits there, and a message already waiting when the window
+started shows once the engine next says so. Only your own messages show: what a creature's
+thread or an agent program put behind the work is not yours to take back.
+
+When your words go into a program's work, the engine ends its own turn of listening to make way
+for them. Nothing stopped, so the conversation draws no line for that ending: the step the
+program was at goes on above your words. That needs an engine that says so (contract 1.49); an
+earlier one's ending reads “Stopped before it was done.” there, as a real stop does.
+
+Which way Enter goes is one constant, `ENTER_WHILE_IT_WORKS` in `src/win32/chat.rs`. With the
+other value Enter keeps your words until the work is done and the press beside the arrow sends
+them into it; their marks, tips and keys follow.
+
+## Naming a file with @
+
+In the message box of a job in a project, `@` at the very start of your words, or right after
+white space or one of `( " ' [ { < = : ,`, opens a short list just over the box: at most eight
+rows, each a file's own name with its folder dimmer beside it, a folder with a slash after its
+name. What you type after the `@` up to the caret is what it looks for (letters, digits and
+`_ . / \ ~ -`), and the list follows as you type. At home it is the same for the project chosen
+for the new job; with no project, and in a creature's own conversation at home, `@` is a plain
+character.
+
+It scores exactly as the engine's own terminal does (`score` and `mentionScore` in `at.ts`), so
+that the same letters find the same file first in both. Both sides are compared in small
+letters.
+
+* A name is scored against what you typed: the same letters, 1000; a name that begins with
+  them, 500 and the count of them, less a hundredth of the name's length; otherwise every
+  letter must follow in its order, and counts 10 right after the one before it, 1 anywhere
+  else, and 5 more at the name's own start or right after a hyphen, less a hundredth of the
+  name's length.
+* Nothing typed: the fewer parts a path has, and then the shorter it is, the better.
+* Typed with a slash (a backslash is one): the whole path is scored.
+* Typed without one: the file's own name is scored too and counts 100 more than it scores; the
+  greater of that and the whole path's score counts, and a path whose name does not answer has
+  its whole path's score alone.
+* Listed are only paths made of letters, digits and `_ . / ~ -`: one with a space or anything
+  else could not be written after the `@`. A path with a part that begins with a dot is listed
+  only when what you typed begins with a dot or has `/.` in it.
+* The order is by score downward, then the shorter path, then by their letters. A folder is
+  scored without the slash after it.
+
+**Up** and **Down** move in the list, **Enter** or **Tab** takes the row, and so does a press
+on it. **Esc** shuts it and leaves your words as typed, and it stays shut while you go on with
+the same words. A space, the caret moved out of the words after the `@`, and sending shut it
+too. While it is open Enter takes a row and sends nothing; with nothing to take the list says
+“No file matches.” and Enter sends as it always does. What goes into your words is `@` and the
+path with forward slashes, then a space (`@src/times.ts `), in place of the `@` words you
+typed. A folder goes in with its slash and no space, and the list stays, on what is in that
+folder. The window attaches nothing and reads nothing of the file: the program reads it.
+
+The plus beside the arrow has the pointer's way. Where `@` names a file it opens a short list
+of its own, “Add pictures” and “Name a file”, each with its key beside it; “Name a file” puts
+an `@` at the caret, with a space before it where one is needed, and opens the list. Elsewhere
+the plus adds pictures, as it always did.
+
+The list comes from the engine's own listing of the project (`GET /tree` on the project's
+server), a folder at a time. It is a read, through the same read-only client as the feed, and
+it keeps to what the creature's tools may see; the window's own reader walks no disk and starts
+no `git`. It is gathered when you first type an `@` in a place, breadth first, never into a
+folder the project ignores, and into folders that begin with a dot only once you ask with a
+dot. What the project ignores is left out. A folder whose path you type is read by itself,
+ignored or not, so more of the path always finds more. The folder a project's history is kept
+in (`.git`) and the engine's own (`.keywork`) are never listed and never gone into, wherever
+they lie and whatever you type. The gathering stops at 400 folders,
+20,000 entries or four seconds; the list shows what there is while it gathers, and says in its
+last line when there is more: “More files than are listed here. Type more of the path.” The
+listing is kept for a job until its list of changes is another or you leave it, and at home
+until you choose another project; it is never read again on a timer. A job that works in a
+copy of its project is listed from where it works if the project's server lists that folder,
+and from the project if not.
 
 ## Pictures
 
@@ -379,9 +581,30 @@ rebuilding and keep personal files outside this generated directory.
 The hidden check uses real Windows controls and the packaged reader, and the build runs it on
 every sample. Each must open at home under a drawn town with its jobs in the list, or with its card
 of the first minute. `--away` must keep its rows, its conversation and a draft while the engine is
-gone, and send again after. In the quiet one it also finds a job, opens it, sends a message and starts the next while the reply
-comes, shows the changes beside the conversation, sees that each draft stays with its job, goes
-home with Esc and refreshes.
+gone, and send again after. In the quiet one it also finds a job, opens it, sends a message,
+sends another to wait while the reply comes, sees it stand as waiting, takes it back into the
+message box, starts the next, shows the changes beside the conversation, opens the chosen
+changed file, a page on the web, a file that the reply names with its line and one it names
+plainly, and the job's folder from the list behind its project's name, each as far as the
+seam, which must have noted the editor's own program with `--goto` and the file's line, the
+web address alone, the editor with the plain file alone, and Explorer with the folder, and
+must have started nothing. The file with its line and the plain name must have become
+presses by the reader's word, and the words in backticks beside them that name no file
+(`event.opens`, `localhost:3000`) must not have. It then types an `@` after the draft in the
+box and sees the list of the job's files over it, the shallowest first and nothing the project
+ignores; types letters and sees them narrow it to the files with them in their names; takes
+the first by Enter and sees its path in the words and nothing sent; and shuts the list by Esc
+on other words, which must stay as typed, with the job still open and the list shut while the
+same words go on. Then it opens a job that holds a waiting message, sees that each
+draft stays with its job, goes home with Esc and refreshes.
+
+One test starts a program, and runs only when it is asked for by name: it takes the line the
+reader gave (`STEAD_OUT_LINE`) through the real seam to a stand-in for the editor, a program
+of your own that writes its arguments to a file (`STEAD_OUT_WROTE`).
+
+```powershell
+cargo test --locked --offline -- --ignored the_stand_in_editor
+```
 
 ### Compare the town with Electron
 
@@ -436,17 +659,22 @@ then do real work in the folder.
   order, theme, patches and model list. It accepts a local ticket only
   after checking the workspace identity and contract. It disables redirects and
   keeps credentials out of UI messages. The feed client permits GET only. A separate
-  capability exposes queued prompts, answers to requests, stopping the work, the model, effort and
-  mode of a conversation, and setting up a creature, a folder and a job, over the same verified
-  connection. A grant beyond once passes only when it is a choice the asking program offered itself.
-  The UI never chooses a URL or a server call ID.
+  capability exposes his words, sent to wait behind the work at hand or to go into it, taking
+  back words that wait, answers to requests, stopping the work, the model, effort and mode of a
+  conversation, and setting up a creature, a folder and a job, over the same verified
+  connection. It neither sets waiting words aside for new ones nor puts them in another order. A grant beyond once passes only when it is a choice the asking program offered itself.
+  The UI never chooses a URL or a server call ID. What leaves the window for an editor,
+  Explorer or the browser is settled in the reader and started by the window, and is no act
+  of that capability: the engine hears of none of it.
 * There is one such connection to the home and one to each project in use. The home says who works on
   what (`/jobs`), and what each creature is doing is heard on the stream of the server it works on.
 * The reader reconciles the feed when the event stream opens or reports a gap.
   In between, it applies individual changes using the shared feed logic. The open job keeps
   its place in the list while you read it. Disconnect closes the conversation.
-  F5 checks a fresh ticket. Browsing never submits an answer, marks
-  items seen or opens an arbitrary local file.
+  F5 checks a fresh ticket. What an `@` may name is read from the project's own server, a
+  folder at a time (`/tree`), and from nowhere else. Browsing never submits an answer, marks
+  items seen or opens an arbitrary local file: a file opens only by his press, only where it
+  lies inside the open job's own folder, and only in an editor.
 * Opening the home or a project uses the same workspace host, consent and engine update as the
   Electron shell. The reader attaches to a compatible running server for the folder, asks the shared
   engine for one, or without a shipped engine starts `keywork serve` on loopback. It stops only the

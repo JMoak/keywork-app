@@ -3,6 +3,8 @@ import { clean } from "./source.ts";
 
 export const pickers = ["project", "creature", "agent", "effort", "asks"] as const;
 export type Picker = (typeof pickers)[number];
+/** The list behind the project's name in an open job's head. It is no picker of the message's. */
+export const placePicker = "place";
 
 export interface Pick {
   readonly id: Picker;
@@ -56,7 +58,13 @@ export function controlsFrame(turn: number, picks: readonly Pick[]) {
 }
 
 /** The rows of one picker that match what he typed; a whole group matches by its name. */
-export function choicesFrame(turn: number, picker: Picker, choices: readonly Choice[], typed = "") {
+export function choicesFrame(
+  turn: number,
+  picker: Picker | typeof placePicker,
+  choices: readonly Choice[],
+  typed = "",
+  none = "Nothing matches.",
+) {
   const words = typed.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const rows = choices.filter(({ name, group, note }) => {
     const text = `${name}\n${group ?? ""}\n${note ?? ""}`.toLocaleLowerCase();
@@ -66,7 +74,7 @@ export function choicesFrame(turn: number, picker: Picker, choices: readonly Cho
     "choices",
     turn,
     picker,
-    rows.length ? "" : "Nothing matches.",
+    rows.length ? "" : none,
     rows.length,
     ...rows.flatMap(({ group, id, name, note, tag, chosen, tells }) => [
       clean(group ?? "", 120),

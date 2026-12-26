@@ -2,7 +2,7 @@
 //! side panel, and the home page; how each folds in a narrower window; and what the pointer is on.
 
 use super::*;
-use crate::conversation::MOST_OFFERS;
+use crate::conversation::{ADD_MENU, AT as AT_LIST, MOST_OFFERS, PLACE as PLACE_LIST};
 use chat::{ASK, CANCEL, DRAFT, HISTORY, LAST_ASK, NOTE, REVIEW, SEND};
 use panel::Tab;
 use std::cell::{Cell, RefCell};
@@ -17,6 +17,9 @@ pub(super) const ROOMY: i32 = 2000;
 pub(super) const RAIL: i32 = 236;
 const FOLDED: i32 = 40;
 pub(super) const HEAD_ROW: i32 = 48;
+/// How far in the head's title begins, and the room round the words of the press after it.
+pub(super) const HEAD_LEFT: i32 = 20;
+pub(super) const PLACE_PAD: i32 = 6;
 const SWITCH_ROW: i32 = 44;
 /// How far a list of jobs reaches past its rows, so a scroll bar takes less from them.
 pub(super) const BAR_IN: i32 = 8;
@@ -109,6 +112,9 @@ pub(super) struct State {
     pub lines: i32,
     /// How many pictures are attached to the message box that shows.
     pub pictures: i32,
+    /// The open job works and the box holds something to send: the other way to send stands
+    /// beside Send.
+    pub later: bool,
     /// A picture is open large over the conversation: nothing of the room stands on it.
     pub viewing: bool,
     pub reviewing: bool,
@@ -187,6 +193,11 @@ pub(super) struct Measures {
     pub plan: [i32; 2],
     pub panel: i32,
     pub gate: gate::Needs,
+    /// What the open job's head needs: its title, its project with the mark that it opens a
+    /// menu, and its branch with its own mark; all nothing while no job is open.
+    pub head: [i32; 3],
+    /// The press that opens the chosen changed file; nothing where there is none to open.
+    pub open: i32,
 }
 
 impl Default for Measures {
@@ -219,6 +230,8 @@ impl Default for Measures {
                 answers: [86, 86, 86, 86],
                 stacked: false,
             },
+            head: [0; 3],
+            open: 0,
         }
     }
 }
@@ -367,6 +380,15 @@ pub(super) fn set_viewing(w: Handle, viewing: bool) {
     let mut state = STATE.get();
     if state.viewing != viewing {
         state.viewing = viewing;
+        STATE.set(state);
+        layout(w);
+    }
+}
+/// The other way to send stands beside Send, or no longer.
+pub(super) fn set_other_way(w: Handle, on: bool) {
+    let mut state = STATE.get();
+    if state.later != on {
+        state.later = on;
         STATE.set(state);
         layout(w);
     }
@@ -896,6 +918,15 @@ impl Room {
             }
             let middle = width >= ROOMY;
             room.talk(rail, body, column, height, [side > 0, middle], s, m);
+            // The list behind the project's name hangs under it; where a narrow window shows
+            // no head, at the conversation's top.
+            if s.pop == Some(PLACE_LIST) {
+                let (anchor, edge) = match room.find(PLACE) {
+                    Some(place) => (place.x + 9, place.y + place.height + 4),
+                    None => (rail + 14 + 9, body + 6),
+                };
+                room.popup(anchor, edge, rail + column, height - edge - 14, false, s, m);
+            }
         }
         if side > 0 {
             room.panel(width - side, top, side, height, s, m);
@@ -993,7 +1024,30 @@ impl Room {
     fn head(&mut self, x: i32, top: i32, width: i32, panel: bool, m: &Measures) {
         let end = x + width - if panel { 5 } else { SIDE };
         let changes = if panel { 0 } else { m.changes + 10 };
-        self.add(HEAD, x, top + 5, end - changes - x, HEAD_ROW - 7);
+        let row = end - changes - x;
+        // After the title stands where the job is, as a press of its own: its project, and its
+        // branch where there is room. The title keeps its words first, then the project, then
+        // the branch.
+        let [title, project, branch] = m.head;
+        let room = row - HEAD_LEFT - 10;
+        let lead = 10 - PLACE_PAD;
+        let alone = project + 2 * PLACE_PAD;
+        let place = if project == 0 {
+            0
+        } else if branch > 0 && title + lead + alone + branch <= room {
+            alone + branch
+        } else if title.min(160) + lead + alone <= room {
+            alone
+        } else {
+            0
+        };
+        if place == 0 {
+            self.add(HEAD, x, top + 5, row, HEAD_ROW - 7);
+        } else {
+            let title = title.min(room - lead - place);
+            self.add(HEAD, x, top + 5, HEAD_LEFT + title + 1, HEAD_ROW - 7);
+            self.add(PLACE, x + HEAD_LEFT + title + lead, top + 11, place, BUTTON);
+        }
         if !panel {
             self.add(CHANGES, end - m.changes, top + 11, m.changes, BUTTON);
         }
@@ -1087,11 +1141,22 @@ impl Room {
             return;
         }
         self.composer(left, box_top, wide, BOX + extra, s, m);
-        if let Some(picker) = s.pop {
-            let anchor = self.find(PICK + picker as i32).map_or(left, |p| p.x);
+        if let Some(picker) = s.pop.filter(|&picker| picker != PLACE_LIST) {
+            let anchor = self.hangs_from(picker, left);
             let most = box_top - 6 - top - 8;
             self.popup(anchor, box_top - 6, width + x, most, true, s, m);
         }
+    }
+
+    /// Where a list by the message box hangs from: its own picker; the plus for the plus's
+    /// own; and the box's own edge for the files an `@` names, which follow his words.
+    fn hangs_from(&self, list: usize, edge: i32) -> i32 {
+        let own = match list {
+            AT_LIST => return edge + 9,
+            ADD_MENU => ADD,
+            picker => PICK + picker as i32,
+        };
+        self.find(own).map_or(edge, |place| place.x)
     }
 
     /// The message box: his words over a row of pickers, and Send at the right.
@@ -1107,8 +1172,10 @@ impl Room {
         let shown = (0..5).filter(|&i| s.picks[i]);
         let mut widths = m.picks;
         let count = shown.clone().count() as i32;
-        // Send at the row's end, and before it the press that adds a picture.
-        let room = width - 9 - 44 - 34 - 4 * (count - 1).max(0);
+        // Send at the row's end; before it, while the job works, the other way to send; and
+        // before that the press that adds a picture.
+        let other = if s.later { 34 } else { 0 };
+        let room = width - 9 - 44 - 34 - other - 4 * (count - 1).max(0);
         // Pickers with long words give way to one another, the longest first.
         while shown.clone().map(|i| widths[i]).sum::<i32>() > room {
             let Some(longest) = shown.clone().max_by_key(|&i| widths[i]) else {
@@ -1124,7 +1191,10 @@ impl Room {
             self.add(PICK + i as i32, at, foot - 32, widths[i], 24);
             at += widths[i] + 4;
         }
-        self.add(ADD, x + width - 37 - 34, foot - 33, 30, BUTTON);
+        self.add(ADD, x + width - 37 - 34 - other, foot - 33, 30, BUTTON);
+        if s.later {
+            self.add(LATER, x + width - 37 - 34, foot - 33, 30, BUTTON);
+        }
         self.add(SEND, x + width - 37, foot - 33, 30, BUTTON);
     }
 
@@ -1141,7 +1211,10 @@ impl Room {
         m: &Measures,
     ) {
         let [wide, rows] = m.pop;
-        let around = 1 + 37 + 5;
+        // The lists that are no picker's are all rows; a picker's has a find field over them.
+        let plain = s.pop.is_some_and(|list| list >= PLACE_LIST);
+        let above = if plain { 5 } else { 37 };
+        let around = 1 + above + 5;
         let full = around + picker::whole_rows(rows.min(most.max(100) - around));
         let tall = (full * s.pop_shown.clamp(0, 1000) / 1000).max(1);
         let wide = wide.min(end - 16);
@@ -1150,11 +1223,17 @@ impl Room {
         let y = if up { edge - tall } else { edge };
         self.add(POP, x, y, wide, tall);
         let inner = |from: i32, height: i32| height.min(tall - from - 1);
-        if inner(8, 24) > 0 {
+        if !plain && inner(8, 24) > 0 {
             self.add(POP_FIND, x + 5, y + 8, wide - 10, inner(8, 24));
         }
-        if inner(37, 1) > 0 {
-            self.add(POP_LIST, x + 1, y + 37, wide - 2, inner(37, full - 37 - 5));
+        if inner(above, 1) > 0 {
+            self.add(
+                POP_LIST,
+                x + 1,
+                y + above,
+                wide - 2,
+                inner(above, full - above - 5),
+            );
         }
     }
 
@@ -1218,6 +1297,12 @@ impl Room {
         for (id, wide) in [(TAB_CHANGES, m.tabs[0]), (TAB_LOG, m.tabs[1])] {
             self.add(id, at, top + 9, wide, 28);
             at += wide + 4;
+        }
+        // The press that opens the chosen file in his editor, at the row's end, where the
+        // changes show and there is room after their tabs. Tab reaches it before the close.
+        let end = if beside { right - 36 - 8 } else { right - 12 };
+        if m.open > 0 && s.files > 0 && s.panel != Some(Tab::Log) && end - m.open >= at + 4 {
+            self.add(OPEN, end - m.open, top + 9, m.open, 28);
         }
         if beside {
             self.add(PANEL_SHUT, right - 36, top + 11, 24, 24);
@@ -1302,8 +1387,8 @@ impl Room {
                 self.home_list(i, x, y, column, height - y - 30);
             }
         }
-        if let Some(picker) = s.pop {
-            let anchor = self.find(PICK + picker as i32).map_or(left, |p| p.x);
+        if let Some(picker) = s.pop.filter(|&picker| picker != PLACE_LIST) {
+            let anchor = self.hangs_from(picker, left);
             self.popup(anchor, foot + 6, width, height - foot - 14, false, s, m);
         }
     }
@@ -1997,6 +2082,7 @@ mod tests {
         retry: false,
         lines: 1,
         pictures: 0,
+        later: false,
         viewing: false,
         reviewing: false,
         ask: 0,
@@ -2726,6 +2812,76 @@ mod tests {
     }
 
     #[test]
+    fn while_the_job_works_the_other_way_to_send_stands_beside_send_in_the_boxs_row() {
+        for [width, height] in [
+            [1280, 750],
+            [960, 600],
+            [550, 458],
+            [420, 465],
+            [1920, 1032],
+        ] {
+            for pictures in [0, 3] {
+                let state = |later| State {
+                    later,
+                    pictures,
+                    ..TALK
+                };
+                let what = format!("{width} by {height}, {pictures} pictures");
+                let one = fit(width, height, state(false));
+                let two = fit(width, height, state(true));
+                // With one way to send it is not there, and the row is as it always was.
+                assert!(!one.has(LATER), "{what}");
+                let [x, _, wide, _] = two.box_of(Part::Composer);
+                let (add, other, send) = (two.place(ADD), two.place(LATER), two.place(SEND));
+                // Send stays where it is; the other way has the place before it, of Send's own
+                // size and on its line; and the press that adds a picture steps aside.
+                assert_eq!(send, one.place(SEND), "{what}");
+                assert_eq!(
+                    [other.y, other.width, other.height],
+                    [send.y, send.width, send.height],
+                    "{what}"
+                );
+                assert_eq!([add.y, add.height], [send.y, send.height], "{what}");
+                assert!(right(add) <= other.x && right(other) <= send.x, "{what}");
+                assert_eq!(send.x - right(other), other.x - right(add), "{what}");
+                assert!(add.x > x && right(send) < x + wide, "{what}");
+                // The pickers give way to it, and none stands under it.
+                let picks: Vec<Place> = (two.places.iter())
+                    .filter(|p| (PICK..=LAST_PICK).contains(&p.id))
+                    .copied()
+                    .collect();
+                assert!(picks.iter().all(|pick| right(*pick) <= add.x), "{what}");
+                assert!(!picks.is_empty(), "{what}");
+                // Nothing else moves: his words, the conversation, the box itself.
+                for id in [DRAFT, HISTORY] {
+                    assert_eq!(two.place(id), one.place(id), "{what}");
+                }
+                assert_eq!(
+                    two.box_of(Part::Composer),
+                    one.box_of(Part::Composer),
+                    "{what}"
+                );
+            }
+        }
+        // The keyboard goes from the press that adds a picture to the other way, and then to
+        // Send; and back the same way.
+        let two = fit(
+            1280,
+            640,
+            State {
+                later: true,
+                ..TALK
+            },
+        );
+        assert_eq!(two.next(PICK + 4, false, |_| true), Some(ADD));
+        assert_eq!(two.next(ADD, false, |_| true), Some(LATER));
+        assert_eq!(two.next(LATER, false, |_| true), Some(SEND));
+        assert_eq!(two.next(SEND, true, |_| true), Some(LATER));
+        // At home there is one way to send.
+        assert!(fit(1280, 750, HOMEWARD).has(SEND) && !fit(1280, 750, HOMEWARD).has(LATER));
+    }
+
+    #[test]
     fn the_keyboard_goes_back_to_the_message_box_when_it_returns_unless_he_moved_it() {
         // The box gave way to a card and the keyboard was put in the conversation.
         let lent = Some(HISTORY);
@@ -3404,6 +3560,131 @@ mod tests {
     }
 
     #[test]
+    fn where_the_job_is_stands_after_its_title_as_a_press_and_gives_way_before_the_title() {
+        // A title 300 wide, a project 90 with its mark, a branch 110 with its own.
+        let m = Measures {
+            head: [300, 90, 110],
+            ..Measures::default()
+        };
+        let wide = measured(1280, 750, TALK, m);
+        let (head, place, key) = (wide.place(HEAD), wide.place(PLACE), wide.place(CHANGES));
+        // The title has what it needs and no more; the press begins its own pad before where
+        // the project's words always began, ten after the title.
+        assert_eq!([head.x, head.width], [RAIL, HEAD_LEFT + 300 + 1]);
+        assert_eq!(place.x + PLACE_PAD, RAIL + HEAD_LEFT + 300 + 10);
+        assert_eq!(place.width, 90 + 110 + 2 * PLACE_PAD);
+        assert!(right(head) <= place.x + PLACE_PAD && right(place) <= key.x - 10);
+        // It stands in the row's middle, as Changes does.
+        assert_eq!([place.y, place.height], [key.y, key.height]);
+        // In less room the branch goes first, then the press; the title is the last to be cut.
+        let row = |title: i32| {
+            let m = Measures {
+                head: [title, 90, 110],
+                ..m
+            };
+            let room = measured(1280, 750, TALK, m);
+            let width = room.find(PLACE).map_or(0, |place| place.width);
+            let end = room.find(PLACE).map_or(right(room.place(HEAD)), right);
+            assert!(end <= room.place(CHANGES).x - 10, "{title}");
+            (room.place(HEAD).width, width)
+        };
+        let whole = wide.place(CHANGES).x - 10 - RAIL - HEAD_LEFT - 10;
+        let lead = 10 - PLACE_PAD;
+        let alone = 90 + 2 * PLACE_PAD;
+        assert_eq!(row(whole - lead - alone - 110).1, alone + 110);
+        assert_eq!(row(whole - lead - alone - 109).1, alone);
+        // A long title is cut to leave the project its room, down to 160 of its own.
+        let (title, press) = row(2000);
+        assert_eq!(press, alone);
+        assert_eq!(title, HEAD_LEFT + whole - lead - alone + 1);
+        // With no job's words measured the head is the whole row, as it always was.
+        assert!(!fit(1280, 750, TALK).has(PLACE));
+        // A project alone, with no branch, is the press whole.
+        let bare = Measures {
+            head: [300, 90, 0],
+            ..m
+        };
+        assert_eq!(measured(1280, 750, TALK, bare).place(PLACE).width, alone);
+        // With the panel open the head ends before it, and the press with it.
+        let open = measured(1280, 750, PANEL, m);
+        assert!(right(open.place(PLACE)) <= open.box_of(Part::Panel)[0]);
+        // A narrow window shows no head, and so no press in it.
+        assert!(!measured(NARROW - 1, 750, TALK, m).has(PLACE));
+        assert!(!measured(1280, 750, HOMEWARD, m).has(PLACE));
+    }
+
+    #[test]
+    fn the_list_behind_the_projects_name_hangs_under_it_and_is_all_rows() {
+        let m = Measures {
+            head: [300, 90, 110],
+            pop: [190, 2 * 28],
+            ..Measures::default()
+        };
+        let pop = Some(PLACE_LIST);
+        let open = measured(1280, 750, State { pop, ..TALK }, m);
+        let (place, list, rows) = (open.place(PLACE), open.place(POP), open.place(POP_LIST));
+        assert_eq!([list.x, list.y], [place.x, foot(place) + 4]);
+        assert_eq!(list.width, 190);
+        // No find field stands over a list this short: its rows begin at its top.
+        assert!(!open.has(POP_FIND));
+        assert_eq!([rows.x, rows.y], [list.x + 1, list.y + 5]);
+        assert_eq!(foot(rows) + 5, foot(list));
+        // It is none of the message box's lists: nothing of it stands by the box.
+        assert!(foot(list) < open.place(DRAFT).y);
+        // A picker's own list keeps its find field, where it always stood.
+        let picker = measured(
+            1280,
+            750,
+            State {
+                pop: Some(2),
+                ..TALK
+            },
+            m,
+        );
+        assert!(picker.has(POP_FIND));
+        assert_eq!(picker.place(POP_LIST).y, picker.place(POP).y + 37);
+        // In a narrow window, which shows no head, it hangs at the conversation's top.
+        let narrow = measured(700, 750, State { pop, ..TALK }, m);
+        assert!(!narrow.has(PLACE) && narrow.has(POP_LIST) && !narrow.has(POP_FIND));
+        assert!(narrow.place(POP).y < narrow.place(DRAFT).y);
+        assert!(right(narrow.place(POP)) <= 700);
+    }
+
+    #[test]
+    fn the_press_that_opens_a_changed_file_stands_at_the_end_of_the_panels_head() {
+        let m = Measures {
+            open: 62,
+            ..Measures::default()
+        };
+        let open = measured(1280, 750, PANEL, m);
+        let (press, shut, log) = (
+            open.place(OPEN),
+            open.place(PANEL_SHUT),
+            open.place(TAB_LOG),
+        );
+        assert_eq!(press.width, 62);
+        assert_eq!(right(press) + 8, shut.x);
+        assert!(press.x >= right(log) + 4);
+        assert_eq!([press.y, press.height], [log.y, log.height]);
+        // With nothing to open, on the Log, and with the panel shut, it is not there.
+        assert!(!fit(1280, 750, PANEL).has(OPEN));
+        assert!(!measured(1280, 750, State { files: 0, ..PANEL }, m).has(OPEN));
+        let log = State {
+            panel: Some(Tab::Log),
+            ..PANEL
+        };
+        assert!(!measured(1280, 750, log, m).has(OPEN));
+        assert!(!measured(1280, 750, TALK, m).has(OPEN));
+        // A narrow window's own pane has no close of its own: the press stands at its end.
+        let side = State {
+            pane: Pane::Side,
+            ..PANEL
+        };
+        let narrow = measured(700, 750, side, m);
+        assert_eq!(right(narrow.place(OPEN)), 700 - 12);
+    }
+
+    #[test]
     fn a_long_title_takes_the_head_up_to_changes_and_no_further() {
         for changes in [60, 118, 210] {
             let m = Measures {
@@ -3489,6 +3770,53 @@ mod tests {
         // Low windows give it fewer lines before they give up the words above it.
         let low = fit(1280, 480, State { lines: 8, ..TALK });
         assert!(low.place(HISTORY).height >= 40);
+    }
+
+    #[test]
+    fn the_list_of_files_stands_over_the_box_at_its_own_edge_and_the_pluss_list_by_the_plus() {
+        // Eight rows of files, 440 wide, as the window measures them.
+        let m = Measures {
+            pop: [440, 8 * 28],
+            ..Measures::default()
+        };
+        for (width, height) in [(700, 750), (1280, 750), (1920, 1080)] {
+            let pop = Some(AT_LIST);
+            let talk = measured(width, height, State { pop, ..TALK }, m);
+            let field = talk.box_of(Part::Composer);
+            let (list, rows) = (talk.place(POP), talk.place(POP_LIST));
+            // Just above the box, flush with its own left edge, all rows and no find field.
+            assert_eq!(foot(list) + 6, field[1]);
+            assert_eq!(list.x, field[0]);
+            assert!(!talk.has(POP_FIND));
+            assert_eq!([rows.x, rows.y], [list.x + 1, list.y + 5]);
+            assert!(right(list) <= width - 8 + 1 && list.y > 0);
+            // At home the box stands at the top: the list hangs under it.
+            let home = measured(width, height, State { pop, ..HOMEWARD }, m);
+            let field = home.box_of(Part::Composer);
+            assert_eq!(home.place(POP).y, field[1] + field[3] + 6);
+            assert_eq!(home.place(POP).x, field[0]);
+        }
+        // Fewer rows make it lower, and its foot stays against the box.
+        let few = Measures {
+            pop: [440, 2 * 28],
+            ..m
+        };
+        let pop = Some(AT_LIST);
+        let high = measured(1280, 750, State { pop, ..TALK }, m).place(POP);
+        let low = measured(1280, 750, State { pop, ..TALK }, few).place(POP);
+        assert_eq!(foot(high), foot(low));
+        assert_eq!(high.height - low.height, 6 * 28);
+        // The plus's own short list hangs from the plus, over the box, and stays in the window.
+        let menu = Measures {
+            pop: [220, 2 * 28],
+            ..Measures::default()
+        };
+        let pop = Some(ADD_MENU);
+        let talk = measured(1280, 750, State { pop, ..TALK }, menu);
+        let (list, plus) = (talk.place(POP), talk.place(ADD));
+        assert_eq!(foot(list) + 6, talk.box_of(Part::Composer)[1]);
+        assert!(list.x <= plus.x && right(list) >= right(plus));
+        assert!(right(list) <= 1280 - 8 + 1 && !talk.has(POP_FIND));
     }
 
     #[test]

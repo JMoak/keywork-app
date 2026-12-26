@@ -32,10 +32,14 @@ export function readiedEngine(
   };
 }
 
-/** Opens at once with the engine that was ready last time; otherwise, and when that fails, makes ready. */
+/**
+ * Opens at once with the engine that was ready last time; otherwise, and when that fails, makes ready.
+ * Making ready answers `false` while the engine beside the reader has not taken over from an older
+ * one that runs: then nothing is kept, and the next start makes ready and asks again.
+ */
 export async function openReadied<T>(
   readied: Readied,
-  prepare: () => Promise<void>,
+  prepare: () => Promise<unknown>,
   open: () => Promise<T>,
 ): Promise<T> {
   if (await readied.same()) {
@@ -45,9 +49,9 @@ export async function openReadied<T>(
       await readied.forget();
     }
   }
-  await prepare();
+  const settled = await prepare();
   const opened = await open();
-  await readied.keep();
+  if (settled !== false) await readied.keep();
   return opened;
 }
 

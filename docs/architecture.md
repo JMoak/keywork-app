@@ -64,8 +64,13 @@ queues, so the app never starts a second one.
   probes once per preparation or workspace attachment and reuses that capability for lease
   renewals. Runtime selection, artifact verification, consumer admission, and safe replacement
   remain engine responsibilities. A running compatible engine is reused while a newer candidate
-  is deferred. Activation requires an explicit stop, with its supervisor and recorded children
-  stopped; closing app windows alone is insufficient. The app does not restart or downgrade it.
+  is deferred. At its next start the app asks the engine whether that candidate can take over
+  (`node upgrade --check`) and, when it can and no other window holds the engine, asks the keeper
+  on a card he may pass by. Only his yes runs `node upgrade`: the engine stops itself, copies what
+  is saved, starts the newer one and goes back when that fails. "Not now" opens the app on the
+  engine that runs, and the next start asks again: while a candidate that could take over waits,
+  the native window does not take the engine beside it for ready (`native/ready.ts`). The app
+  never restarts or downgrades an engine by itself.
 - A bundled engine without the recognized capability marker is refused before any installation
   or attachment, even if its status reports an empty or matching runtime: old status cannot
   establish the persisted runtime registry's identity. Unsupported requirement flags are never

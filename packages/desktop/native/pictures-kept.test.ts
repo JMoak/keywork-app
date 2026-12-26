@@ -457,12 +457,16 @@ test("his words on their way point at the drafts, then at the kept files, and no
     const c = named(jpeg, "image/jpeg");
     await window.say(`talk-send 1 2 - ${hex(three)}`);
     const queued = await heard(window.lines, "sent\t1\t2\t");
-    expect(queued).toBe("sent\t1\t2\t1\tQueued after the current turn.");
+    expect(queued).toBe("sent\t1\t2\t1\tYour message waits until Pip is done with this.");
     const waiting = { path: keptAt(keptFolder, "times", c), width: 1024, height: 768 };
-    expect(chatOf(window.last("chat")).slice(-2)).toMatchObject([
-      { role: "user", tail: "q1 picture", text: "", pictures: [waiting] },
-      { role: "doing", text: "Working" },
-    ]);
+    // The engine says it holds it: it stands under the running line and says that it waits.
+    const waits = "qwaits until this is done\x1eq1 picture\x1es1";
+    await eventually(() =>
+      expect(chatOf(window.last("chat")).slice(-2)).toMatchObject([
+        { role: "doing", text: "Working" },
+        { role: "waiting", tail: waits, text: "", pictures: [waiting] },
+      ]),
+    );
     expect(existsSync(three)).toBe(false);
     // Its turn starts: the engine tells of it, and it stands once, where the engine puts it.
     server.replies("times", "It leans on the old margin.");
@@ -527,10 +531,13 @@ test("a job started from home keeps its pictures once its conversation tells of 
   }
 });
 
-/** A conversation's lines as the window is told them: who, what words, and each picture's file. */
+/**
+ * A conversation's lines as the window is told them: who, what words, and each picture's file.
+ * Words of his that the engine holds until their turn are `waiting`.
+ */
 function spoken(line: string) {
   return chatOf(line)
-    .filter(({ role }) => role === "user" || role === "assistant")
+    .filter(({ role }) => ["user", "assistant", "waiting"].includes(role))
     .map(({ role, text, pictures }) => [role, text, ...pictures.map(({ path }) => path)]);
 }
 
@@ -589,8 +596,8 @@ test("the same words sent again while the first are still on their way: each kee
     // Both wait at the foot in the order he sent them, each with its own picture.
     const waiting = [
       ["user", "Straighten the header"],
-      ["user", "Try again", at(a)],
-      ["user", "Try again", at(b)],
+      ["waiting", "Try again", at(a)],
+      ["waiting", "Try again", at(b)],
     ];
     await eventually(() => expect(spoken(window.last("chat"))).toEqual(waiting));
     expect([existsSync(one), existsSync(two)]).toEqual([false, false]);
@@ -602,7 +609,7 @@ test("the same words sent again while the first are still on their way: each kee
       ["user", "Straighten the header"],
       ["assistant", "Done."],
       ["user", "Try again", at(a)],
-      ["user", "Try again", at(b)],
+      ["waiting", "Try again", at(b)],
     ];
     await eventually(() => expect(spoken(window.last("chat"))).toEqual(firstIn));
     await window.settle();
@@ -654,7 +661,7 @@ test("older messages folded away while his words wait change nothing: they wait,
       ["user", "Try again", at(jpeg, "image/jpeg")],
       ["assistant", "Closer."],
       ["user", "Measure it"],
-      ["user", "Try again", at(png)],
+      ["waiting", "Try again", at(png)],
     ];
     await eventually(() => expect(spoken(window.last("chat"))).toEqual(whole));
     // The engine folds the first exchange into a summary: every place in the history moves.
@@ -702,7 +709,7 @@ test("words sent from home to a creature that is busy wait at the foot of its co
     const waiting = [
       ["assistant", "Hello from Pip."],
       ["user", "Water the ferns"],
-      ["user", "Try again", file],
+      ["waiting", "Try again", file],
     ];
     await eventually(() => expect(spoken(window.last("chat"))).toEqual(waiting));
     await eventually(() => expect(existsSync(draft)).toBe(false));

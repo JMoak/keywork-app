@@ -206,6 +206,50 @@ describe("historyEnvelopes", () => {
     expect(state.entries.every((entry) => entry.kind !== "ending" || entry.replay)).toBe(true);
   });
 
+  it("tells again that a turn only made way for words sent into the work, and of no other ending", () => {
+    const said = (role: "user" | "assistant", text: string) =>
+      ({ role, parts: [{ type: "text", text }] }) as const;
+    const readAgain: SessionDetail = {
+      ...detail,
+      messages: [
+        said("user", "ping the gate"),
+        said("user", "and say kettle"),
+        said("assistant", "kettle"),
+        said("user", "stop there"),
+        said("user", "fail"),
+        said("user", "slow"),
+      ],
+      outcomes: [
+        { index: 0, entryId: "p1", outcome: "interrupted", madeWay: true },
+        { index: 1, entryId: "p2", outcome: "completed" },
+        { index: 3, entryId: "p3", outcome: "interrupted" },
+        // The mark means something on an interruption alone.
+        { index: 4, entryId: "p4", outcome: "failed", error: "it fell over", madeWay: true },
+        { index: 5, entryId: "p5", outcome: "shutdown", madeWay: true },
+      ],
+    };
+    const envelopes = historyEnvelopes(readAgain);
+    const interruptions = envelopes.filter(({ type }) => type === "turn.interrupted");
+    expect(interruptions.map(({ payload }) => "madeWay" in payload)).toEqual([true, false, false]);
+    const state = projectAll(replayBase(readAgain), envelopes);
+    const endings = state.entries.flatMap((entry) =>
+      entry.kind === "ending" ? [[entry.outcome, entry.prompt, entry.madeWay]] : [],
+    );
+    expect(endings).toEqual([
+      ["interrupted", "ping the gate", true],
+      ["interrupted", "stop there", undefined],
+      ["failed", "fail", undefined],
+      ["shutdown", "slow", undefined],
+    ]);
+    // The same history from an engine that does not say (contract 1.48) marks none.
+    const silent: SessionDetail = {
+      ...readAgain,
+      outcomes: (readAgain.outcomes ?? []).map(({ madeWay: _, ...mark }) => mark),
+    };
+    const before = projectAll(replayBase(silent), historyEnvelopes(silent));
+    expect(before.entries.some((entry) => entry.kind === "ending" && entry.madeWay)).toBe(false);
+  });
+
   it("keeps the delivered line on a turn read again that delivered, and gives none to a plain reply", () => {
     const said = (role: "user" | "assistant", text: string) =>
       ({ role, parts: [{ type: "text", text }] }) as const;

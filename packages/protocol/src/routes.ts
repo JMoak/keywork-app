@@ -40,9 +40,9 @@ import {
 import { workRoutes } from "./work.ts";
 import { workshopRoutes, workshopTerminalBody } from "./workshops.ts";
 
-export const protocolVersion = "0.21.0";
+export const protocolVersion = "0.22.0";
 
-export const contractVersion = "1.48";
+export const contractVersion = "1.49";
 
 export function contractMajorOf(contract: string): number {
   return Number.parseInt(contract.split(".")[0] ?? "", 10);

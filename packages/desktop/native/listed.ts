@@ -7,6 +7,8 @@ import { type Contact, shortNames } from "./town.ts";
 export interface LiveJob extends Job {
   /** The folder of the project whose server holds it; undefined when the home does. */
   readonly root?: string | undefined;
+  /** The folder the job itself works in: the project's, or a copy of it made for the job. */
+  readonly directory?: string | undefined;
   readonly branch?: string | undefined;
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
@@ -42,6 +44,7 @@ export function jobRows(
         title: titleOf(job, item, short),
         project: place?.name ?? atHome,
         root: place?.root,
+        directory: job.directory || undefined,
         at: Date.parse(item?.state === state ? item.stateAt : job.lastActivityAt) || 0,
         branch: job.branch,
         model: job.model && `${job.model.provider}/${job.model.model}`,

@@ -15,6 +15,8 @@ const picks = z.object({
   project: z.string().nullable().optional(),
   creature: z.string().optional(),
   projects: z.record(z.string(), projectPicks),
+  /** The editor he last opened something in from the window: a file press uses it. */
+  editor: z.string().max(40).optional(),
 });
 
 export type Taken = z.infer<typeof taken>;

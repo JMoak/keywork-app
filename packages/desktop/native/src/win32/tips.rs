@@ -22,8 +22,10 @@ const TOOLS: &[i32] = &[
     PANE_TALK,
     PANE_SIDE,
     CHANGES,
+    PLACE,
     TAB_CHANGES,
     TAB_LOG,
+    OPEN,
     PANEL_SHUT,
     EDGE,
     PICK,
@@ -33,6 +35,7 @@ const TOOLS: &[i32] = &[
     LAST_PICK,
     chat::SEND,
     ADD,
+    LATER,
     REPLY,
     chat::REVIEW,
     chat::ASK,
@@ -65,6 +68,8 @@ fn caption(id: i32, stops: bool) -> Option<&'static str> {
         PANE_SIDE | CHANGES | TAB_CHANGES => "Show what changed  Ctrl+D",
         TAB_LOG => "Show each step  Ctrl+L",
         PANEL_SHUT => "Close the panel  Ctrl+D",
+        PLACE => "Open this job's folder  Ctrl+Shift+O",
+        OPEN => "Open this file in your editor  Ctrl+Shift+D",
         EDGE => "Drag to size the panel, double-click for its usual width  Alt+Left, Alt+Right",
         PICK => "Choose the project  Ctrl+P",
         id if id == PICK + 1 => "Choose who does it  Ctrl+R",
@@ -74,6 +79,7 @@ fn caption(id: i32, stops: bool) -> Option<&'static str> {
         chat::SEND if stops => "Stop the work  Ctrl+.",
         chat::SEND => "Send  Enter or Ctrl+Enter",
         ADD => "Add pictures  Ctrl+Shift+I",
+        LATER => chat::other_tip(),
         REPLY => "Answer  Ctrl+Enter",
         _ => return None,
     })
@@ -241,7 +247,13 @@ pub(super) unsafe fn label(w: Handle, data: isize) -> bool {
         // answer has one only where its row had to shorten a path, and it says the words whole.
         chat::REVIEW => Some(cards::whole_tip()),
         chat::ASK..=chat::LAST_ASK => cards::answer_tip((id - chat::ASK) as usize),
+        // While the open job works Send says which of the two ways is its own.
+        chat::SEND if !picker::stops() && picker::ways().is_some() => {
+            Some(chat::send_tip_at_work().to_owned())
+        }
         chat::SEND if !picker::stops() => Some(cards::send_tip().to_owned()),
+        // Where an `@` names a file the plus has both, and says the key of each.
+        ADD if at::names_here() => Some(at::ADD_TIP.to_owned()),
         _ => caption(id, picker::stops()).map(str::to_owned),
     };
     let Some(label) = label else {
@@ -314,6 +326,8 @@ mod tests {
             (b'K', false, PICK + 2),
             (b'E', false, PICK + 3),
             (b'A', true, LAST_PICK),
+            (b'O', true, PLACE),
+            (b'D', true, OPEN),
         ] {
             assert_eq!(shortcut(key.into(), shift), Some(id));
             let named = format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, key as char);

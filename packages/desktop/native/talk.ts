@@ -1,6 +1,7 @@
 import {
   type ConsoleClient,
   closesTurn,
+  type EndingEntry,
   emptyProjection,
   endingLines,
   historyEnvelopes,
@@ -15,13 +16,22 @@ import {
 import {
   type EffortLevel,
   isServedRefusal,
+  type QueuedPrompt,
+  type SendBehavior,
   type SessionDetail,
   type ToolPreview,
 } from "@keywork-app/protocol";
 import { answerLine, reachLine } from "../../ui/src/page/origin.ts";
 import { candidateOf } from "../../ui/src/shell/models.ts";
 import { makeAsks } from "./asks.ts";
-import { type ChangedRow, changeFrame, changesFrame, countsOf, hunkRows } from "./changes.ts";
+import {
+  type ChangedRow,
+  changeFrame,
+  changesFrame,
+  countsOf,
+  type HunkRow,
+  hunkRows,
+} from "./changes.ts";
 import {
   type Deed,
   deedLines,
@@ -33,6 +43,7 @@ import {
 } from "./deeds.ts";
 import type { createDoings } from "./doings.ts";
 import { ear } from "./follow.ts";
+import { firstChanged } from "./out.ts";
 import {
   type DraftFile,
   type Drafts,
@@ -68,13 +79,20 @@ export type TalkClient = Pick<
       | "answerWith"
       | "answerQuestions"
       | "picture"
+      | "cancelQueued"
     >
   > & {
     /**
-     * Queues his words with the pictures that ride with them; the words may then be empty. The
-     * answer names each picture the engine took, in the order they were sent.
+     * Sends his words with the pictures that ride with them; the words may then be empty. The
+     * answer names each picture the engine took, in the order they were sent. Without a way said
+     * they wait behind the work at hand, as words alone do.
      */
-    promptWith?(id: string, text: string, images: readonly PromptImage[]): Promise<Prompted>;
+    promptWith?(
+      id: string,
+      text: string,
+      images: readonly PromptImage[],
+      behavior?: SendBehavior,
+    ): Promise<Prompted>;
   };
 
 /** How a prompt with pictures was taken. */
@@ -86,8 +104,51 @@ export type Emit = (line: string) => void;
 const streamPaintMs = 100;
 const uncertain = "Delivery unconfirmed. Check the conversation before sending again.";
 
+/**
+ * How his words reach a job that is at work: into the work now, as Enter does in the agent
+ * programs' own windows, or kept until it is done with what it is at. A job at rest takes both
+ * the same way: it starts on them.
+ */
+export type Way = "now" | "later";
+
+/** What the engine is asked for each way. Nothing else of his ever reaches a job at work. */
+const behaviorOf: Readonly<Record<Way, SendBehavior>> = { now: "steer", later: "queue" };
+
+/** What stands beside his name on words the engine holds, for each way they were sent. */
+export const waitingWords: Readonly<Record<Way, string>> = {
+  later: "waits until this is done",
+  now: "goes into the work now",
+};
+
+/** What the line by the message box says once the engine has taken words sent to a job at work. */
+export function sentWords(way: Way, name: string) {
+  return way === "now"
+    ? `Your message goes into ${possessive(clean(name))} work now.`
+    : `Your message waits until ${clean(name)} is done with this.`;
+}
+
+function possessive(name: string) {
+  return `${name}'s`;
+}
+
+/** Why a message that waited could not be taken back. */
+export const notTakenBack = {
+  gone: "That message was no longer waiting. Nothing was taken back.",
+  unsure: "Could not take it back. Check the conversation.",
+} as const;
+
 export type ChatLine = {
-  role: "user" | "assistant" | "status" | "failure" | "notice" | "doing" | "did" | "slip";
+  role:
+    | "user"
+    | "assistant"
+    | "status"
+    | "failure"
+    | "notice"
+    | "doing"
+    | "did"
+    | "slip"
+    /** Words of his the engine holds: they stand under everything that was said and done. */
+    | "waiting";
   text: string;
   /** What stands beside the speaker's name, or after a deed's words. */
   tail?: readonly Span[];
@@ -95,7 +156,21 @@ export type ChatLine = {
   pictures?: readonly Shown[];
   /** The step a line of work stands for in the log, as the log knows it. */
   step?: string | undefined;
+  /**
+   * The number the window takes waiting words back by. Words that are on their way into the work
+   * have none: nothing takes those back.
+   */
+  waits?: number | undefined;
 };
+
+/** Words of his the engine holds until it takes them up, as the conversation shows them. */
+export interface Waiting {
+  readonly text: string;
+  readonly pictures: readonly Shown[];
+  readonly way: Way;
+  /** The number they are taken back by; none for words on their way into the work. */
+  readonly number?: number | undefined;
+}
 
 /** What the town hears of the open conversation. */
 export type Hearing = ReturnType<typeof createDoings>;
@@ -104,9 +179,19 @@ export type Hearing = ReturnType<typeof createDoings>;
 export interface Talk {
   /**
    * `pictures` are the files that ride with his words, as the window named them; one it named badly
-   * comes as undefined. With pictures the words may be empty.
+   * comes as undefined. With pictures the words may be empty. `way` is how they reach a job that
+   * is at work; without one they wait until it is done with what it is at.
    */
-  send(serial: number, text: string | undefined, pictures?: readonly (string | undefined)[]): void;
+  send(
+    serial: number,
+    text: string | undefined,
+    pictures?: readonly (string | undefined)[],
+    way?: Way,
+  ): void;
+  /** Takes back words that wait, by the number the conversation showed them with. */
+  back?(number: number): void;
+  /** The desk heard on another stream of this job's server what waits here. */
+  waits?(held: Held): void;
   /** Answers a request with the choice at that place in the list it was shown with. */
   answer(serial: number, place: number, note?: string): void;
   /** Answers a question: the choices he took, and his own words. */
@@ -114,10 +199,24 @@ export interface Talk {
   write(on: boolean): void;
   stop(): void;
   change(index: number): void;
+  /**
+   * The changed file at that place of the list of that revision, for what opens it outside the
+   * window: its path as the job names it, its first changed line where its lines were read (else
+   * 0), and whether it only waits for his answer and may not be on the disk. None where the list
+   * has changed since.
+   */
+  changed?(revision: number, index: number): Changed | undefined;
   run(index: number): void;
   /** A picker changed what it works with: read that again. */
   reread?(): void;
   dispose(): void;
+}
+
+/** A changed file as it leaves the window. */
+export interface Changed {
+  readonly path: string;
+  readonly line: number;
+  readonly waits: boolean;
 }
 
 /** What a conversation knows of its job beyond its lines. */
@@ -142,6 +241,24 @@ export interface TalkSetting {
   readonly kept?: Kept;
   /** The words this job was just started with at home, when pictures went with them. */
   readonly began?: Began | undefined;
+  /**
+   * Whether an agent program works the model the job is on, and takes words into its work
+   * itself. Where the engine works the job, or nothing says, his words only ever wait.
+   */
+  readonly program?: (model: string | undefined) => boolean;
+  /** What the desk last heard waits here, from before this conversation was opened. */
+  readonly waited?: Held | undefined;
+  /** Told what waits here whenever the conversation hears of it. */
+  readonly waits?: (held: Held) => void;
+}
+
+/**
+ * What the engine holds of his words behind a job's work, and the event of its server that said
+ * so: of two tellings the one with the later event is the newer.
+ */
+export interface Held {
+  readonly queued: readonly QueuedPrompt[];
+  readonly at: number;
 }
 
 /**
@@ -228,17 +345,24 @@ export function makeTalk(open: (job: string, turn: number) => Talk | undefined, 
       if (note === undefined && own !== undefined && own !== "-") return;
       selected.answer(Number(id), Number(value), note);
     }
-    if (verb === "talk-send" && args.length > 2) {
+    if (verb === "talk-back" && args.length === 1) {
+      selected.back?.(Number(id));
+      return;
+    }
+    // `talk-send` is what it always was: his words wait behind work at hand. `talk-now` gives
+    // them to a job in the middle of its work.
+    const way = verb === "talk-now" ? "now" : verb === "talk-send" ? "later" : undefined;
+    if (!way) return;
+    if (args.length > 2) {
       // After his words comes each picture that rides with them.
-      selected.send(
-        Number(id),
-        wordsBeside(value),
-        args.slice(2).map((file) => picturePath(file)),
-      );
+      const files = args.slice(2).map((file) => picturePath(file));
+      if (way === "now") selected.send(Number(id), wordsBeside(value), files, way);
+      else selected.send(Number(id), wordsBeside(value), files);
       return;
     }
     if (args.length !== 2) return;
-    if (verb === "talk-send") selected.send(Number(id), draft(value));
+    if (way === "now") selected.send(Number(id), draft(value), [], way);
+    else selected.send(Number(id), draft(value));
   }
 
   function take(next: number, job: string | undefined) {
@@ -283,13 +407,28 @@ export function chatFrame(
     const place = step === undefined ? undefined : placeOf?.(step);
     return place === undefined ? [] : [`s${place}`];
   };
-  const fields = lines.flatMap(({ role, text, tail, step }) => [
+  // Waiting words carry the number they are taken back by where a step carries its place.
+  const numbered = (waits: number | undefined) => (waits === undefined ? [] : [`s${waits}`]);
+  const fields = lines.flatMap(({ role, text, tail, step, waits }) => [
     role,
-    [tailField(tail), ...placed(step)].filter(Boolean).join("\x1e"),
+    [tailField(tail), ...(role === "waiting" ? numbered(waits) : placed(step))]
+      .filter(Boolean)
+      .join("\x1e"),
     text.replaceAll("\n", "\x1f"),
   ]);
   const frame = ["chat", turn, ready ? 1 : 0, clean(name), lines.length, ...fields];
   return [...frame, ...picturesFields(lines)].join("\t");
+}
+
+/** What the creature said in a `chat` line: each of its replies as it wrote it, in their order. */
+export function repliesIn(frame: string): string[] {
+  const fields = frame.split("\t");
+  const count = Number(fields[4]) || 0;
+  const said: string[] = [];
+  for (let at = 0; at < count; at++)
+    if (fields[5 + at * 3] === "assistant")
+      said.push((fields[7 + at * 3] ?? "").replaceAll("\x1f", "\n"));
+  return said;
 }
 
 /**
@@ -317,18 +456,22 @@ export function tailField(tail: readonly Span[] | undefined) {
   return (tail ?? []).map(([tone, text]) => tone + clean(text)).join("\x1e");
 }
 
-/** Keeps the seconds of the line at the foot counting without sending the conversation again. */
+/**
+ * Keeps the seconds of the line at the foot counting without sending the conversation again. Only
+ * words of his that wait stand under that line.
+ */
 export function counting(turn: number, emit: Emit) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let shown = "";
+  const foot = (lines: readonly ChatLine[]) => lines.findLast(({ role }) => role !== "waiting");
   return (lines: () => readonly ChatLine[]) => {
     clearInterval(timer);
     timer = undefined;
-    const last = lines().at(-1);
+    const last = foot(lines());
     if (last?.role !== "doing" || !last.tail?.length) return;
     shown = tailField(last.tail);
     timer = setInterval(() => {
-      const next = tailField(lines().at(-1)?.tail);
+      const next = tailField(foot(lines())?.tail);
       if (next !== shown) emit(["doing", turn, next].join("\t"));
       shown = next;
     }, 250);
@@ -382,6 +525,9 @@ export function liveTalk(
     drafts = noDrafts,
     kept = noKept,
     began,
+    program = () => false,
+    waited,
+    waits: tellWaits = () => {},
   }: TalkSetting = {},
 ): Talk {
   const controller = new AbortController();
@@ -415,8 +561,12 @@ export function liveTalk(
   let previewed: ToolPreview | undefined;
   const previewRows = () => (previewed ? hunkRows({ ...previewed, truncated: false }) : []);
   let changesRevision = 0;
-  // The engine times a step once, live; a replay of the history has lost it.
+  /** The changed lines last read, and of which file of which list. */
+  let hunks: { revision: number; index: number; rows: readonly HunkRow[] } | undefined;
+  // The engine times a step once, live; a replay of the history has lost it. So it has when a
+  // step began, which the seconds of one still running count from.
   const durations = new Map<string, number>();
+  const startedAt = new Map<string, string>();
   /** Which of his words pictures went with, as the engine's history and events told it. */
   let told: Told = new Map();
   /** His words on their way with pictures, until the engine tells of them itself. */
@@ -426,6 +576,15 @@ export function liveTalk(
   /** The last event heard on the conversation's stream, also one the history had told of already. */
   let heardUpTo = 0;
   let arriving = began;
+  /** What the engine holds behind the work at hand, as it last told it, and the event that did. */
+  let queue: readonly QueuedPrompt[] = waited?.queued ?? [];
+  let queueAt = waited?.at ?? 0;
+  /** It is the desk's memory and not this stream's word: it may have moved on unheard. */
+  let unsure = queue.length > 0;
+  /** The number each waiting message is shown with, and taken back by. */
+  const numbers = new Map<string, number>();
+  /** The message being taken back; one at a time. */
+  let taking: number | undefined;
   const { picture } = client;
   /** Draws again after something that happened by itself: a picture came, or a draft was kept. */
   const repaint = () => {
@@ -448,10 +607,70 @@ export function liveTalk(
 
   function lines(now = Date.now()) {
     const shown = (entry: UserEntry) => pictures.shown(picturesOf(entry, told));
+    const { waiting, riding } = standing();
     return transcript(state, name, {
       ...{ now, model: model && modelName(model), durations },
-      ...{ rides, shown, waits: waits() },
+      ...{ rides: riding, shown, waits: waits(), waiting },
     });
+  }
+
+  /**
+   * What the engine holds of his, each with the number it is taken back by, and the words on their
+   * way that it does not hold. Words with pictures that wait are one of each: they stand once, as
+   * waiting, with the files they were sent from.
+   */
+  function standing() {
+    const riding = [...rides];
+    const waiting = queue.filter(isHis).map((item): Waiting => {
+      const named = referencesIn(imagesOf(item));
+      // They are the ones a send's answer named; until that answer is in, the ones sent with
+      // these words that are of these kinds and sizes.
+      const theirs = (one: Ride) =>
+        one.named
+          ? namesOf(one.named) === namesOf(named)
+          : one.text === item.text && one.drafts !== undefined && areThese(one.drafts.files, named);
+      const at = named.length ? riding.findIndex(theirs) : -1;
+      const [ride] = at < 0 ? [] : riding.splice(at, 1);
+      const way: Way = item.behavior === "steer" ? "now" : "later";
+      const number = way === "later" ? numberOf(item.id) : undefined;
+      return { text: item.text, pictures: ride?.pictures ?? pictures.shown(named), way, number };
+    });
+    return { waiting, riding };
+  }
+
+  function numberOf(id: string) {
+    const known = numbers.get(id);
+    if (known !== undefined) return known;
+    numbers.set(id, numbers.size + 1);
+    return numbers.size;
+  }
+
+  /**
+   * The engine told what waits: in an event of this conversation's own stream, in one the desk
+   * heard on another, or in its answer to a message taken back. The desk remembers it.
+   */
+  function nowWaits(queued: readonly QueuedPrompt[], at = queueAt) {
+    queue = queued;
+    queueAt = at;
+    unsure = false;
+    tellWaits({ queued, at });
+  }
+
+  /**
+   * What the desk remembered may have moved on while nobody listened here. With nothing at work
+   * nothing waits. And where the last words he said are those of a remembered message, that one
+   * was taken up, and so was every one before it: the engine takes them in their order.
+   */
+  function doubt() {
+    if (!unsure) return;
+    const last = state.entries.findLast(
+      (entry): entry is UserEntry => entry.kind === "user" && isHis(entry),
+    );
+    const taken = queue.findLastIndex(({ text }) => text === last?.text);
+    if (state.turn && taken < 0) return;
+    queue = state.turn ? queue.slice(taken + 1) : [];
+    unsure = queue.length > 0;
+    tellWaits({ queued: queue, at: queueAt });
   }
   /** The steps of this conversation that wait for his answer to a request. */
   function waits() {
@@ -553,7 +772,7 @@ export function liveTalk(
     redraw = undefined;
     if (signal.aborted) return;
     const asked = waits();
-    const lastEnding = state.entries.findLastIndex(({ kind }) => kind === "ending");
+    const lastEnding = state.entries.findLastIndex(stopsTheWork);
     const steps = runsOf(state).map(({ run, isOver: ended }, _, all) => {
       // As in the conversation: with a request waiting, the turn at hand is not over.
       const at = state.entries.findIndex((entry) => entry.kind === "tool" && entry.run === run);
@@ -645,9 +864,21 @@ export function liveTalk(
 
   function read(detail: SessionDetail) {
     state = telling(detail);
+    // A step heard live keeps the moment it began through a history that does not say it.
+    const entries = state.entries.map((entry) => {
+      const since = entry.kind === "tool" ? startedAt.get(entry.run.callId) : undefined;
+      return entry.kind === "tool" && entry.run.startedAt === undefined && since !== undefined
+        ? { ...entry, run: { ...entry.run, startedAt: since } }
+        : entry;
+    });
+    state = { ...state, entries };
     cursor = Math.max(cursor, detail.asOf);
     unheard = false;
     told = picturesTold(detail, state.entries, telling);
+    // An engine that says what waits is believed at every read, over anything remembered. Only
+    // an event newer than the read knows better.
+    if (detail.queued !== undefined && (unsure || detail.asOf >= queueAt))
+      nowWaits(detail.queued, detail.asOf);
     if (arriving) {
       const { text, queued, drafts: sent, named } = arriving;
       arriving = undefined;
@@ -706,11 +937,31 @@ export function liveTalk(
       read === undefined || typeof read === "string"
         ? [{ kind: "!" as const, old: 0, new: 0, text: "This file could not be read." }]
         : hunkRows(read);
+    hunks = { revision, index, rows };
     emit(changeFrame(turn, revision, index, rows));
   }
 
+  /** The file at that place of the list he was shown, and where its first changed line is. */
+  function changed(revision: number, index: number): Changed | undefined {
+    if (revision !== changesRevision) return undefined;
+    if (previewed)
+      return index === 0
+        ? { path: previewed.path, line: firstChanged(previewRows()), waits: true }
+        : undefined;
+    const file = files[index];
+    if (!file) return undefined;
+    // Its lines are at hand where they are the ones the panel shows; else it opens at its top.
+    const read = hunks?.revision === revision && hunks.index === index ? hunks.rows : [];
+    return { path: file.path, line: firstChanged(read), waits: false };
+  }
+
   async function listen() {
-    async function reconcile(joining: boolean) {
+    /**
+     * `midWork`: the history is read again for something other than a turn's end. It never says
+     * that a turn runs, so the one that ran before the read runs after it; if it ended within the
+     * history's reach, the stream is about to say so.
+     */
+    async function reconcile(joining: boolean, midWork = false) {
       const detail = await client.session(id);
       if (signal.aborted) return;
       if (
@@ -721,12 +972,24 @@ export function liveTalk(
         detail.asOf < cursor
       )
         throw new Error("Missing or outdated conversation");
+      const [running, joined] = [midWork ? state.turn : undefined, unheard];
       read(detail);
+      if (running && !state.turn) {
+        state = { ...state, turn: running };
+        unheard = joined;
+      }
       learn(detail);
       if (joining) joinWork();
-      // The history may be ahead of the stream. While words of his are on their way, a turn it
-      // tells of may be theirs, and the stream is about to say so: the drawing waits for that.
-      if (!joining && rides.length && detail.asOf > heardUpTo) drawSoon();
+      // What follows is for an engine that does not say what waits, and so for what the desk
+      // remembered alone. A server that started again counts its events anew, and holds nothing
+      // that waited.
+      if (unsure && queueAt > detail.asOf) nowWaits([], 0);
+      doubt();
+      // The history may be ahead of the stream. While words of his are on their way or wait, a
+      // turn it tells of may be theirs, and the stream is about to say so: the drawing waits for
+      // that, so that they never stand twice.
+      const told = rides.length > 0 || queue.length > 0;
+      if (!joining && told && detail.asOf > heardUpTo) drawSoon();
       else paint();
       void readChanges();
     }
@@ -773,20 +1036,39 @@ export function liveTalk(
         break;
       if (event.sessionId !== id) continue;
       hear(event);
-      if (event.id <= cursor) continue;
+      // The history says nothing of what waits, so this is heard whatever the history has told
+      // since. It is drawn with what follows it: a message taken up leaves the list and starts
+      // its turn in one breath, and stands once throughout.
+      if (event.type === "queue.changed" && event.id >= queueAt) {
+        nowWaits(event.payload.queued, event.id);
+        drawSoon();
+      }
+      if (event.id <= cursor) {
+        // The history has told of all this event tells, but for one thing: it never says
+        // that a turn is under way. One that started in the history's own reach, and has not
+        // ended there, is at work all the same.
+        const before = state.turn;
+        if (event.type === "turn.started")
+          state = { ...state, turn: { startedAt: event.ts, userText: event.payload.userText } };
+        else if (closesTurn(event) && state.turn) state = { ...state, turn: undefined };
+        if (state.turn !== before) drawSoon();
+        continue;
+      }
       cursor = event.id;
       heard?.({ key: contact.key, plan: model && candidateOf(model)?.provider }, event);
       const step = event.type === "tool.started" || event.type === "tool.finished";
       if (step) {
         state = project(state, event);
-        for (const { run } of runsOf(state))
+        for (const { run } of runsOf(state)) {
           if (run.durationMs !== undefined) durations.set(run.callId, run.durationMs);
+          if (run.startedAt !== undefined) startedAt.set(run.callId, run.startedAt);
+        }
       }
       // A new turn takes the place of a request that waited through a restart.
       const mayAsk = ["gate.ask", "gate.permission", "turn.started"].includes(event.type);
       if (mayAsk) void asks.refresh();
       if (closesTurn(event) || event.type === "session.tree" || event.type === "engine.error") {
-        await reconcile(false);
+        await reconcile(false, event.type === "session.tree");
         if (
           !signal.aborted &&
           event.type === "turn.completed" &&
@@ -814,7 +1096,12 @@ export function liveTalk(
     unavailable();
   }
 
-  async function submit(serial: number, text: string, paths: readonly (string | undefined)[]) {
+  async function submit(
+    serial: number,
+    text: string,
+    paths: readonly (string | undefined)[],
+    way: Way,
+  ) {
     pending = serial;
     let submitted = false;
     let riding: Ride | undefined;
@@ -840,10 +1127,15 @@ export function liveTalk(
         return;
       }
       submitted = true;
+      // Words go into the work only where an agent program takes them itself: the engine would
+      // cut the step in flight of a job it works. And while it waits for his answer nothing goes
+      // into the work: what he writes then goes to it once he has answered, as the window says.
+      const went: Way = way === "now" && program(model) && !asks.asks() ? "now" : "later";
+      const behavior = behaviorOf[went];
       const { outcome, images: named } =
         read?.images.length && promptWith
-          ? await promptWith(id, text, read.images)
-          : { outcome: await client.prompt(id, text, "queue"), images: [] };
+          ? await promptWith(id, text, read.images, behavior)
+          : { outcome: await client.prompt(id, text, behavior), images: [] };
       if (signal.aborted) return;
       if (outcome === "missing") {
         refuse("Conversation no longer exists. Nothing sent.");
@@ -865,7 +1157,8 @@ export function liveTalk(
         wantTold();
       }
       if (signal.aborted) return;
-      sent(serial, true, outcome === "queued" ? "Queued after the current turn." : "");
+      // A job at rest starts on his words at once, whichever way they were sent: nothing to say.
+      sent(serial, true, outcome === "queued" ? sentWords(went, name) : "");
     } catch (error) {
       if (signal.aborted) return;
       if (!submitted) refuse("Could not verify this conversation. Nothing sent.");
@@ -880,6 +1173,7 @@ export function liveTalk(
     serial: number,
     text: string | undefined,
     paths: readonly (string | undefined)[] = [],
+    way: Way = "later",
   ) {
     if (serial <= last) return;
     last = serial;
@@ -888,7 +1182,51 @@ export function liveTalk(
       return;
     }
     hearing?.sent(contact.key);
-    void submit(serial, text, paths);
+    void submit(serial, text, paths, way);
+  }
+
+  /**
+   * Takes back words that wait. The window names them by the number they were shown with, and the
+   * reader alone knows which of the engine's it is. The window hears whether they were taken
+   * back, why not when they were not, and where the pictures that went with them are.
+   */
+  async function back(number: number) {
+    const said = (ok: boolean, words: string, files: readonly string[] = []) =>
+      emit(backFrame(turn, number, ok, words, files));
+    if (!ready || taking !== undefined) return said(false, notTakenBack.unsure);
+    const item = queue.find(({ id: one }) => numbers.get(one) === number);
+    const { cancelQueued } = client;
+    if (item?.behavior !== "queue" || !isHis(item) || !cancelQueued)
+      return said(false, notTakenBack.gone);
+    taking = number;
+    try {
+      const shown = standing().waiting.find((one) => one.number === number)?.pictures ?? [];
+      const same = await matches();
+      if (signal.aborted) return;
+      if (!same) return unavailable();
+      const outcome = await cancelQueued(id, item.id);
+      if (signal.aborted) return;
+      if (outcome === "missing") return unavailable();
+      if (outcome === "unknown-item") return said(false, notTakenBack.gone);
+      // Its answer is the list without them. Pictures that were on their way with them are not
+      // on their way any more; their files stay, for the window to attach again.
+      const named = namesOf(referencesIn(imagesOf(item)));
+      const ride = named
+        ? rides.find((one) => one.named && namesOf(one.named) === named)
+        : undefined;
+      rides = rides.filter((one) => one !== ride);
+      nowWaits(outcome.queued);
+      paint();
+      said(
+        true,
+        "",
+        shown.map(({ path }) => path),
+      );
+    } catch {
+      if (!signal.aborted) said(false, notTakenBack.unsure);
+    } finally {
+      taking = undefined;
+    }
   }
 
   async function stop() {
@@ -903,6 +1241,14 @@ export function liveTalk(
 
   return {
     send,
+    back: (number) => void back(number),
+    waits({ queued, at }) {
+      // Its own stream says the same, sooner or later: only what is newer than all it has heard
+      // is taken from another, so a stream that lags never undoes what this one knows.
+      if (signal.aborted || at <= queueAt) return;
+      nowWaits(queued, at);
+      drawSoon();
+    },
     answer: (seq, place, note) => void answer(seq, place, note),
     reply(serial, picks, own) {
       if (ready) asks.reply(serial, picks, own);
@@ -912,15 +1258,24 @@ export function liveTalk(
     },
     stop: () => void stop(),
     change: (index) => void change(index),
+    changed,
     run: log.open,
     reread: () => void reread(),
     dispose,
   };
 }
 
+/**
+ * Whether an entry is where work stopped. A turn that only made way for words sent into the work
+ * stopped nothing: the program went on, and the steps before it are part of the work at hand.
+ */
+function stopsTheWork(entry: SessionProjection["entries"][number]) {
+  return entry.kind === "ending" && !entry.madeWay;
+}
+
 /** Every step, and whether the turn it belongs to is over: all but those of the running one are. */
 function runsOf({ entries, turn }: SessionProjection) {
-  const lastEnding = entries.findLastIndex(({ kind }) => kind === "ending");
+  const lastEnding = entries.findLastIndex(stopsTheWork);
   return entries.flatMap((entry, at) =>
     entry.kind === "tool" ? [{ run: entry.run, isOver: !turn || at < lastEnding }] : [],
   );
@@ -977,18 +1332,21 @@ export function talkOnceReached(
 
   void open();
   return {
-    send(serial, text, pictures) {
+    send(serial, text, pictures, way) {
       const words = opened
         ? "Not sent. Stead's engine is starting again."
         : "Not sent. This project has not opened.";
-      if (talk) talk.send(serial, text, pictures);
+      if (talk) talk.send(serial, text, pictures, way);
       else emit(["sent", turn, serial, 0, words].join("\t"));
     },
+    back: (number) => talk?.back?.(number),
+    waits: (held) => talk?.waits?.(held),
     answer: (serial, place, note) => talk?.answer(serial, place, note),
     reply: (serial, picks, own) => talk?.reply(serial, picks, own),
     write: (on) => talk?.write(on),
     stop: () => talk?.stop(),
     change: (index) => talk?.change(index),
+    changed: (revision, index) => talk?.changed?.(revision, index),
     run: (index) => talk?.run(index),
     reread: () => talk?.reread?.(),
     dispose() {
@@ -1009,6 +1367,8 @@ export interface Reading {
   readonly shown?: (entry: UserEntry) => readonly Shown[];
   /** The calls a request waits for: their steps have not begun, whatever the engine tells. */
   readonly waits?: ReadonlySet<string>;
+  /** His words the engine holds, in the order it will take them up. */
+  readonly waiting?: readonly Waiting[];
 }
 
 /**
@@ -1038,7 +1398,7 @@ export function waitingSteps(
 export function transcript(
   state: SessionProjection,
   speaker: string,
-  { now = Date.now(), model, durations, rides = [], shown, waits }: Reading = {},
+  { now = Date.now(), model, durations, rides = [], shown, waits, waiting = [] }: Reading = {},
 ): ChatLine[] {
   const parts: (ChatLine | Deed)[] = [];
   // A conversation opened after its turn began has not heard the turn start. While a request
@@ -1054,13 +1414,12 @@ export function transcript(
       const { callId } = entry.run;
       parts.push(deedOf(entry.run, durations?.get(callId), isOver, waits?.has(callId)));
     } else if (entry.kind === "ending") {
+      // A turn that only made way for words sent into the work draws no line: nothing stopped.
+      if (entry.madeWay) continue;
       isOver = true;
       parts.push({
         role: entry.outcome === "failed" ? "failure" : "status",
-        text:
-          entry.text === endingLines.shutdown
-            ? "Stopped before it was done: Stead's engine went away."
-            : clean(entry.text.slice(-30000)),
+        text: endingWords(entry),
       });
     }
   }
@@ -1078,8 +1437,69 @@ export function transcript(
     const at = lines.at(-1)?.role === "doing" ? lines.length - 1 : lines.length;
     lines.splice(at, 0, withPictures(text, pictures));
   }
+  // What the engine holds of his stands under everything, the line that counts the seconds too:
+  // first what is done, then what is being done, then what waits behind it.
+  lines.push(...waiting.map(waitingLine));
   if (!lines.length) lines.push({ role: "notice", text: `Start a conversation with ${speaker}.` });
   return recent(lines, speaker);
+}
+
+/** Words of his that wait: beside his name what becomes of them, and how many pictures they have. */
+export function waitingLine({ text, pictures, way, number }: Waiting): ChatLine {
+  const tail: Span[] = [["q", waitingWords[way]]];
+  if (pictures.length) tail.push(["q", pictureWords(pictures.length)]);
+  return {
+    role: "waiting",
+    text,
+    tail,
+    ...(pictures.length ? { pictures } : {}),
+    ...(number === undefined ? {} : { waits: number }),
+  };
+}
+
+/** What the window hears of a message it asked to have taken back. */
+export function backFrame(
+  turn: number,
+  number: number,
+  ok: boolean,
+  words: string,
+  files: readonly string[] = [],
+) {
+  // Only pictures whose files are at hand are named: the window attaches those again.
+  const paths = files.filter(Boolean).map((file) => clean(file));
+  return ["back", turn, number, ok ? 1 : 0, clean(words), files.length, ...paths].join("\t");
+}
+
+/**
+ * Whether words are his own to see waiting and to take back: typed here or sent by another window
+ * of his. What a creature's thread, the engine or an agent program put there is none of his.
+ */
+function isHis({ origin }: Pick<QueuedPrompt, "origin">) {
+  return origin === undefined || origin.kind === "keeper" || origin.kind === "external";
+}
+
+/** How work ended before it was done, in plain words; a failure the engine explained in its own. */
+export const endings = {
+  stopped: "Stopped before it was done.",
+  shutdown: "Stopped before it was done: Stead's engine went away.",
+  failed: "It could not finish this.",
+} as const;
+
+/**
+ * The engine's own words for an ending are never his to read: each is said plainly. Only what it
+ * recorded of a failure, which is the failure's own reason, stands as it came.
+ */
+function endingWords({ text }: EndingEntry) {
+  switch (text) {
+    case endingLines.shutdown:
+      return endings.shutdown;
+    case endingLines.interrupted:
+      return endings.stopped;
+    case endingLines.failed:
+      return endings.failed;
+    default:
+      return clean(text.slice(-30000));
+  }
 }
 
 /** His own words, or a quiet line for a turn that nobody typed. */
@@ -1207,7 +1627,8 @@ export function recent(lines: readonly ChatLine[], name: string) {
     const line = lines[i];
     if (!line) break;
     const { role, text } = line;
-    remaining -= 2 + (role === "assistant" ? name.length + 1 : role === "user" ? 4 : 0);
+    const his = role === "user" || role === "waiting";
+    remaining -= 2 + (role === "assistant" ? name.length + 1 : his ? 4 : 0);
     if (remaining <= 0) break;
     let start = Math.max(0, text.length - remaining);
     if (start && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start++;
