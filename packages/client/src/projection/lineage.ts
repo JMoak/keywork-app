@@ -70,6 +70,7 @@ const stateOfPhase: Readonly<Record<ToolPhase, ChildState>> = {
   done: "completed",
   failed: "failed",
   refused: "denied",
+  skipped: "skipped",
 };
 
 const untitledChild = "child";

@@ -239,6 +239,7 @@ describe("project", () => {
     const refused = projectAll(emptyProjection, [
       at("turn.started", { userText: "rm it" }),
       at("turn.delta", { delta: { type: "tool-call", call } }),
+      at("turn.delta", { delta: { type: "tool-call", call: { ...call, callId: "next" } } }),
       at("gate.permission", {
         decision: { tool: "bash", callId: "c1", verdict: "denied", gate: "headless" },
       }),
@@ -251,7 +252,103 @@ describe("project", () => {
     expect(runOf(settled, 1).phase).toBe("refused");
     expect(toolRowText(runOf(settled, 1))).toBe("bash echo hi · refused · no one answered");
     expect(settled.decisions.c1?.gate).toBe("headless");
+
+    const ended = project(
+      settled,
+      at("turn.completed", { message: assistant, usage: { inputTokens: 1, outputTokens: 1 } }),
+    );
+    expect(ended.running).toEqual({});
+    expect(runOf(ended, 1).phase).toBe("refused");
+    expect(runOf(ended, 2).phase).toBe("skipped");
   });
+
+  it("retires only unstarted proposals when a turn ends and lets the next turn reuse their ids", () => {
+    const pending = projectAll(emptyProjection, [
+      at("turn.started", { userText: "check both" }),
+      at("turn.delta", { delta: { type: "tool-call", call } }),
+      at("turn.delta", { delta: { type: "tool-call", call: { ...call, callId: "c2" } } }),
+      at("gate.ask", {
+        ask: {
+          tool: "bash",
+          callId: "waiting",
+          arguments: call.arguments,
+          rule: "default",
+          carried: true,
+        },
+      }),
+    ]);
+    const ended = project(pending, at("turn.interrupted", { message: assistant }));
+    expect(ended.running).toEqual({ waiting: 3 });
+    expect(runOf(ended, 3).phase).toBe("asking");
+    expect(runOf(pending, 1).phase).toBe("proposed");
+    expect(toolRowText(runOf(ended, 1))).toBe("bash echo hi · skipped");
+    expect(runOf(ended, 2).phase).toBe("skipped");
+
+    const later = projectAll(ended, [
+      at("turn.started", { userText: "retry" }),
+      at("tool.started", { call }),
+      at("tool.finished", { callId: "c1", output: "hi", isError: false }),
+    ]);
+    expect(runOf(later, 1).phase).toBe("skipped");
+    expect(runOf(later, later.entries.length - 1).phase).toBe("done");
+  });
+
+  it.each(["granted", "denied"] as const)(
+    "releases a carried call as soon as it is %s",
+    (verdict) => {
+      const answered = projectAll(emptyProjection, [
+        at("gate.ask", {
+          ask: {
+            tool: "bash",
+            callId: call.callId,
+            arguments: call.arguments,
+            rule: "default",
+            carried: true,
+          },
+        }),
+        at("gate.permission", {
+          decision: { tool: "bash", callId: call.callId, verdict, gate: "user", asked: true },
+        }),
+      ]);
+      expect(answered.running).toEqual({});
+      const run = runOf(answered, 0);
+      expect(run.ask).toBeUndefined();
+      if (verdict === "granted") expect(run.stopped).toBe(true);
+      else expect(run.phase).toBe("refused");
+    },
+  );
+
+  it("leaves proposals skipped when the stream fails before a tool starts", () => {
+    const failed = projectAll(emptyProjection, [
+      at("turn.started", { userText: "try it" }),
+      at("turn.delta", { delta: { type: "tool-call", call } }),
+      at("engine.error", { error: { name: "Error", message: "stream ended" } }),
+    ]);
+    expect(failed.running).toEqual({});
+    expect(runOf(failed, 1).phase).toBe("skipped");
+  });
+
+  it.each(["interrupted before execution", "skipped: the run ended at a refused call"])(
+    "reads only the exact error result as a skipped call on replay: %s",
+    (output) => {
+      const started = project(emptyProjection, at("tool.started", { call, replay: true }));
+      const finish = (text: string, isError: boolean) =>
+        runOf(
+          project(
+            started,
+            at("tool.finished", { callId: "c1", output: text, isError, replay: true }),
+          ),
+          0,
+        );
+      expect(toolRowSpans(finish(output, true)).at(-1)).toEqual({
+        text: "skipped",
+        tone: "meta",
+        part: "outcome",
+      });
+      expect(finish(output, false).phase).toBe("done");
+      expect(finish(`${output} elsewhere`, true).phase).toBe("failed");
+    },
+  );
 
   it("ends a turn that failed with its error and its prompt, ready to try again", () => {
     const state = projectAll(emptyProjection, [

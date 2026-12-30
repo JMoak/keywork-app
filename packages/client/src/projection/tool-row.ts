@@ -36,9 +36,8 @@ export interface RowMoment {
 
 export function toolRowSpans(run: ToolRun, moment: RowMoment = {}): RowSpan[] {
   const head: RowSpan = { text: headText(run), tone: "body", part: "head" };
-  if (run.phase === "proposed") return [head, span(" · proposed", "meta", "live")];
-  if (run.phase === "asking") return [head, span(askingText(moment), "meta", "live")];
-  if (run.phase === "running") return [head, span(runningText(run, moment), "meta", "live")];
+  const status = toolStatusSpan(run, moment);
+  if (status.part === "live") return [head, status];
   const facts = [durationText(run), waitText(run), sizeText(run), elisionText(run)]
     .filter((part) => part !== undefined)
     .map((part) => ` · ${part}`)
@@ -47,7 +46,7 @@ export function toolRowSpans(run: ToolRun, moment: RowMoment = {}): RowSpan[] {
     head,
     ...(facts === "" ? [] : [span(facts, "meta", "facts")]),
     span(" · ", "meta", "separator"),
-    outcomeSpan(run),
+    status,
     ...grantSpans(run),
     ...recallSpans(run),
     ...(run.reason === undefined || run.reason === ""
@@ -188,7 +187,11 @@ function runningFor(run: ToolRun, now: number | undefined): string | undefined {
   return ran < 1000 ? undefined : elapsedText(Math.floor(ran / 1000) * 1000);
 }
 
-function outcomeSpan(run: ToolRun): RowSpan {
+export function toolStatusSpan(run: ToolRun, moment: RowMoment = {}): RowSpan {
+  if (run.phase === "proposed") return span(" · proposed", "meta", "live");
+  if (run.phase === "asking") return span(askingText(moment), "meta", "live");
+  if (run.phase === "running") return span(runningText(run, moment), "meta", "live");
+  if (run.phase === "skipped") return span("skipped", "meta", "outcome");
   if (run.stopped === true) return span("stopped", "meta", "outcome");
   if (run.phase === "done" && run.exitNote !== undefined)
     return span(run.exitNote, "bad", "outcome");

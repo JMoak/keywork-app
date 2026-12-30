@@ -127,7 +127,14 @@ export interface NoticeEntry {
   readonly entryId?: string;
 }
 
-export type ToolPhase = "proposed" | "asking" | "running" | "done" | "failed" | "refused";
+export type ToolPhase =
+  | "proposed"
+  | "asking"
+  | "running"
+  | "done"
+  | "failed"
+  | "refused"
+  | "skipped";
 
 export interface ToolRun {
   readonly callId: string;
@@ -165,7 +172,7 @@ export interface ChildMark {
   readonly refused: readonly RefusedCall[] | undefined;
 }
 
-export type ChildState = "running" | ChildOutcome;
+export type ChildState = "running" | "skipped" | ChildOutcome;
 
 export const emptyUsage: UsageLedger = {
   inputTokens: 0,

@@ -1,4 +1,4 @@
-import type { SessionProjection, ToolRun } from "@keywork-app/client";
+import { type SessionProjection, type ToolRun, toolStatusSpan } from "@keywork-app/client";
 import { voiceGlyph } from "../../page/pane.tsx";
 
 export interface MirrorDelta {
@@ -24,7 +24,7 @@ export function mirrorDelta(previous: string, next: string): MirrorDelta {
 export function mirrorRun(run: ToolRun): string {
   const lines = [
     `${stamp} ${bold(`$ ${bashCommand(run)}`)}`,
-    ...(run.detail ?? []),
+    ...(run.phase === "skipped" ? [] : (run.detail ?? [])),
     ...(run.live === undefined ? [] : [run.live]),
     ...outcomeLine(run),
   ];
@@ -46,20 +46,14 @@ const stamp = voiceGlyph.machine;
 const newline = "\r\n";
 
 function outcomeLine(run: ToolRun): string[] {
-  switch (run.phase) {
-    case "done":
-      return [dim(`${stamp} done${duration(run)}${size(run)}`)];
-    case "failed":
-      return [red(`${stamp} failed${run.reason === undefined ? "" : `: ${run.reason}`}`)];
-    case "refused":
-      return [dim(`${stamp} refused${run.reason === undefined ? "" : `: ${run.reason}`}`)];
-    case "running":
-      return [];
-    case "asking":
-      return [dim(`${stamp} waiting for an answer`)];
-    case "proposed":
-      return [dim(`${stamp} proposed`)];
-  }
+  if (run.phase === "running") return [];
+  if (run.phase === "asking") return [dim(`${stamp} waiting for an answer`)];
+  if (run.phase === "proposed") return [dim(`${stamp} proposed`)];
+  const status = toolStatusSpan(run);
+  const facts = run.phase === "done" ? `${duration(run)}${size(run)}` : "";
+  const reason = run.reason === undefined ? "" : `: ${run.reason}`;
+  const line = `${stamp} ${status.text}${facts}${reason}`;
+  return [status.tone === "bad" && run.phase !== "refused" ? red(line) : dim(line)];
 }
 
 function duration(run: ToolRun): string {

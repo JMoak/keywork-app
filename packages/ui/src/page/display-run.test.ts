@@ -68,6 +68,9 @@ describe("a run of a creature's display-tool rows", () => {
   it("says outside only when every thing set out went there, and counts what did not go through", () => {
     const mixed = [ran("show", "done", outside), ran("show"), ran("show", "failed")];
     expect(displayRunLine(mixed)).toBe("set out 2 things · 1 did not go through");
+    expect(displayRunLine([ran("show", "refused"), ran("show", "skipped")])).toBe(
+      "1 did not go through · 1 skipped",
+    );
     expect(displayRunLine([ran("show", "done", { args: '{"where":"outside"}' })])).toBe(
       "set out 1 thing outside",
     );
