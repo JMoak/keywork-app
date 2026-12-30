@@ -175,6 +175,7 @@ export {
   type SpanTone,
   toolRowSpans,
   toolRowText,
+  toolStatusSpan,
   toolSubject,
   waitText,
 } from "./projection/tool-row.ts";

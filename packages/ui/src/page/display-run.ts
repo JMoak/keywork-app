@@ -34,7 +34,12 @@ export function displayRunLine(runs: readonly ToolRun[]): string {
     .toSorted((one, other) => firstOf(done, one) - firstOf(done, other))
     .flatMap((tool) => words[tool](done.filter((run) => run.name === tool)));
   const fell = runs.filter((run) => run.phase === "failed" || run.phase === "refused").length;
-  const clauses = [...told, ...(fell === 0 ? [] : [`${fell} did not go through`])];
+  const skipped = runs.filter((run) => run.phase === "skipped").length;
+  const clauses = [
+    ...told,
+    ...(fell === 0 ? [] : [`${fell} did not go through`]),
+    ...(skipped === 0 ? [] : [`${skipped} skipped`]),
+  ];
   return clauses.length === 0 ? settingOutLine : clauses.join(" · ");
 }
 

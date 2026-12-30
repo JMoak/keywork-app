@@ -230,7 +230,24 @@ function replayedEntriesRetold(
 }
 
 function endTurn(state: SessionProjection): SessionProjection {
-  return { ...settleFlush(settleStream(state)), turn: undefined };
+  const settled = settleFlush(settleStream(state));
+  return { ...skipProposals(settled), turn: undefined };
+}
+
+// A turn can end between calls. The engine records the rest in history without emitting tool.finished.
+function skipProposals(state: SessionProjection): SessionProjection {
+  const pending = Object.entries(state.running);
+  if (pending.length === 0) return state;
+  const active: [string, number][] = [];
+  let entries: TranscriptEntry[] | undefined;
+  for (const [callId, index] of pending) {
+    const entry = state.entries[index];
+    if (entry?.kind === "tool" && entry.run.phase === "proposed") {
+      entries ??= state.entries.slice();
+      entries[index] = { ...entry, run: { ...entry.run, phase: "skipped" } };
+    } else active.push([callId, index]);
+  }
+  return entries === undefined ? state : { ...state, entries, running: Object.fromEntries(active) };
 }
 
 function endTurnWith(
@@ -456,8 +473,16 @@ function settleTool(
 }
 
 function settledRun(run: ToolRun, payload: EnginePayloads["tool.finished"], ts: string): ToolRun {
-  const provenance = run.child === undefined ? undefined : childProvenanceOf(payload.output);
   const refused = run.phase === "refused";
+  if (
+    !refused &&
+    payload.isError &&
+    run.streamed === undefined &&
+    skippedResults.has(payload.output)
+  ) {
+    return { ...run, phase: "skipped", startedAt: undefined, detail: detailLines(payload.output) };
+  }
+  const provenance = run.child === undefined ? undefined : childProvenanceOf(payload.output);
   const stopped = !refused && payload.isError && stoppedShort(payload.output);
   const answer = provenance === undefined ? payload.output : childAnswerOf(payload.output);
   const shown = stopped ? (run.streamed ?? "") : answer;
@@ -497,6 +522,11 @@ function stoppedShort(output: string): boolean {
     engineStoppedResults.some((words) => output.startsWith(words))
   );
 }
+
+const skippedResults = new Set([
+  "interrupted before execution",
+  "skipped: the run ended at a refused call",
+]);
 
 const abortedCommand = "Command aborted";
 
@@ -618,43 +648,20 @@ function decide(
   const decisions = { ...state.decisions, [decision.callId]: decision };
   const index = state.running[decision.callId];
   if (index === undefined) return { ...state, decisions };
-  const refused = decision.verdict === "denied";
-  if (!refused && waitedThroughAStop(state.entries[index])) {
-    return { ...stoppedWithTheEngine(state, decision, index, ts), decisions };
-  }
-  return {
-    ...updateRun(state, index, (run) => ({
-      ...run,
-      decision,
-      ask: undefined,
-      ...answeredAt(run, ts),
-      phase: refused ? "refused" : run.phase === "asking" ? "running" : run.phase,
-      reason: refused ? refusalReason(decision) : run.reason,
-    })),
-    decisions,
-  };
-}
-
-function waitedThroughAStop(entry: TranscriptEntry | undefined): boolean {
-  return entry?.kind === "tool" && entry.run.phase === "asking" && entry.run.ask?.carried === true;
-}
-
-function stoppedWithTheEngine(
-  state: SessionProjection,
-  decision: PermissionDecision,
-  index: number,
-  ts: string,
-): SessionProjection {
+  const entry = state.entries[index];
+  const carried = entry?.kind === "tool" && entry.run.ask?.carried === true;
+  const answered = updateRun(state, index, (run) => {
+    const recorded = { ...run, decision, ask: undefined, ...answeredAt(run, ts) };
+    if (decision.verdict === "denied") {
+      return { ...recorded, phase: "refused", reason: refusalReason(decision) };
+    }
+    if (carried) return { ...recorded, phase: "failed", stopped: true };
+    return { ...recorded, phase: run.phase === "asking" ? "running" : run.phase };
+  });
+  if (!carried) return { ...answered, decisions };
+  // A carried question ends at gate.permission. The stopped process cannot emit tool.finished.
   const { [decision.callId]: _, ...running } = state.running;
-  const settled = updateRun(state, index, (run) => ({
-    ...run,
-    ...answeredAt(run, ts),
-    decision,
-    phase: "failed",
-    stopped: true,
-    ask: undefined,
-  }));
-  return { ...settled, running };
+  return { ...answered, decisions, running };
 }
 
 function answeredAt(run: ToolRun, ts: string): Pick<ToolRun, "askedAt" | "waitedMs"> {
@@ -910,14 +917,17 @@ function updateRun(
 }
 
 function liveRunIndex(state: SessionProjection, callId: string | undefined): number | undefined {
-  const index =
-    (callId === undefined ? undefined : state.running[callId]) ??
-    Object.values(state.running).at(-1);
-  if (index === undefined) return undefined;
-  const entry = state.entries[index];
-  return entry?.kind === "tool" && !entry.run.replay && entry.run.phase === "running"
-    ? index
-    : undefined;
+  if (callId !== undefined) {
+    const index = state.running[callId];
+    return index !== undefined && isLiveRun(state.entries[index]) ? index : undefined;
+  }
+  // Older producers may omit the ID. A proposal or an open ask cannot own output.
+  const live = Object.values(state.running).filter((index) => isLiveRun(state.entries[index]));
+  return live.length === 1 ? live[0] : undefined;
+}
+
+function isLiveRun(entry: TranscriptEntry | undefined): boolean {
+  return entry?.kind === "tool" && !entry.run.replay && entry.run.phase === "running";
 }
 
 function refusalReason(decision: PermissionDecision): string {

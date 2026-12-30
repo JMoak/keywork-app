@@ -55,6 +55,27 @@ describe("mirror mode", () => {
     expect(mirrorText(failed)).toContain("\x1b[31m");
   });
 
+  it.each([
+    [{ output: "skipped: the run ended at a refused call", isError: true }, "skipped"],
+    [{ output: "Command aborted", isError: true }, "stopped"],
+    [{ output: "missing", isError: false, exitCode: 2 }, "exit 2"],
+  ] as const)("mirrors the effective outcome once for %s", async (result, word) => {
+    const envelopes = parseJsonl(await readFile(join(fixtures, "tool.jsonl"), "utf8"));
+    const settled = projectAll(emptyProjection, [
+      ...envelopes.slice(0, 6),
+      {
+        id: 7,
+        ts: "2026-09-07T12:00:02.250Z",
+        sessionId: "s1",
+        type: "tool.finished",
+        payload: { callId: "c1", ...result },
+      },
+    ]);
+    const output = plain(mirrorText(settled));
+    expect(output.trimEnd().split("\r\n").at(-1)).toContain(`░ ${word}`);
+    expect(output.split(word)).toHaveLength(2);
+  });
+
   it("reads the full command from the arguments rather than the trimmed subject", () => {
     const run = {
       ...(emptyProjection.entries[0] ?? {}),

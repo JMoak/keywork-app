@@ -133,9 +133,19 @@ The streaming discipline that makes it feel native:
   parts, tool cards, the queue, gate decisions, mode, preset, cost). It is a reducer with
   no Solid in it, tested against envelope fixtures recorded from a real server.
 - `turn.delta` chatter is **coalesced per animation frame** before the store commits, the
-  same discipline as the engine's `coalesceDeltas`.
+  same discipline as the engine's `coalesceDeltas`. Tool output stays with its session
+  and call ID through batching. A late chunk for a finished tool is ignored. A chunk
+  without an ID needs exactly one running live tool to receive it.
 - `replay: true` paints history; live events animate. The distinction `docs/events.md`
   draws is honored in the projection, not in components.
+- A turn can end with proposed calls still in the batch. The projection marks those
+  calls `skipped` and releases their IDs. A question carried across an engine stop
+  remains open until the answer arrives. Either answer releases the original call ID.
+  History can supply an explicit pre-execution interruption or a skip after a refusal.
+  The same neutral outcome appears on reload. A denial still belongs to the call
+  that received it. The terminal mirror uses the transcript status for settled
+  calls, including a stopped command or a nonzero shell exit. A stored skip
+  explanation remains available in transcript detail.
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.
 

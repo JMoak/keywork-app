@@ -4,12 +4,9 @@ export function coalesceEnvelopes(batch: readonly BusEnvelope[]): BusEnvelope[] 
   const merged: BusEnvelope[] = [];
   for (const envelope of batch) {
     const last = merged.at(-1);
-    const target = mergeTargetOf(envelope);
-    if (last !== undefined && target !== undefined && mergeTargetOf(last) === target) {
-      merged[merged.length - 1] = mergedEnvelope(last, envelope);
-    } else {
-      merged.push(envelope);
-    }
+    const combined = last === undefined ? undefined : mergedEnvelope(last, envelope);
+    if (combined === undefined) merged.push(envelope);
+    else merged[merged.length - 1] = combined;
   }
   return merged;
 }
@@ -43,19 +40,11 @@ export function batchPerFrame(
   };
 }
 
-function mergeTargetOf(envelope: BusEnvelope): string | undefined {
-  const replay = envelope.payload.replay === true ? "replay" : "live";
-  const scope = `${envelope.sessionId}:${replay}`;
-  if (envelope.type === "tool.output") return `${scope}:tool:${envelope.payload.callId ?? ""}`;
-  if (envelope.type !== "turn.delta") return undefined;
-  const { delta } = envelope.payload;
-  if (delta.type === "text") return `${scope}:text`;
-  if (delta.type === "visible-thinking") return `${scope}:thinking`;
-  return undefined;
-}
-
-function mergedEnvelope(earlier: BusEnvelope, later: BusEnvelope): BusEnvelope {
+function mergedEnvelope(earlier: BusEnvelope, later: BusEnvelope): BusEnvelope | undefined {
+  if (earlier.sessionId !== later.sessionId) return undefined;
+  if ((earlier.payload.replay === true) !== (later.payload.replay === true)) return undefined;
   if (earlier.type === "tool.output" && later.type === "tool.output") {
+    if (earlier.payload.callId !== later.payload.callId) return undefined;
     return {
       ...later,
       payload: { ...later.payload, chunk: earlier.payload.chunk + later.payload.chunk },
@@ -74,5 +63,5 @@ function mergedEnvelope(earlier: BusEnvelope, later: BusEnvelope): BusEnvelope {
       };
     }
   }
-  return later;
+  return undefined;
 }

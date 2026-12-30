@@ -34,6 +34,7 @@ export function childRowSpans(run: ToolRun, child: ChildMark, botLabel: BotLabel
 
 const stateTones: Readonly<Record<ChildState, SpanTone>> = {
   running: "meta",
+  skipped: "meta",
   completed: "ok",
   interrupted: "bad",
   failed: "bad",
