@@ -133,7 +133,9 @@ The streaming discipline that makes it feel native:
   parts, tool cards, the queue, gate decisions, mode, preset, cost). It is a reducer with
   no Solid in it, tested against envelope fixtures recorded from a real server.
 - `turn.delta` chatter is **coalesced per animation frame** before the store commits, the
-  same discipline as the engine's `coalesceDeltas`.
+  same discipline as the engine's `coalesceDeltas`. Tool output stays with its session
+  and call ID through batching. A late chunk for a finished tool is ignored. A chunk
+  without an ID needs exactly one running live tool to receive it.
 - `replay: true` paints history; live events animate. The distinction `docs/events.md`
   draws is honored in the projection, not in components.
 - A turn can end with proposed calls still in the batch. The projection marks those

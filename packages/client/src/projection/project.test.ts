@@ -98,6 +98,38 @@ describe("project", () => {
     expect(settled.running).toEqual({});
   });
 
+  it("keeps late output from a settled call off the next tool and its outcome", () => {
+    const next = { ...call, callId: "c2" };
+    const ended = projectAll(emptyProjection, [
+      at("tool.started", { call }),
+      at("tool.finished", { callId: "c1", output: "done", isError: false }),
+      at("tool.started", { call: next }),
+      at("tool.output", { callId: "c1", chunk: "late" }),
+      at("tool.finished", { callId: "c2", output: "interrupted before execution", isError: true }),
+    ]);
+    expect(runOf(ended, 1).phase).toBe("skipped");
+  });
+
+  it("routes an untagged chunk only to a single running tool, ignoring later proposals", () => {
+    const next = { ...call, callId: "c2" };
+    const one = projectAll(emptyProjection, [
+      at("turn.delta", { delta: { type: "tool-call", call } }),
+      at("turn.delta", { delta: { type: "tool-call", call: next } }),
+      at("tool.started", { call }),
+      at("tool.output", { chunk: "one" }),
+    ]);
+    expect(runOf(one, 0).streamed).toBe("one");
+    expect(runOf(one, 1).streamed).toBeUndefined();
+
+    const both = projectAll(one, [
+      at("tool.started", { call: next }),
+      at("tool.output", { chunk: "ambiguous" }),
+      at("tool.output", { callId: "c2", chunk: "two" }),
+    ]);
+    expect(runOf(both, 0).streamed).toBe("one");
+    expect(runOf(both, 1).streamed).toBe("two");
+  });
+
   it("shows the latest whole line of live output, never lines glued together, and how long it has run", () => {
     const started = projectAll(emptyProjection, [
       at("turn.started", { userText: "ping" }),
@@ -523,6 +555,17 @@ describe("coalesceEnvelopes", () => {
     const merged = coalesceEnvelopes(stream);
     expect(merged).toHaveLength(stream.length - 3);
     expect(projectAll(emptyProjection, merged)).toEqual(projectAll(emptyProjection, stream));
+  });
+
+  it("keeps explicit output IDs separate from missing IDs and from other sessions", () => {
+    const a = at("tool.output", { callId: "", chunk: "unmatched" });
+    const b = at("tool.output", { chunk: "part" });
+    const c = at("tool.output", { callId: "next:live:tool:c1", chunk: "left" });
+    const d = {
+      ...at("tool.output", { callId: "c1", chunk: "right" }),
+      sessionId: "s1:live:tool:next",
+    };
+    expect(coalesceEnvelopes([a, b, c, d])).toEqual([a, b, c, d]);
   });
 
   it("keeps replayed and live runs of text apart and keeps sessions apart", () => {

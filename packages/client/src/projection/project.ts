@@ -917,14 +917,17 @@ function updateRun(
 }
 
 function liveRunIndex(state: SessionProjection, callId: string | undefined): number | undefined {
-  const index =
-    (callId === undefined ? undefined : state.running[callId]) ??
-    Object.values(state.running).at(-1);
-  if (index === undefined) return undefined;
-  const entry = state.entries[index];
-  return entry?.kind === "tool" && !entry.run.replay && entry.run.phase === "running"
-    ? index
-    : undefined;
+  if (callId !== undefined) {
+    const index = state.running[callId];
+    return index !== undefined && isLiveRun(state.entries[index]) ? index : undefined;
+  }
+  // Older producers may omit the ID. A proposal or an open ask cannot own output.
+  const live = Object.values(state.running).filter((index) => isLiveRun(state.entries[index]));
+  return live.length === 1 ? live[0] : undefined;
+}
+
+function isLiveRun(entry: TranscriptEntry | undefined): boolean {
+  return entry?.kind === "tool" && !entry.run.replay && entry.run.phase === "running";
 }
 
 function refusalReason(decision: PermissionDecision): string {
