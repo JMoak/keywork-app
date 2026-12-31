@@ -123,12 +123,14 @@ describe("the sky", () => {
       // Lamp glows and the moon's halo by night, the bands and the sun's halo by day.
       expect(checkered.length).toBeGreaterThan(colours.night ? 100 : 50);
       for (const rect of checkered) {
-        expect(((rect.x - grid.x) % s) + ((rect.y - grid.y) % s)).toBe(0);
+        expect((rect.x - grid.x) % s === 0 && (rect.y - grid.y) % s === 0).toBe(true);
         expect(rect.width % s).toBe(0);
         for (let y = rect.y; y < rect.y + rect.height; y++)
           for (let x = rect.x; x < rect.x + rect.width; x++) {
             const cell = Math.floor((x - grid.x) / s) + Math.floor((y - grid.y) / s);
-            expect(checkerPaints(rect, s, x, y)).toBe((cell & 1) === 0);
+            const even = (cell & 1) === 0;
+            if (checkerPaints(rect, s, x, y) !== even)
+              expect.fail(`${rect.role} at (${x}, ${y}) should be ${even ? "painted" : "clear"}`);
           }
       }
     }
