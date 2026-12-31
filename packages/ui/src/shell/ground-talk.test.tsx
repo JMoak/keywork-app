@@ -263,3 +263,80 @@ describe("the middle of the ground on a stead", () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe("drafts in a shared conversation seat", () => {
+  async function atHome(client: Partial<ConsoleClient>) {
+    aFreshStead([creature("wren", "Wren"), creature("fern", "Fern")], { client });
+    await waitFor(() => expect(seatedTalk()).toBe("Wren at home"));
+    const input = screen.getByLabelText<HTMLTextAreaElement>("prompt");
+    const type = (value: string) => fireEvent.input(input, { target: { value } });
+    const enter = (options: Partial<KeyboardEventInit> = {}) =>
+      fireEvent.keyDown(input, { key: "Enter", ...options });
+    const open = async (name: string) => {
+      if (!document.querySelector(".kw-tree-row")) {
+        fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+        fireEvent.keyDown(document.body, { key: "t" });
+      }
+      fireEvent.click(await screen.findByText(name, { selector: ".kw-tree-name" }));
+      await waitFor(() => expect(seatedTalk()).toBe(name));
+    };
+    return { input, type, enter, open };
+  }
+
+  it("requires a fresh Enter after refusal and keeps each creature's draft separate", async () => {
+    const prompt = vi
+      .fn<ConsoleClient["prompt"]>()
+      .mockRejectedValueOnce(new PromptRefusal("offline", "unreachable"))
+      .mockResolvedValue("started");
+    const { input, type, enter, open } = await atHome({ prompt });
+    type("ask Wren");
+    enter();
+    await screen.findByText("offline");
+    enter({ repeat: true });
+    expect(input.value).toBe("ask Wren");
+    type("ask Wren about the report");
+    await open("Fern at home");
+    expect(input.value).toBe("");
+    type("ask Fern");
+    await open("Wren at home");
+    expect(input.value).toBe("ask Wren about the report");
+    expect(prompt).toHaveBeenCalledOnce();
+    enter();
+    expect(prompt).toHaveBeenLastCalledWith("wren-talk", "ask Wren about the report", "queue");
+    await open("Fern at home");
+    expect(input.value).toBe("ask Fern");
+  });
+
+  it.each(["refused", "missing", "creating"] as const)(
+    "leaves a later conversation alone when the previous send is %s",
+    async (stage) => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const prompt = vi.fn<ConsoleClient["prompt"]>(async () => {
+        if (stage !== "creating") await pending;
+        if (stage === "refused") throw new PromptRefusal("offline", "unreachable");
+        return "missing";
+      });
+      const createSession = vi.fn<ConsoleClient["createSession"]>(async () => {
+        await pending;
+        return talkOf("new", "New");
+      });
+      const { input, type, enter, open } = await atHome({ prompt, createSession });
+      type("ask Wren");
+      enter();
+      if (stage === "creating") await waitFor(() => expect(createSession).toHaveBeenCalledOnce());
+      await open("Fern at home");
+      type("ask Fern");
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(seatedTalk()).toBe("Fern at home");
+      expect(input.value).toBe("ask Fern");
+      expect(createSession).toHaveBeenCalledTimes(stage === "creating" ? 1 : 0);
+      expect(prompt).toHaveBeenCalledOnce();
+      await open("Wren at home");
+      expect(input.value).toBe("ask Wren");
+    },
+  );
+});

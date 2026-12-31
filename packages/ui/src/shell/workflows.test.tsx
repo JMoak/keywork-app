@@ -372,3 +372,12 @@ describe("pointer gestures", () => {
     expect(slotOf("sessions").style.left).toBe(before);
   });
 });
+
+it("keeps the next draft typed while the first session opens", async () => {
+  await openWorkspace();
+  type("first submission");
+  const input = document.querySelector(".kw-composer-input") as HTMLTextAreaElement;
+  fireEvent.input(input, { target: { value: "next thought" } });
+  await waitFor(() => expect(prompts).toEqual([["s1", "first submission"]]));
+  expect(input.value).toBe("next thought");
+});

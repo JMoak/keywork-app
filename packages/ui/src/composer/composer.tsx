@@ -5,7 +5,7 @@ import type { CommandRegistry } from "../palette/commands.ts";
 import { useKeyboardScope } from "../shell/keyboard-claim.ts";
 import "./composer.css";
 import { clusterAfter, clusterBefore, type TextSpan } from "./graphemes.ts";
-import type { DraftMemory, KeptDraft } from "./kept-draft.ts";
+import { type DraftMemory, emptyDraft, type KeptDraft } from "./kept-draft.ts";
 import { createPasteVault, type PasteVault } from "./paste-vault.ts";
 import { createPromptHistory, historyStepOf } from "./prompt-history.ts";
 import type { QueueDraft, QueueKeys } from "./queue-editor.ts";
@@ -71,8 +71,7 @@ export function Composer(props: ComposerProps) {
       (open) => props.onDraft?.(open),
     ),
   );
-  plantSeedsAsTheyArrive(() => props.seed, draft, adoptText);
-  keepDraftIn(() => props.memory, kept, adopt);
+  followDraft(props, kept, adopt);
 
   const submit = (send: (text: string) => void): void => {
     const text = pastes.expandAll(draft()).trim();
@@ -140,6 +139,10 @@ export function Composer(props: ComposerProps) {
     sendByIntent,
   ];
   const onKeyDown = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void => {
+    if (event.key === "Enter" && event.repeat && !event.isComposing && !event.shiftKey) {
+      event.preventDefault();
+      return;
+    }
     const input = event.currentTarget;
     if (keyHandlers.some((handle) => handle(event, input))) event.preventDefault();
   };
@@ -268,32 +271,26 @@ export function Composer(props: ComposerProps) {
 
 type KeyHandler = (event: KeyboardEvent, input: HTMLTextAreaElement) => boolean;
 
-function plantSeedsAsTheyArrive(
-  seed: () => { readonly text: string } | undefined,
-  draft: () => string,
-  plant: (text: string) => void,
-): void {
-  createEffect(
-    on(createMemo(seed), (current, withdrawn) => {
-      if (current !== undefined) plant(current.text);
-      else if (withdrawn !== undefined && draft() === withdrawn.text) plant("");
-    }),
-  );
-}
-
-function keepDraftIn(
-  memory: () => DraftMemory | undefined,
+function followDraft(
+  props: ComposerProps,
   kept: () => KeptDraft,
   adopt: (draft: KeptDraft) => void,
 ): void {
-  const keeper = createMemo(memory);
+  const memory = createMemo(() => props.memory);
+  const seed = createMemo(() => props.seed);
   createEffect(
-    on(keeper, (current) => {
-      const recalled = current?.recall();
-      if (recalled !== undefined) adopt(recalled);
+    on([memory, seed] as const, ([owner, offered], previous) => {
+      const withdrawn = previous?.[1];
+      if (!previous || owner !== previous[0]) {
+        const recalled = owner?.recall();
+        if (recalled) return adopt(recalled);
+        if (offered === withdrawn || !offered) return adopt(emptyDraft);
+      }
+      if (offered) adopt({ text: offered.text, pastes: [] });
+      else if (kept().text === withdrawn?.text) adopt(emptyDraft);
     }),
   );
-  createEffect(on(kept, (draft) => untrack(keeper)?.keep(draft), { defer: true }));
+  createEffect(on(kept, (draft) => untrack(memory)?.keep(draft), { defer: true }));
 }
 
 function erasedRange(

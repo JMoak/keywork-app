@@ -13,7 +13,14 @@ When the server declines a prompt before starting a turn, the composer gets the 
 back. If the keeper has already started another draft, it stays in place. Once the
 composer is empty, ↑ recalls earlier prompts from that pane’s history. A turn that
 started and failed stays in the transcript. Its retry action and `/retry` remain
-explicit ways to send it again.
+explicit ways to send it again. Holding Enter never sends a returned draft.
+
+The composer follows the conversation when a pane changes hands. An empty
+destination opens blank. A late refusal can restore the earlier conversation’s
+draft only if it is still empty. Switching conversations also cancels the fallback
+that starts a new session for a missing one. If creation already began, an empty
+session can remain on the server. It receives no prompt. Words typed while the
+first session opens move into that session with the composer.
 
 **Model settings** sits above the composer after a refusal or failed turn and when
 the creature can only chat. Shift+Tab reaches it from the composer. The `/model`

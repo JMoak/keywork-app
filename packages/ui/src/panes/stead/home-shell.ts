@@ -46,8 +46,9 @@ export function homeShell(
     sessions: {
       openSession,
       newSession: async () => openPane({ kind: "conversation" }),
-      startSession: async (_pane, text) => {
+      startSession: async (_pane, text, accept) => {
         const session = await home.store.create();
+        if (accept && !accept(session)) return;
         openSession(session);
         await home.store.prompt(session, text, "queue");
       },

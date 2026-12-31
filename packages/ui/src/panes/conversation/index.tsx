@@ -355,11 +355,18 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   });
   const leave = props.shell.closePane;
   const [returned, setReturned] = createSignal<DraftSeed>();
-  const model = conversationModel(props.shell, () => props.spec.sessionId, say);
+  const bound = createMemo(() => props.spec.sessionId);
+  const model = conversationModel(props.shell, bound, say);
+  let revision = 0;
+  let closed = false;
+  onCleanup(() => {
+    closed = true;
+  });
   createEffect(
     on(
-      () => props.spec.sessionId,
+      bound,
       () => {
+        revision++;
         model.setRefusal(undefined);
         setReturned(undefined);
         setLines([]);
@@ -367,46 +374,87 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
       { defer: true },
     ),
   );
+  const memory = (id: string | undefined) => props.shell.drafts?.memory(props.id, id);
+  const here = (id: string | undefined) => !closed && bound() === id;
+  const preserve = (id: string | undefined, text: string) => {
+    if (here(id)) {
+      if (!composerInput?.value) setReturned({ text });
+      return;
+    }
+    const held = memory(id);
+    if (held && !held.recall()) held.keep({ text, pastes: [] });
+  };
+  const failed = (id: string | undefined, text: string, cause: unknown) => {
+    const writing = !!composerInput?.value;
+    preserve(id, text);
+    if (!here(id)) return;
+    if (cause instanceof PromptRefusal) {
+      model.setRefusal({
+        title: writing ? "earlier message not sent" : "message not sent",
+        detail: cause.message,
+      });
+      if (writing) say("↑ in an empty prompt recalls earlier messages");
+    } else say(writing ? messageOf(cause) : promptReturnedNotice(messageOf(cause)));
+  };
+  const carryNextDraft = (session: string) => {
+    const pending = memory(undefined);
+    const draft = pending?.recall();
+    if (!draft) return;
+    memory(session)?.keep(draft);
+    pending?.keep({ text: "", pastes: [] });
+  };
+  const start = async (id: string | undefined, text: string, visit: number) => {
+    let recipient = id;
+    const current = () => here(id) && visit === revision;
+    const accept = (session: string) => {
+      if (!current()) {
+        recipient = undefined;
+        preserve(id, text);
+        return false;
+      }
+      recipient = session;
+      if (id === undefined) carryNextDraft(session);
+      return true;
+    };
+    if (!current()) return preserve(id, text);
+    try {
+      await props.shell.sessions.startSession(props.id, text, accept);
+      if (id !== undefined && recipient !== undefined && here(recipient)) say(promptRehomedNotice);
+    } catch (cause) {
+      failed(recipient, text, cause);
+    }
+  };
   const delivering =
     (deliver: (text: string) => Promise<void>) =>
     async (text: string): Promise<void> => {
       if (talk.ended()) return say(talk.endedLine());
-      const id = props.spec.sessionId;
+      const id = bound();
       setLines([]);
       model.setRefusal(undefined);
       setReturned(undefined);
       try {
         await deliver(text);
       } catch (cause) {
-        if (id !== undefined && props.spec.sessionId !== id) return;
-        const writing = !!composerInput?.value;
-        if (!writing) setReturned({ text });
-        if (cause instanceof PromptRefusal) {
-          model.setRefusal({
-            title: writing ? "earlier message not sent" : "message not sent",
-            detail: cause.message,
-          });
-          if (writing) say("↑ in an empty prompt recalls earlier messages");
-        } else say(writing ? messageOf(cause) : promptReturnedNotice(messageOf(cause)));
+        failed(id, text, cause);
       }
     };
   const send = (behavior: SendBehavior) =>
     delivering(async (text) => {
       const id = props.spec.sessionId;
-      if (id === undefined) return props.shell.sessions.startSession(props.id, text);
+      const visit = revision;
+      if (id === undefined) return start(id, text, visit);
       const outcome = await props.shell.store.prompt(id, text, behavior);
-      if (outcome !== "missing") return;
-      await props.shell.sessions.startSession(props.id, text);
-      say(promptRehomedNotice);
+      if (outcome === "missing") await start(id, text, visit);
     });
   const [setAside, setSetAside] = createSignal<readonly QueuedPrompt[]>([]);
   const sendNow = delivering(async (text) => {
     const id = props.spec.sessionId;
-    if (id === undefined) return props.shell.sessions.startSession(props.id, text);
+    const visit = revision;
+    if (id === undefined) return start(id, text, visit);
     const aside = await props.shell.store.sendNow(id, text);
+    if (aside !== "missing" && (closed || visit !== revision)) return;
     if (aside === "missing") {
-      await props.shell.sessions.startSession(props.id, text);
-      return say(promptRehomedNotice);
+      return start(id, text, visit);
     }
     if (aside.length === 0) return;
     setSetAside((held) => [...held, ...aside]);
@@ -565,7 +613,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
             });
           }}
           onDraft={setDrafting}
-          memory={props.shell.drafts?.memory(props.id, props.spec.sessionId)}
+          memory={memory(bound())}
         />
       </Show>
     </div>

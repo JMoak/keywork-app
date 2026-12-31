@@ -817,8 +817,9 @@ function WorkspaceSurface(props: WorkspaceViewProps & { keyboard: KeyboardScope 
         else show(spec);
       },
       newSession: () => summon(definitionOf("conversation")),
-      startSession: async (paneId, text) => {
+      startSession: async (paneId, text, accept) => {
         const sessionId = await props.store.create();
+        if (accept && !accept(sessionId)) return;
         tiler.bind(paneId, { kind: "conversation", sessionId });
         await props.store.open(sessionId);
         await props.store.prompt(sessionId, text, "queue");
