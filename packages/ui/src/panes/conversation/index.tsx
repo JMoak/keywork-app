@@ -10,7 +10,6 @@ import {
   type ControlRefusal,
   isControlRefusal,
   type PresetName,
-  type QueuedPrompt,
   type QueueRefusal,
   type SendBehavior,
 } from "@keywork-app/protocol";
@@ -22,13 +21,7 @@ import type { LifecycleState } from "../../chrome/pane-frame.tsx";
 import { sessionName } from "../../chrome/session-name.ts";
 import { telemetry } from "../../chrome/telemetry.ts";
 import { Composer } from "../../composer/composer.tsx";
-import {
-  broughtBackNotice,
-  createQueueEditor,
-  type QueueEdits,
-  queueHint,
-  setAsideNotice,
-} from "../../composer/queue-editor.ts";
+import { createQueueEditor, type QueueEdits, queueHint } from "../../composer/queue-editor.ts";
 import type { SaveOutcome } from "../../host/port.ts";
 import { sessionContextLevel } from "../../instruments/context.ts";
 import { costReadout } from "../../instruments/cost-report.ts";
@@ -81,6 +74,7 @@ import {
   unsteppableNotice,
 } from "./controls.ts";
 import { copyActions, copyVerbs } from "./copy.ts";
+import { createSetAside } from "./deferred-prompts.ts";
 import {
   forgetNotice,
   forgetOptions,
@@ -335,6 +329,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   const [sending, setSending] = createSignal(0);
   const [lostItsSession, setLostItsSession] = createSignal(false);
   createEffect(() => {
+    if (held().protects(drafting())) return;
     const id = props.spec.sessionId;
     if (id === undefined || sending() > 0 || drafting() || !props.shell.store.gone(id)) return;
     props.shell.rebind(props.id, { kind: "conversation" });
@@ -447,14 +442,29 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     };
   const send = (behavior: SendBehavior) =>
     delivering(async (text) => {
+      const sending = held().sendIfWaiting(text, behavior);
+      if (sending) return sending;
       const id = props.spec.sessionId;
       const visit = revision;
       if (id === undefined) return start(id, text, visit);
       const outcome = await props.shell.store.prompt(id, text, behavior);
       if (outcome === "missing") await start(id, text, visit);
     });
-  const [setAside, setSetAside] = createSignal<readonly QueuedPrompt[]>([]);
+  const sessionId = createMemo(() => props.spec.sessionId);
+  const hold = (): string | undefined =>
+    held().hold() ??
+    composerHold(props.shell.server?.()) ??
+    (props.shell.store.childOf(sessionId())?.state === "running" ? childAtWorkNotice : undefined);
+  const paused = () => hold() !== undefined || talk.ended();
+  const held = createMemo(() =>
+    createSetAside(sessionId(), props.shell.store, paused, say, (text) => {
+      if (!composerInput?.value) setReturned({ text });
+    }),
+  );
   const sendNow = delivering(async (text) => {
+    const batch = held();
+    const sending = batch.sendIfWaiting(text, "now");
+    if (sending) return sending;
     const id = props.spec.sessionId;
     const visit = revision;
     if (id === undefined) return start(id, text, visit);
@@ -463,15 +473,10 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     if (aside === "missing") {
       return start(id, text, visit);
     }
-    if (aside.length === 0) return;
-    setSetAside((held) => [...held, ...aside]);
-    say(setAsideNotice(setAside().length));
+    batch.keep(aside);
   });
   const queueKeys = createQueueEditor(
-    queueEditsOf(props.shell, () => props.spec.sessionId, projection, say, {
-      held: setAside,
-      clear: () => setSetAside([]),
-    }),
+    queueEditsOf(props.shell, sessionId, projection, say, (draft) => held().bringBack(draft)),
   );
   const openSpill = (run: ToolRun): void => {
     const id = props.spec.sessionId;
@@ -595,15 +600,10 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
           queue={projection().queue}
           busy={projection().turn !== undefined}
           seed={returned() ?? props.shell.store.controls.seed(props.spec.sessionId)}
-          hold={
-            composerHold(props.shell.server?.()) ??
-            (props.shell.store.childOf(props.spec.sessionId)?.state === "running"
-              ? childAtWorkNotice
-              : undefined)
-          }
+          hold={hold()}
           onSteer={(text) => void send("steer")(text)}
           onQueue={(text) => void send("queue")(text)}
-          onNow={(text) => void sendNow(text)}
+          onNow={(text) => void held().receive(() => sendNow(text))}
           onInterrupt={interrupt}
           queueKeys={queueKeys}
           commands={props.shell.commands}
@@ -629,17 +629,12 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
 
 type Say = (...lines: string[]) => void;
 
-interface SetAside {
-  held(): readonly QueuedPrompt[];
-  clear(): void;
-}
-
 function queueEditsOf(
   shell: ShellSeams,
   sessionId: () => string | undefined,
   projection: () => SessionProjection,
   say: Say,
-  aside: SetAside,
+  bringBack: QueueEdits["bringBack"],
 ): QueueEdits {
   const store = shell.store;
   const inSession = (run: (id: string) => Promise<void>): void => {
@@ -664,23 +659,8 @@ function queueEditsOf(
         if (typeof cancelled === "string") return say(queueRefusalNotice(cancelled));
         await store.prompt(id, prompt.text, "steer");
       }),
-    bringBack: () => {
-      const held = aside.held();
-      const id = sessionId();
-      if (held.length === 0 || id === undefined) return false;
-      aside.clear();
-      void requeue(store, id, held).then(() => say(broughtBackNotice(held.length)));
-      return true;
-    },
+    bringBack,
   };
-}
-
-async function requeue(
-  store: ShellSeams["store"],
-  sessionId: string,
-  prompts: readonly QueuedPrompt[],
-): Promise<void> {
-  for (const prompt of prompts) await store.prompt(sessionId, prompt.text, "queue");
 }
 
 function queueRefusalNotice(refusal: QueueRefusal): string {

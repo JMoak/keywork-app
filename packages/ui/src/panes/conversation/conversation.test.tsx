@@ -3,7 +3,9 @@ import {
   emptyChangesState,
   emptyProjection,
   emptyTreeState,
+  PromptRefusal,
   projectAll,
+  ServerRefusal,
   type SessionControls,
   type SessionProjection,
   unknownControls,
@@ -520,6 +522,200 @@ describe("a session the server no longer knows", () => {
     ]);
   });
 });
+
+describe("prompts set aside by ctrl+enter", () => {
+  it("keeps the refused prompt and its tail for an explicit retry, without replaying the accepted prefix", async () => {
+    const { setAside, restore, prompt } = queuePane();
+    await setAside("first", "second", "third");
+    prompt
+      .mockResolvedValueOnce("started")
+      .mockRejectedValueOnce(new PromptRefusal("offline", "unreachable"));
+    restore();
+    restore();
+    await settle();
+    expect(lines()[0]).toBe("offline");
+    expect(lines()[1]).toContain("2 queued prompts set aside");
+    restore(true);
+    await settle();
+    expect(prompt).toHaveBeenCalledTimes(2);
+    restore();
+    await settle();
+    restore();
+    expect(prompt.mock.calls).toEqual([
+      ["s1", "first", "queue"],
+      ["s1", "second", "queue"],
+      ["s1", "second", "queue"],
+      ["s1", "third", "queue"],
+    ]);
+  });
+
+  it("leaves a later set of prompts for the next gesture", async () => {
+    const { setAside, restore, prompt } = queuePane();
+    await setAside("first", "second");
+    let accept!: (outcome: PromptOutcome) => void;
+    prompt.mockReturnValueOnce(
+      new Promise((resolve) => {
+        accept = resolve;
+      }),
+    );
+    restore();
+    await setAside("later");
+    accept("queued");
+    await settle();
+    expect(prompt.mock.calls.map(([, text]) => text)).toEqual(["first", "second"]);
+    expect(lines().at(-1)).toContain("1 queued prompt set aside");
+    restore();
+    expect(prompt.mock.lastCall).toEqual(["s1", "later", "queue"]);
+  });
+
+  it.each([new TypeError("disconnected"), new ServerRefusal(500, "internal fault")])(
+    "offers an uncertain prompt as a draft before restoring the tail after %s",
+    async (failure) => {
+      const { setAside, restore, prompt, input, type } = queuePane();
+      await setAside("check first", "next");
+      prompt.mockRejectedValueOnce(failure);
+      restore();
+      type("still writing");
+      await settle();
+      expect(lines()[0]).toContain("may have arrived");
+      restore();
+      expect(input.value).toBe("still writing");
+      type("");
+      restore();
+      expect(input.value).toBe("check first");
+      expect(prompt).toHaveBeenCalledTimes(1);
+      type("");
+      restore();
+      expect(prompt.mock.lastCall).toEqual(["s1", "next", "queue"]);
+    },
+  );
+
+  it("stops at a missing session and recovers the text without starting another", async () => {
+    const { setAside, restore, prompt, input, sent } = queuePane();
+    await setAside("keep", "later");
+    prompt.mockResolvedValueOnce("missing");
+    restore();
+    await settle();
+    expect(lines()[0]).toContain("session is gone");
+    restore();
+    expect(input.value).toBe("keep");
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(sent.verbs).toEqual([]);
+  });
+
+  it("keeps a removed session open for review until its last draft is cleared", async () => {
+    const [gone, setGone] = createSignal(false);
+    const { setAside, restore, prompt, input, type, sent } = queuePane({
+      get gone() {
+        return gone();
+      },
+    });
+    await setAside("first", "last");
+    prompt.mockImplementationOnce(async () => {
+      setGone(true);
+      return "missing";
+    });
+    restore();
+    await settle();
+    restore();
+    expect(input.value).toBe("first");
+    type("edited");
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(input.value).toBe("edited");
+    type("");
+    restore();
+    expect(input.value).toBe("last");
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(sent.verbs).toEqual([]);
+    type("");
+    expect(sent.verbs).toEqual(['rebind conversation-1 {"kind":"conversation"}']);
+  });
+
+  it.each(["queue", "now"] as const)(
+    "keeps the current draft and earlier batch when %s discovers the session is gone",
+    async (behavior) => {
+      const { setAside, restore, prompt, input, type, sent, shell } = queuePane();
+      await setAside("earlier");
+      prompt.mockResolvedValueOnce("missing");
+      shell.store.sendNow = async () => "missing";
+      type("current");
+      fireEvent.keyDown(input, { key: "Enter", ctrlKey: behavior === "now" });
+      await settle();
+      expect(input.value).toBe("current");
+      expect(sent.verbs).toEqual([]);
+      type("");
+      restore();
+      expect(input.value).toBe("earlier");
+      expect(prompt).toHaveBeenCalledTimes(behavior === "now" ? 0 : 1);
+    },
+  );
+
+  it("keeps the batch that arrives after its session disappears", async () => {
+    const [gone, setGone] = createSignal(false);
+    const { shell, restore, prompt, input, type, sent } = queuePane({
+      get gone() {
+        return gone();
+      },
+    });
+    shell.store.sendNow = async () => {
+      setGone(true);
+      return [{ id: "old", text: "held", behavior: "queue" }];
+    };
+    type("urgent");
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await settle();
+    restore();
+    expect(input.value).toBe("held");
+    expect(prompt).not.toHaveBeenCalled();
+    expect(sent.verbs).toEqual([]);
+  });
+
+  it("holds the rest across a server loss until another explicit restore", async () => {
+    const { shell, setAside, restore, prompt } = queuePane();
+    await setAside("first", "second");
+    restore();
+    shell.server = () => ({ kind: "lost", reason: "offline", reattaching: true });
+    await settle();
+    expect(lines()[0]).toContain("still set aside");
+    shell.server = () => ({ kind: "up" });
+    expect(prompt).toHaveBeenCalledTimes(1);
+    restore();
+    expect(prompt.mock.lastCall).toEqual(["s1", "second", "queue"]);
+  });
+
+  it("stops an in-flight restore when the pane switches sessions", async () => {
+    const { setAside, restore, prompt, rebind } = queuePane();
+    await setAside("first", "second");
+    restore();
+    rebind("s2");
+    await settle();
+    restore();
+    expect(lines()).toEqual([]);
+    expect(prompt.mock.calls).toEqual([["s1", "first", "queue"]]);
+  });
+});
+
+function queuePane(fakes: Fakes = {}) {
+  const [session, rebind] = createSignal("s1");
+  const { shell, sent } = mount(fakes, {
+    kind: "conversation",
+    get sessionId() {
+      return session();
+    },
+  });
+  const prompt = vi.spyOn(shell.store, "prompt");
+  const input = document.querySelector(".kw-composer-input") as HTMLTextAreaElement;
+  const type = (text: string) => fireEvent.input(input, { target: { value: text } });
+  const setAside = async (...texts: string[]) => {
+    shell.store.sendNow = async () => texts.map((text) => ({ id: text, text, behavior: "queue" }));
+    type("urgent");
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await settle();
+  };
+  const restore = (repeat = false) =>
+    fireEvent.keyDown(input, { key: "ArrowUp", altKey: true, repeat });
+  return { prompt, input, type, setAside, restore, sent, rebind, shell };
+}
 
 describe("the session a pane shows", () => {
   it("is followed however the pane came to show it: mounted, rebound or bound after a first prompt", async () => {
