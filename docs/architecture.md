@@ -151,6 +151,11 @@ The streaming discipline that makes it feel native:
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.
 
+The native TypeScript reader uses Bun's test runner. The existing Linux job
+runs `deeds`, `talk`, `pictures-kept` and `waits` before the browser suite. These
+exercise the conversation and Log with fixtures. For a wider reader change,
+run `bun test .` from `packages/desktop/native` as well.
+
 ### AD5. Panes are bus clients, tiled by keywork's verbs (D6, P10)
 
 The app owns its tiling: a split tree with the same verb set as the terminal
