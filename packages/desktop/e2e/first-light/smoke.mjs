@@ -26,8 +26,8 @@
 //                creature hatched on the stage its first frame opens,
 //                a read-only chore that completes and a write chore that parks.
 //   creature     stead profile, started at home with no project: the creature's model sets out a
-//                note with a rung and a size and it opens beside the hub; the keeper dismisses it
-//                from the rail by key and the model's next request hears that; the model lists
+//                working-size note beside the hub or in a window. The keeper dismisses it and
+//                the model's next request hears that. The model lists
 //                what is out and takes a second setting back; every stage is shot into
 //                artifacts/e2e/stead/creature.
 //
@@ -122,12 +122,12 @@ const scenarios = [
     steps: [
       {
         id: "out",
-        name: "the creature's model sets out a note at a size and it opens beside the hub",
+        name: "the creature sets out a working-size note without taking focus",
         run: stepCreatureSetsOut,
       },
       {
         id: "dismissed",
-        name: "the keeper dismisses it by key and the model's next request hears that",
+        name: "the keeper dismisses it and the model's next request hears that",
         run: stepKeeperDismisses,
       },
       {
@@ -234,6 +234,35 @@ async function expectProfile(page, profile) {
   );
 }
 
+async function readyForKeys(page, selector) {
+  await page.bringToFront();
+  await page.waitForSelector(selector, { timeout: 60_000 });
+  const probe = await page.evaluateHandle((target) => {
+    let reached = false;
+    const hear = (event) => {
+      if (event.isTrusted && event.key === "Shift" && event.target?.closest(target)) reached = true;
+    };
+    window.addEventListener("keydown", hear, true);
+    return {
+      reached: () => reached,
+      stop: () => window.removeEventListener("keydown", hear, true),
+    };
+  }, selector);
+  try {
+    await until(
+      page,
+      async () => {
+        await page.keyboard.press("Shift");
+        return (await probe.evaluate((check) => check.reached())) || undefined;
+      },
+      5_000,
+    );
+  } finally {
+    await probe.evaluate((check) => check.stop());
+    await probe.dispose();
+  }
+}
+
 async function stepOne(world) {
   const { page } = world;
   await page.waitForSelector("[aria-label=prompt]", { timeout: 120_000 });
@@ -260,6 +289,7 @@ async function stepOne(world) {
 
 async function stepTwo(world) {
   const { page } = world;
+  await readyForKeys(page, "[aria-label=prompt]");
   const help = world.lessons.find((lesson) => lesson.does === "shows every key");
   expect(help !== undefined, "no first-run lesson shows every key");
   await pressChord(page, help.chord);
@@ -307,7 +337,8 @@ async function stepThree(world) {
   await page.waitForSelector("fieldset.kw-ask", { timeout: 60_000 });
   const ask = await page.evaluate(askSeen);
   const held = await needsYouHolding(page, notePath);
-  if (!ask.focused) await page.click("fieldset.kw-ask");
+  if (!ask.focused) await page.locator("fieldset.kw-ask").focus();
+  await answerReady(page);
   await page.keyboard.press("y");
   await page
     .waitForSelector("fieldset.kw-ask", { state: "detached", timeout: 30_000 })
@@ -328,7 +359,7 @@ async function stepThree(world) {
   );
   expect(report.origin?.kind === "creature", "the delivered line carries no creature origin");
   await needsYouLettingGo(page, "after the turn delivered");
-  return `asked ${ask.why}; the needs-you strip held "${held}"; y answered it ${ask.focused ? "with the card focused" : "after a click"}; the strip let go in ${letGo}s and stayed clear; ${notePath} written in the creature's home; delivered "${delivered}" at reports index ${report.index}`;
+  return `asked ${ask.why}; the needs-you strip held "${held}"; y answered it ${ask.focused ? "with the card focused" : "after focusing it"}; the strip let go in ${letGo}s and stayed clear; ${notePath} written in the creature's home; delivered "${delivered}" at reports index ${report.index}`;
 }
 
 async function needsYouHolding(page, path) {
@@ -363,9 +394,9 @@ async function needsYouLettingGo(page, when) {
 
 async function stepFour(world) {
   const { page } = world;
-  await openChores(page);
-  const lookAround = await addChore(world, { ...readOnlyChore, tools: "read-only" });
-  await runChore(page, readOnlyChore.title);
+  const chores = await openChores(world);
+  const lookAround = await addChore(world, chores, { ...readOnlyChore, tools: "read-only" });
+  await runChore(chores, readOnlyChore.title);
   const completed = await until(page, async () => {
     const runs = await served(
       page,
@@ -374,9 +405,9 @@ async function stepFour(world) {
     );
     return runsOf(runs).find((run) => run.process === "completed");
   });
-  await backToChores(page);
-  const stamp = await addChore(world, { ...writeChore, tools: "write" });
-  await runChore(page, writeChore.title);
+  await backToChores(chores);
+  const stamp = await addChore(world, chores, { ...writeChore, tools: "write" });
+  await runChore(chores, writeChore.title);
   const parked = await until(page, async () => {
     const runs = await served(
       page,
@@ -392,8 +423,8 @@ async function stepFour(world) {
     return items.length > 0 ? items : undefined;
   });
   expect(needs.length === 1, `${needs.length} needs-you items, not one`);
-  await backToChores(page);
-  await page.waitForFunction(() => /2 chores · 1 needs you/.test(document.body.innerText));
+  await backToChores(chores);
+  await chores.waitForFunction(() => /2 chores · 1 needs you/.test(document.body.innerText));
   return `${readOnlyChore.title}: run ${completed.process}; ${writeChore.title}: ${parked.status}, no session, ${needs.length} needs-you item (${needs[0].kind}), pane reads 2 chores · 1 needs you`;
 }
 
@@ -431,7 +462,7 @@ async function hatchAndKeepACreature(page) {
 async function stepTrail(world) {
   const { page } = world;
   mkdirSync(trailShots, { recursive: true });
-  await page.waitForSelector("[aria-label=prompt]", { timeout: 120_000 });
+  await readyForKeys(page, "[aria-label=prompt]");
   await pressLeader(page, "Shift+Y");
   await page.waitForSelector(".kw-yard[data-mode='yard']", { timeout: 15_000 });
   await page.click("[aria-label=prompt]");
@@ -535,11 +566,19 @@ async function stepKeyless(world) {
         `the yard never said the project did not open (the engine ${refused ? "refused it" : "was never asked for it"}; asked again, the host ${answer}): ${await screenText(page)}`,
       );
     });
+  await until(
+    page,
+    async () => engineLines(scratch).find((line) => line.keyless && line.exit === 3),
+    5_000,
+  );
   const seen = await card.evaluate(failureCardReading);
   expect(seen.inYard, "the failure card is not in the yard's workspace");
   expect(seen.head === "keyless did not open", `the card's head reads "${seen.head}"`);
   expect(seen.line === "no model is connected", `the card's reason reads "${seen.line}"`);
-  expect(/^connect a model\b/.test(seen.fix), `the card's fix reads "${seen.fix}"`);
+  expect(
+    seen.fix === "check your model connection, then open it again",
+    `the card's fix reads "${seen.fix}"`,
+  );
   expect(
     seen.actions.includes("connect a model"),
     `the card offers ${seen.actions.join(", ")}, not connect a model`,
@@ -554,6 +593,7 @@ async function stepCreatureSetsOut(world) {
   const { page } = world;
   mkdirSync(creatureShots, { recursive: true });
   await page.waitForSelector(".kw-yard[data-mode='yard'] .kw-stead", { timeout: 120_000 });
+  await readyForKeys(page, ".kw-hatch[data-phase=egg]");
   await hatchAndKeepACreature(page);
   const creatures = await until(page, async () => {
     const listed = await served(page, "/creatures");
@@ -571,39 +611,37 @@ async function stepCreatureSetsOut(world) {
     first.rung === "unfold" && first.size === "working" && first.origin === "creature",
     `the setting came out ${first.rung}, ${first.size}, from ${first.origin}`,
   );
-  await page.waitForSelector(panelOf(first.id), { timeout: 30_000 }).catch(async () => {
-    throw new Error(`the note never unfolded: ${await theYardsOwnWords(page)}`);
-  });
-  const seen = await panelAtRest(page, first.id);
-  expect(seen.rung === "unfold", `the panel is drawn at ${seen.rung}`);
-  expect(seen.size === "working", `the panel opened ${seen.size}, not working`);
-  expect(seen.besideHub, `the panel at ${seen.panelAt} is not beside the hub at ${seen.hubAt}`);
+  world.first = first;
+  const surface = await noteSurface(world, first);
+  world.firstSurface = surface;
+  const seen =
+    surface === page ? await panelAtRest(page, first.id) : await outsideReading(world, surface);
+  if (surface === page) {
+    expect(seen.rung === "unfold", `the panel is drawn at ${seen.rung}`);
+    expect(seen.size === "working", `the panel opened ${seen.size}, not working`);
+    expect(seen.besideHub, `the panel at ${seen.panelAt} is not beside the hub at ${seen.hubAt}`);
+  }
   expect(
     seen.width >= readableFloor.width && seen.height >= readableFloor.height,
     `the panel is only ${seen.width} by ${seen.height}`,
   );
   expect(!seen.tookFocus, "the panel took the keeper's focus when it opened");
-  world.first = first;
-  const shot = await creatureShot(page, "1-set-out-working.png");
-  return `"${firstTitle}" came out rung ${first.rung}, size ${first.size}; drawn working at ${seen.panelAt} beside the hub at ${seen.hubAt}, ${seen.distance} px from it, focus left with the keeper; shot ${shot}`;
+  const shot = await creatureShot(surface, "1-set-out-working.png");
+  return `"${firstTitle}" came out rung ${first.rung}, size ${first.size} at ${seen.panelAt}, focus left with the keeper; shot ${shot}`;
 }
 
 async function stepKeeperDismisses(world) {
   const { page, scratch, first } = world;
-  await pressLeader(page, "y");
-  for (let moved = 0; moved < 8 && !(await railCursorOn(page, first.id)); moved += 1) {
-    await page.keyboard.press("j");
+  const outside = world.firstSurface !== page;
+  if (outside) {
+    await world.firstSurface.locator(".kw-frame-close").click();
+  } else {
+    await dismissOnRail(page, first);
   }
-  expect(await railCursorOn(page, first.id), "the rail cursor never reached the note");
-  await page.keyboard.press("x");
-  await page
-    .waitForSelector(panelOf(first.id), { state: "detached", timeout: 15_000 })
-    .catch(async () => {
-      throw new Error(`x left the note out: ${await page.evaluate(railReading)}`);
-    });
+  await noteGone(world, first, world.firstSurface);
   await settingGone(page, first.id);
   const shots = [await creatureShot(page, "2-dismissed.png")];
-  await page.keyboard.press("Escape");
+  if (!outside) await page.keyboard.press("Escape");
   await keeperSays(page, secondRequest);
   const second = await settingOut(page, (setting) => setting.what.title === secondTitle);
   const heard = await turnLogged(world, "yard-second-show");
@@ -615,12 +653,10 @@ async function stepKeeperDismisses(world) {
   expect(heard.yardSection, "the next request's system prompt has no yard section");
   const opening = engineLines(scratch).find((line) => line.turn === "yard-first-show");
   expect(opening?.note === undefined, "the first request carried a note before anything settled");
-  await page.waitForSelector(entryOf(second.id), { timeout: 30_000 }).catch(async () => {
-    throw new Error(`the second note never reached the yard: ${await page.evaluate(railReading)}`);
-  });
+  world.secondSurface = await noteSurface(world, second);
   world.second = second;
-  shots.push(await creatureShot(page, "3-second-set-out.png"));
-  return `leader y put the rail cursor on the note and x dismissed it; the next request opened "${firstLineOf(heard.note)}" and said the keeper dismissed it unread; its system prompt holds the yard section; shots ${shots.join(", ")}`;
+  shots.push(await creatureShot(world.secondSurface, "3-second-set-out.png"));
+  return `${outside ? "closing the window" : "x on the rail"} dismissed the note; the next request opened "${firstLineOf(heard.note)}" and said the keeper dismissed it unread; its system prompt holds the yard section; shots ${shots.join(", ")}`;
 }
 
 async function stepModelTakesBack(world) {
@@ -631,19 +667,89 @@ async function stepModelTakesBack(world) {
     listed.toolOutput?.startsWith("1 setting is out") && listed.toolOutput?.includes(second.id),
     `shown answered: ${listed.toolOutput}`,
   );
-  await page
-    .waitForSelector(entryOf(second.id), { state: "detached", timeout: 30_000 })
-    .catch(async () => {
-      throw new Error(`the second note stayed out: ${await page.evaluate(railReading)}`);
-    });
+  await noteGone(world, second, world.secondSurface);
   await settingGone(page, second.id);
   const closing = await turnLogged(world, "yard-said", world.second.id);
   expect(
-    closing.toolOutput?.startsWith(`Withdrawn: ${second.id} has left the yard`),
+    closing.toolOutput?.startsWith(`Withdrawn: ${second.id} has gone back to your workshop.`),
     `withdraw answered: ${closing.toolOutput}`,
   );
   const shot = await creatureShot(page, "4-taken-back.png");
   return `shown listed one setting with ${second.id}; withdraw answered "${closing.toolOutput}"; its panel left the yard and GET /show no longer holds it; shot ${shot}`;
+}
+
+async function visiblePane({ page, app }, selector, text) {
+  return until(
+    page,
+    async () => {
+      for (const candidate of app.windows()) {
+        const view = candidate.locator(selector);
+        const target = text === undefined ? view : view.filter({ hasText: text });
+        if (candidate.isClosed() || !(await target.first().isVisible())) continue;
+        if ((await windowReading(app, candidate)).visible) return candidate;
+      }
+    },
+    15_000,
+  );
+}
+
+function noteOf(note) {
+  return `[data-setting="${note.id}"] .kw-yard-note`;
+}
+
+function noteSurface(world, note) {
+  const selector = `.kw-yard-satellite${noteOf(note)}, .kw-outside .kw-surface[data-arrival=arrived] ${noteOf(note)}`;
+  return visiblePane(world, selector, note.what.ref).catch(async () => {
+    throw new Error(`"${note.what.title}" never unfolded: ${await theYardsOwnWords(world.page)}`);
+  });
+}
+
+async function windowReading(app, page) {
+  const handle = await app.browserWindow(page);
+  try {
+    return await handle.evaluate((win) => ({
+      ...win.getBounds(),
+      visible: win.isVisible(),
+      focused: win.isFocused(),
+      title: win.getTitle(),
+    }));
+  } finally {
+    await handle.dispose();
+  }
+}
+
+async function outsideReading({ app, page }, surface) {
+  const { x, y, width, height, title, focused } = await windowReading(app, surface);
+  expect(title === firstTitle, `the note window is named "${title}"`);
+  const typing = await page.evaluate(
+    () => document.hasFocus() && !!document.activeElement?.closest("[aria-label=prompt]"),
+  );
+  return {
+    width,
+    height,
+    panelAt: `window ${x},${y} ${width}x${height}`,
+    tookFocus: focused || !typing,
+  };
+}
+
+async function dismissOnRail(page, first) {
+  await pressLeader(page, "y");
+  for (let moved = 0; moved < 8 && !(await railCursorOn(page, first.id)); moved += 1) {
+    await page.keyboard.press("j");
+  }
+  expect(await railCursorOn(page, first.id), "the rail cursor never reached the note");
+  await page.keyboard.press("x");
+}
+
+async function noteGone({ page }, note, surface) {
+  await until(
+    page,
+    async () => {
+      const missing = surface.isClosed() || !(await surface.locator(noteOf(note)).count());
+      return missing && !(await page.locator(entryOf(note.id)).count()) ? true : undefined;
+    },
+    15_000,
+  );
 }
 
 async function panelAtRest(page, id) {
@@ -673,6 +779,7 @@ async function keeperSays(page, words) {
 
 async function theYardsOwnWords(page) {
   const rail = await page.evaluate(railReading);
+  if (!(await page.locator(".kw-yard-rail-head").isVisible())) return rail;
   await page.click(".kw-yard-rail-head");
   const log = await page.locator(".kw-yard-decisions li").allTextContents();
   await page.click(".kw-yard-rail-head");
@@ -829,11 +936,21 @@ async function panelReached(page, setting) {
   return "a card on the rail, entered";
 }
 
+async function answerReady(page) {
+  await page.waitForSelector(
+    "fieldset.kw-ask .kw-answer[data-tone=grant] kbd:not([data-waiting])",
+    {
+      timeout: 5_000,
+    },
+  );
+}
+
 async function approveWrite(page, path) {
   await page.waitForSelector("fieldset.kw-ask", { timeout: 60_000 }).catch(() => {
     throw new Error(`no ask arrived for the write to ${path}`);
   });
   const call = await page.getAttribute("fieldset.kw-ask", "data-call-id");
+  await answerReady(page);
   await page.keyboard.press("Control+y");
   await page.waitForSelector(`fieldset.kw-ask[data-call-id="${call}"]`, {
     state: "detached",
@@ -930,15 +1047,15 @@ function drawnAs(ids) {
     .join(", ");
 }
 
-async function openChores(page) {
+async function openChores(world) {
+  const { page } = world;
   await page.keyboard.press("Control+p");
   await page.keyboard.type("/chores", { delay: 5 });
   await page.keyboard.press("Enter");
-  await page.waitForSelector("button:has-text('+ new chore')", { timeout: 15_000 });
+  return visiblePane(world, ".kw-chores button:has-text('+ new chore')");
 }
 
-async function addChore(world, chore) {
-  const { page } = world;
+async function addChore(world, page, chore) {
   await page.click("button:has-text('+ new chore')");
   const form = page.locator("form.kw-chores-form");
   await form.getByLabel("title", { exact: true }).fill(chore.title);
@@ -948,7 +1065,11 @@ async function addChore(world, chore) {
   await form.getByRole("button", { name: "save", exact: true }).click();
   await form.waitFor({ state: "detached", timeout: 15_000 });
   const id = await until(page, async () => {
-    const listed = await served(page, `/creatures/${world.creature}/routines`, world.creatureHome);
+    const listed = await served(
+      world.page,
+      `/creatures/${world.creature}/routines`,
+      world.creatureHome,
+    );
     return routinesOf(listed).find((row) => titleOfRow(row) === chore.title)?.id;
   });
   return id;
