@@ -146,6 +146,12 @@ The streaming discipline that makes it feel native:
   that received it. The terminal mirror uses the transcript status for settled
   calls, including a stopped command or a nonzero shell exit. A stored skip
   explanation remains available in transcript detail.
+- The native reader keeps a pending error until the engine publishes the turn's
+  saved outcome. An `engine.error` alone can also come from a listener. The
+  next `session.state` signals when to read the session again. A confirmed
+  failure stays with the accepted message and its pictures, including after
+  reopening. Only a completed assistant reply triggers a reply notification.
+  See [the native reader](../packages/desktop/native/README.md).
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.
 
