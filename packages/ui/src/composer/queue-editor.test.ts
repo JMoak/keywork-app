@@ -53,6 +53,7 @@ function editor() {
         ctrlKey: false,
         metaKey: false,
         isComposing: false,
+        repeat: false,
         ...modifiers,
       },
       draft,

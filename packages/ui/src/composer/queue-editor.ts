@@ -18,12 +18,12 @@ export interface QueueEdits {
   move(prompt: QueuedPrompt, to: number): void;
   cancel(prompt: QueuedPrompt): void;
   sendNow(prompt: QueuedPrompt): void;
-  bringBack(): boolean;
+  bringBack(draft: QueueDraft): boolean;
 }
 
 export type QueueKeyEvent = Pick<
   KeyboardEvent,
-  "key" | "altKey" | "shiftKey" | "ctrlKey" | "metaKey" | "isComposing"
+  "key" | "altKey" | "shiftKey" | "ctrlKey" | "metaKey" | "isComposing" | "repeat"
 >;
 
 export const queueHint =
@@ -46,8 +46,8 @@ export function createQueueEditor(edits: QueueEdits): QueueKeys {
     setChosen(undefined);
   };
 
-  const enter = (step: Step): boolean => {
-    if (edits.bringBack()) return true;
+  const enter = (step: Step, draft: QueueDraft): boolean => {
+    if (edits.bringBack(draft)) return true;
     const count = edits.queue().length;
     if (count === 0) return false;
     choose(step === -1 ? count - 1 : 0);
@@ -117,7 +117,7 @@ export function createQueueEditor(edits: QueueEdits): QueueKeys {
       if (at() !== undefined) return whileEditing(event, draft);
       const step = stepOf(event.key);
       const entering = draft.empty && step !== undefined && event.altKey && !event.ctrlKey;
-      return entering && !event.metaKey && enter(step);
+      return entering && !event.metaKey && (event.repeat || enter(step, draft));
     },
   };
 }
@@ -128,9 +128,7 @@ export function setAsideNotice(count: number): string {
 }
 
 export function broughtBackNotice(count: number): string {
-  return count === 1
-    ? "queued the set-aside prompt again"
-    : `queued ${count} set-aside prompts again`;
+  return count === 1 ? "sent the set-aside prompt" : `sent ${count} set-aside prompts`;
 }
 
 type Step = -1 | 1;
