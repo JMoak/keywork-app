@@ -89,6 +89,7 @@ describe.skipIf(!enabled)(
 
     it("keeps glass-to-glass latency within the direct-path budget", () => {
       expect(run.latency.count).toBeGreaterThanOrEqual(30);
+      expect(run.result.decodeFailures).toBe(0);
     });
   },
 );
@@ -144,6 +145,7 @@ async function runLoopback(
     stages: stagesOf(result, [...sharer.lines, ...viewer.lines]),
     framesDecoded: stats?.frames,
     framesSeen: result.framesSeen,
+    corruptProbes: result.corruptProbes,
     decodeFailures: result.decodeFailures,
     stats: reported,
     glassToGlassMs: latency,

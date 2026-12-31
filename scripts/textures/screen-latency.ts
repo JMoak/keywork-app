@@ -77,6 +77,7 @@ export function recordingOf(
   const glass = glassToGlassOf(run);
   if (glass === undefined) throw new Error(`${runFile} carries no glass-to-glass measurement`);
   const fields = run as Record<string, unknown>;
+  if ("warmupFrames" in fields) checkClock(fields, glass.count, runFile);
   const stats = statsOf(fields.stats);
   return {
     measuredAt: stringOf(fields.measuredAt) ?? new Date().toISOString(),
@@ -153,6 +154,18 @@ const frameStages: ReadonlyArray<readonly [string, keyof StageReport["frames"]]>
   ["receive to present", "receiveToPresent"],
   ["present to glass", "presentToGlass"],
 ];
+
+function checkClock(run: Record<string, unknown>, count: number, file: string): void {
+  const { corruptProbes, decodeFailures, framesSeen, warmupFrames, probes } = run;
+  if (corruptProbes !== 0 || decodeFailures !== 0) {
+    const failures = numberOf(decodeFailures) ?? "unknown";
+    const corrupt = numberOf(corruptProbes) ?? "unknown";
+    throw new Error(`${file} failed the clock check (${failures} rejected, ${corrupt} corrupt)`);
+  }
+  if (typeof warmupFrames !== "number" || framesSeen !== warmupFrames + count || probes !== count) {
+    throw new Error(`${file} does not account for every clock frame`);
+  }
+}
 
 function fixedOf(fields: Record<string, unknown>, codec: string | undefined): FixedConditions {
   return {

@@ -73,6 +73,9 @@ const fixedRun = {
   encoded: { width: 2560, height: 1440 },
   warmupFrames: 60,
   probes: 150,
+  framesSeen: 210,
+  decodeFailures: 0,
+  corruptProbes: 0,
   stages,
 };
 
@@ -100,6 +103,7 @@ describe("perf:screen's fixed conditions", () => {
         ...fixedRun,
         captured: { width: 2560, height: 1440 },
         warmupFrames: 0,
+        framesSeen: 150,
         stats: { stats: { codec: "video/VP9" } },
       },
       "idle",
@@ -110,6 +114,18 @@ describe("perf:screen's fixed conditions", () => {
       "codec video/VP9, not video/H265",
       "0 warm-up frames discarded, not 60",
     ]);
+  });
+
+  it("rejects a damaged or incomplete clock even when 150 other probes decoded", () => {
+    for (const change of [
+      { corruptProbes: 1 },
+      { decodeFailures: 1 },
+      { corruptProbes: undefined },
+      { framesSeen: 211 },
+      { framesSeen: 209, glassToGlassMs: { ...busyRun.glassToGlassMs, count: 149 } },
+    ]) {
+      expect(() => recordingOf({ ...fixedRun, ...change }, "idle", "run.json")).toThrow("clock");
+    }
   });
 
   it("names the stage that moved most since the last recording", () => {

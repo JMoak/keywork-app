@@ -81,6 +81,22 @@ The budget in `docs/spec/product/SCREEN.md` is 120 ms; the idle measurement on m
 (134 the first time, 167 on the morning of the second first-light run), so the number sits
 where it was measured and only falls from there.
 
+### Checking the screen clock
+
+The loopback fixture draws a 32-bit millisecond timestamp in a strip of 42 cells.
+Parity catches one changed timestamp bit. Six more cells hold the XOR of the
+one-based positions of the set bits, so two flipped bits cannot cancel. Markers
+at both ends check the strip. A genuine 512 ms delay stays in the sample, even
+across the clock's rollover.
+
+The private run counts invalid stamps in `corruptProbes`. The broader
+`decodeFailures` also counts ages of 5 seconds or more. A failure anywhere,
+including warm-up, invalidates the timing check. `perf:screen` requires both
+counts to be zero and every frame to be accounted for before recording, even
+with `--record`. A failed or interrupted loopback may still write diagnostic
+measurements. Only a successful loopback can replace the recording.
+The committed T9 recording remains readable.
+
 ## Moving a number
 
 - **Tightening** (the common case): when a change improves a measure, lower or raise the value
