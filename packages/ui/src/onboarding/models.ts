@@ -1,5 +1,6 @@
 import type { InheritedModel } from "@keywork-app/protocol";
 import { z } from "zod";
+import { connectedModels, listedModel, offeredForConversation } from "../model-setup/inventory.ts";
 import {
   cloudLine,
   connectedCloudLine,
@@ -46,7 +47,6 @@ export interface Reach {
   readonly local: readonly ReachableModel[];
   readonly cloud: CloudStanding;
   readonly inherited: InheritedModel | undefined;
-  readonly talksOn?: string | undefined;
   readonly offered?: readonly string[] | undefined;
   readonly detail: string | undefined;
 }
@@ -74,9 +74,8 @@ export function reachOf(reading: ServerReading, cloud: CloudStanding): Reach {
     served: true,
     local: localModelsOf(report.data),
     cloud: standingWith(cloud, marketStanding(report.data)),
-    inherited: report.data.inherits?.strong,
-    talksOn: referenceIn(report.data.conversation),
-    offered: modelsOfferedIn(report.data),
+    inherited: report.data.conversation ?? report.data.inherits?.strong,
+    offered: connectedModels(report.data, offeredForConversation),
     detail: undefined,
   };
 }
@@ -86,8 +85,6 @@ export function introductionOf(reach: Reach | undefined, strong: ModelChoice): I
   if (inherited !== undefined && !("refused" in inherited)) {
     return { kind: "promised", through: `${inherited.provider}/${inherited.model}` };
   }
-  const talksOn = strong === "inherit" ? reach?.talksOn : undefined;
-  if (talksOn !== undefined) return { kind: "promised", through: talksOn };
   if (reach === undefined || nothingReachable(reach)) return { kind: "waits", detail: undefined };
   if (inherited === undefined) return { kind: "promised", through: undefined };
   const offered = reach.offered ?? [];
@@ -166,31 +163,6 @@ function localModelsOf(report: Report): ReachableModel[] {
   );
 }
 
-// A model that cannot call tools serves no class, yet a conversation still talks on it.
-function referenceIn(conversation: Report["conversation"]): string | undefined {
-  return conversation === undefined || "refused" in conversation
-    ? undefined
-    : `${conversation.provider}/${conversation.model}`;
-}
-
-function modelsOfferedIn(report: Report): string[] {
-  const local = report.nodes.flatMap((node) =>
-    node.servers.flatMap((server) =>
-      server.connection == null || server.health.state === "down"
-        ? []
-        : server.models.map((model) => `${server.connection}/${model.id}`),
-    ),
-  );
-  const market = (report.market ?? []).flatMap((provider) =>
-    provider.health.state === "down"
-      ? []
-      : (provider.models ?? []).map(
-          (model) => `${provider.connection ?? provider.kind}/${model.id}`,
-        ),
-  );
-  return [...new Set([...local, ...market])];
-}
-
 function marketStanding(report: Report): CloudStanding {
   const providersIn = (states: ReadonlySet<string>): string[] =>
     (report.market ?? [])
@@ -226,9 +198,8 @@ function readiest(a: ReachableModel, b: ReachableModel): number {
   return a.model.localeCompare(b.model);
 }
 
-const modelSchema = z
-  .object({
-    id: z.string(),
+const modelSchema = listedModel
+  .extend({
     installed: z.boolean(),
     loaded: z.boolean(),
     classes: z.array(z.enum(modelClasses)),
@@ -250,7 +221,7 @@ const marketProviderSchema = z
     kind: z.string(),
     connection: z.string().nullish(),
     health: z.object({ state: z.string() }).loose(),
-    models: z.array(z.object({ id: z.string() }).loose()).optional(),
+    models: z.array(listedModel).optional(),
   })
   .loose();
 

@@ -7,7 +7,7 @@ import {
   type ModelsReport,
 } from "@keywork-app/protocol";
 import { createSignal } from "solid-js";
-import { onReconnected } from "./surfaces-store.ts";
+import { connectedModels } from "../model-setup/inventory.ts";
 
 export interface ModelsReading {
   report(): ModelsReport | undefined;
@@ -20,7 +20,12 @@ export interface ModelsSeams {
 }
 
 export interface TalkingReading {
-  of(creature: string): ConversationModel | undefined;
+  of(creature: string): TalkingProfile | undefined;
+}
+
+interface TalkingProfile {
+  readonly conversation: string;
+  readonly talking: ConversationModel | undefined;
 }
 
 export interface TalkingSeams {
@@ -47,7 +52,7 @@ export function followModels(seams: ModelsSeams): ModelsReading {
     const answer = await Promise.resolve()
       .then(() => seams.client.models())
       .catch(() => undefined);
-    if (answer === undefined || isServedRefusal(answer)) return report();
+    if (answer === undefined || isServedRefusal(answer)) return undefined;
     setReport(answer);
     return answer;
   };
@@ -67,7 +72,9 @@ export function followModels(seams: ModelsSeams): ModelsReading {
   seams.feed.subscribe((batch) => {
     if (modelsChangedIn(batch)) void read();
   });
-  onReconnected(seams.feed, () => void read());
+  seams.feed.onNotice((notice) => {
+    if (notice.kind === "connected") void read();
+  });
   void read();
   return { report, read };
 }
@@ -83,36 +90,48 @@ export function talkingReadingOf(seams: TalkingSeams): TalkingReading {
 // The engine announces `creature.talking` only for a creature whose profile was read since it
 // started (contract 1.41), so each creature's profile is read once, and again after a reconnect.
 export function followTalking(seams: TalkingSeams): TalkingReading {
-  const [talking, setTalking] = createSignal<Readonly<Record<string, ConversationModel>>>({});
-  const followed = new Set<string>();
-  const hold = (creature: string, model: ConversationModel): void => {
-    setTalking((held) => ({ ...held, [creature]: model }));
-  };
-  const read = async (creature: string): Promise<void> => {
-    const profile = await Promise.resolve()
-      .then(() => seams.client.creature(creature))
-      .catch(() => undefined);
-    if (profile === undefined || isServedRefusal(profile) || profile.talking === undefined) return;
-    hold(creature, profile.talking);
-  };
+  const followed = new Map<string, ReturnType<typeof followProfile>>();
   seams.feed.subscribe((batch) => {
     for (const envelope of batch) {
       if (envelope.type === "creature.talking")
-        hold(envelope.payload.slug, envelope.payload.talking);
+        followed.get(envelope.payload.slug)?.receive(envelope.payload.talking);
     }
   });
-  onReconnected(seams.feed, () => {
-    for (const creature of followed) void read(creature);
+  seams.feed.onNotice((notice) => {
+    if (notice.kind !== "connected") return;
+    for (const reading of followed.values()) void reading.read();
   });
   return {
     of: (creature) => {
-      if (!followed.has(creature)) {
-        followed.add(creature);
-        void read(creature);
+      let reading = followed.get(creature);
+      if (reading === undefined) {
+        reading = followProfile(seams.client, creature);
+        followed.set(creature, reading);
+        void reading.read();
       }
-      return talking()[creature];
+      return reading.profile();
     },
   };
+}
+
+function followProfile(client: TalkingSeams["client"], creature: string) {
+  const [profile, setProfile] = createSignal<TalkingProfile>();
+  let request = 0;
+  let sinceRequest: ConversationModel | undefined;
+  const read = async (): Promise<void> => {
+    const ticket = ++request;
+    sinceRequest = undefined;
+    const answer = await Promise.resolve()
+      .then(() => client.creature(creature))
+      .catch(() => undefined);
+    if (ticket !== request || answer === undefined || isServedRefusal(answer)) return;
+    setProfile({ conversation: answer.conversation, talking: sinceRequest ?? answer.talking });
+  };
+  const receive = (talking: ConversationModel): void => {
+    sinceRequest = talking;
+    setProfile((previous) => previous && { ...previous, talking });
+  };
+  return { profile, read, receive };
 }
 
 // The engine announces `probe` only when asking a server taught it something new (contract
@@ -132,25 +151,7 @@ export function candidateOf(reference: string): ModelCandidate | undefined {
 }
 
 export function modelsOffered(report: ModelsReport | undefined): string[] {
-  if (report === undefined) return [];
-  const local = report.nodes.flatMap((node) =>
-    node.servers.flatMap((server) =>
-      server.connection == null || server.health.state === "down"
-        ? []
-        : server.models.map((model) => `${server.connection}/${model.id}`),
-    ),
-  );
-  const market = (report.market ?? []).flatMap((provider) =>
-    provider.health.state === "down"
-      ? []
-      : provider.models.map((model) => `${provider.connection ?? provider.kind}/${model.id}`),
-  );
-  return [...new Set([...local, ...market])];
-}
-
-export function whyNoModelAnswers(report: ModelsReport | undefined): string | undefined {
-  const talking = report?.conversation ?? report?.inherits?.strong;
-  return talking !== undefined && "refused" in talking ? talking.refused : undefined;
+  return report === undefined ? [] : connectedModels(report, () => true);
 }
 
 export function onlyTalksNote(talking: ConversationModel | undefined): string | undefined {

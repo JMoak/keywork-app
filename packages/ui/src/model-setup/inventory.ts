@@ -14,10 +14,18 @@ export interface ProjectCheck extends SelectedModel {
   readonly endpoint: string;
 }
 
-export interface ProviderModel {
+export interface ListedModel {
   readonly id: string;
+  readonly health?: { state: string } | undefined;
+  readonly ineligible?:
+    | readonly { class?: string | undefined; missing: readonly string[] }[]
+    | undefined;
+}
+
+export interface ProviderModel extends ListedModel {
   readonly health: { state: string };
-  readonly ineligible?: readonly { missing: readonly string[] }[] | undefined;
+  readonly loaded?: boolean;
+  readonly classes?: readonly string[];
 }
 
 export interface ModelProvider {
@@ -93,13 +101,13 @@ export function setupInventory(value: unknown, scope: ModelSetupScope = "project
     localCandidate: localCandidate?.id,
     localLoaded: loaded[0]?.id,
     localService: localService?.kind,
-    marketProviders: report.market?.map((provider) => provider.kind),
+    marketProviders: report.market?.map((provider) => provider.connection ?? provider.kind),
     availableMarketModels: (report.market ?? []).flatMap((provider) =>
       provider.health === undefined || provider.health.state === "down"
         ? []
         : (provider.models ?? [])
-            .filter((model) => model.health.state !== "down")
-            .map((model) => ({ provider: provider.kind, model: model.id })),
+            .filter(offeredForConversation)
+            .map((model) => ({ provider: provider.connection ?? provider.kind, model: model.id })),
     ),
   };
 }
@@ -116,6 +124,54 @@ export function selectedForSetup(
 
 export function sameModel(a: SelectedModel | undefined, b: SelectedModel | undefined): boolean {
   return a !== undefined && b !== undefined && a.provider === b.provider && a.model === b.model;
+}
+
+export function missingText(row: ListedModel): boolean {
+  return (
+    row.ineligible?.some(
+      (gap) =>
+        (gap.class === "strong" || gap.class === "loop") && gap.missing.includes("modalities"),
+    ) === true
+  );
+}
+
+export function offeredForConversation(row: ListedModel): boolean {
+  return row.health?.state !== "down" && !missingText(row);
+}
+
+export function localSetupAddress(provider: ModelProvider | undefined): string | undefined {
+  if (!provider || provider.connection || provider.health === "down") return;
+  const address = safeEndpoint(provider.endpoint);
+  if (!address || !loopback(address)) return;
+  const { origin, pathname } = new URL(address);
+  if (pathname === "/" || pathname === "/v1") return `${origin}/v1`;
+}
+
+interface ModelListing {
+  readonly kind: string;
+  readonly connection?: string | null | undefined;
+  readonly health: { state: string };
+  readonly models?: readonly ListedModel[] | undefined;
+}
+
+export function connectedModels(
+  report: {
+    nodes: readonly { servers: readonly ModelListing[] }[];
+    market?: readonly ModelListing[] | undefined;
+  },
+  include: (row: ListedModel) => boolean,
+): string[] {
+  const references = (row: ModelListing, provider: string | null | undefined) =>
+    !provider || row.health.state === "down"
+      ? []
+      : (row.models ?? []).filter(include).map((model) => `${provider}/${model.id}`);
+  const local = report.nodes.flatMap((node) =>
+    node.servers.flatMap((row) => references(row, row.connection)),
+  );
+  const market = (report.market ?? []).flatMap((row) =>
+    references(row, row.connection ?? row.kind),
+  );
+  return [...new Set([...local, ...market])];
 }
 
 export function modelDestination(
@@ -153,7 +209,7 @@ export function needsHttpConsent(endpoint: string): boolean {
   );
 }
 
-function loopback(root: string): boolean {
+export function loopback(root: string): boolean {
   try {
     const { protocol, hostname, username, password } = new URL(root);
     if ((protocol !== "http:" && protocol !== "https:") || username !== "" || password !== "")
@@ -176,6 +232,13 @@ const conversationSelection = selection.extend({
 });
 const selectionRefusal = z.object({ refused: z.string(), detail: z.string().min(1) });
 const health = z.object({ state: z.string() });
+export const listedModel = z.object({
+  id: z.string(),
+  health: health.optional(),
+  ineligible: z
+    .array(z.object({ class: z.string().optional(), missing: z.array(z.string()) }))
+    .optional(),
+});
 const inventory = z.object({
   nodes: z.array(
     z.object({
@@ -186,7 +249,7 @@ const inventory = z.object({
           root: z.string(),
           health,
           models: z.array(
-            z.object({ id: z.string(), loaded: z.boolean(), classes: z.array(z.string()), health }),
+            listedModel.extend({ loaded: z.boolean(), classes: z.array(z.string()), health }),
           ),
         }),
       ),
@@ -198,15 +261,7 @@ const inventory = z.object({
         kind: z.string(),
         connection: z.string().nullish(),
         health: health.optional(),
-        models: z
-          .array(
-            z.object({
-              id: z.string(),
-              health,
-              ineligible: z.array(z.object({ missing: z.array(z.string()) })).optional(),
-            }),
-          )
-          .optional(),
+        models: z.array(listedModel.extend({ health })).optional(),
       }),
     )
     .optional(),

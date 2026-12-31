@@ -1,10 +1,29 @@
 import type { RanchClient } from "@keywork-app/client";
-import { isServedRefusal, type ModelProbeReport, type ModelsReport } from "@keywork-app/protocol";
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
-import { z } from "zod";
 import {
+  isServedRefusal,
+  type ModelConnectionReport,
+  type ModelProbeReport,
+  type ModelsReport,
+} from "@keywork-app/protocol";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  on,
+  onCleanup,
+  Show,
+} from "solid-js";
+import { z } from "zod";
+import type { OpenConversation } from "../onboarding/controller.ts";
+import {
+  localSetupAddress,
+  loopback,
   type ModelInventory,
   type ModelProvider,
+  missingText,
+  offeredForConversation,
   type ProviderModel,
   type SelectedModel,
   safeEndpoint,
@@ -14,11 +33,14 @@ import { connectionTargets, SaveConnection, submitSelection } from "./save-conne
 interface ConnectionProps {
   readonly client: Pick<RanchClient, "probeModels" | "connectModel" | "chooseStartingModel">;
   readonly inventory: ModelInventory | undefined;
+  readonly conversation: OpenConversation | undefined;
+  readonly status: string | undefined;
   readonly busy: boolean;
   readonly canSave: boolean | undefined;
   readonly terminalRoutes: boolean;
   readonly canChoose: boolean;
-  onUse(model: SelectedModel): void;
+  onUse(model: SelectedModel): Promise<string | undefined>;
+  onReturn(): void;
   onRefresh(): void;
   onWriting(busy: boolean): void;
   onConnected(report: ModelsReport): void;
@@ -33,26 +55,71 @@ export function ConnectionFields(props: ConnectionProps) {
   const [listed, setListed] = createSignal<readonly string[]>();
   const [notice, setNotice] = createSignal<string>();
   const [checking, setChecking] = createSignal(false);
+  const [silent, setSilent] = createSignal<ReadonlySet<string>>(new Set());
   const [providerError, setProviderError] = createSignal<string>();
   const [invalidAddress, setInvalidAddress] = createSignal(false);
   const providerIssue = createUniqueId();
   const noticeId = createUniqueId();
   const helpId = createUniqueId();
   const checksId = createUniqueId();
+  const checkHint = createUniqueId();
   let providerPicker!: HTMLSelectElement;
+  let modelPicker: HTMLSelectElement | undefined;
   let serverAddress: HTMLInputElement | undefined;
   const providers = () => props.inventory?.providers ?? [];
   const custom = () => route() === "custom" && props.canSave === false;
   const target = () => props.canSave && connectionTargets.find((entry) => entry.id === route());
   const provider = createMemo(() => providers().find((row) => providerId(row) === route()));
+  const unreachable = () => silent().has(safeEndpoint(provider()?.endpoint) ?? "");
+  const discovered = () =>
+    props.canSave && !unreachable() && !props.status && localSetupAddress(provider());
   const choices = () => provider()?.models.map((row) => row.id) ?? listed() ?? [];
   const picked = () => provider()?.models.find((row) => row.id === model());
+  const checkable = () => {
+    const choice = picked();
+    return (
+      custom() ||
+      ((!props.conversation || props.canChoose) &&
+        provider()?.endpoint &&
+        choice &&
+        !missingText(choice))
+    );
+  };
+  const explanation = () =>
+    (!custom() ? props.status : undefined) ??
+    notice() ??
+    (unreachable()
+      ? noReply
+      : providerLine(provider(), picked(), props.canSave, props.conversation?.current));
   const selected = (): SelectedModel | undefined => {
     const row = provider();
-    if (!row?.connection || row.health === "down" || !picked() || picked()?.health.state === "down")
+    const choice = picked();
+    if (
+      !row?.connection ||
+      row.health === "down" ||
+      !choice ||
+      !offeredForConversation(choice) ||
+      unreachable()
+    )
       return undefined;
-    return { provider: row.connection, model: model() };
+    return { provider: row.connection, model: choice.id };
   };
+  let chooseCurrent = true;
+  createEffect(
+    on([() => props.inventory, () => props.conversation?.current], ([inventory, current]) => {
+      if (!inventory || custom() || target()) return;
+      if (chooseCurrent && current) {
+        chooseCurrent = false;
+        const saved = inventory.providers.find((row) => row.connection === current.provider);
+        if (saved) {
+          setRoute(providerId(saved));
+          if (saved.models.some((row) => row.id === current.model)) setModel(current.model);
+        }
+      }
+      if (!provider()) setRoute("");
+      if (!picked()) setModel("");
+    }),
+  );
   let attempt = 0;
   const reset = () => {
     attempt++;
@@ -86,15 +153,76 @@ export function ConnectionFields(props: ConnectionProps) {
       });
       if (ticket !== attempt) return;
       if (isServedRefusal(probe)) return setNotice(checkFailed);
+      if (!custom()) {
+        const servers = new Set(silent());
+        if (probe.status === "unreachable") servers.add(endpoint);
+        else servers.delete(endpoint);
+        setSilent(servers);
+      }
       if (custom() && !id && probe.status !== "unreachable") {
         setListed([...new Set([...probe.listedOnly, ...recordsOf(probe).map((row) => row.model)])]);
       }
-      setNotice(answerOf(probe, id));
+      const answer = answerOf(probe, id);
+      const down = provider()?.health === "down" || picked()?.health.state === "down";
+      setNotice(
+        down && probe.status !== "unreachable"
+          ? `${answer.replace(/\.$/, "")}. reload connections to check availability.`
+          : answer,
+      );
     } catch {
       if (ticket === attempt) setNotice(checkFailed);
     } finally {
       if (ticket === attempt) setChecking(false);
     }
+  };
+
+  const choose = async (choice: SelectedModel) => {
+    const ticket = ++attempt;
+    const problem = await props.onUse(choice);
+    if (ticket !== attempt || !problem) return;
+    setNotice(problem);
+    modelPicker?.focus();
+  };
+
+  const review = (endpoint: string) => {
+    reset();
+    setAddress(endpoint);
+    setRoute("custom");
+  };
+
+  const connected = ({ models, connection, choices }: ModelConnectionReport) => {
+    props.onConnected(models);
+    if (!props.conversation) return;
+    const saved = providers().find((row) => row.connection === connection.name);
+    const keep =
+      saved?.health !== "down" &&
+      safeEndpoint(connection.endpoint) === address() &&
+      choices.includes(`${connection.name}/${model()}`) &&
+      saved?.models.some((row) => row.id === model() && offeredForConversation(row));
+    setRoute(saved ? providerId(saved) : "");
+    setSilent(new Set<string>());
+    if (!keep) setModel("");
+    setAddress("");
+    setNotice(
+      keep
+        ? "connection saved. this model is ready to try."
+        : saved?.models.length
+          ? "connection saved. choose a model for this conversation."
+          : "connection saved. reload connections to look for models.",
+    );
+    queueMicrotask(() => (modelPicker?.isConnected ? modelPicker : providerPicker).focus());
+  };
+
+  const reload = () => {
+    reset();
+    setSilent(new Set<string>());
+    if (!props.conversation || !provider()) {
+      setRoute("");
+      setModel("");
+    }
+    setListed(undefined);
+    setAddress("");
+    props.onRefresh();
   };
 
   return (
@@ -104,9 +232,16 @@ export function ConnectionFields(props: ConnectionProps) {
         <select
           ref={providerPicker}
           aria-invalid={!!providerError()}
-          aria-describedby={providerError() ? providerIssue : undefined}
+          aria-describedby={
+            providerError()
+              ? providerIssue
+              : props.conversation && !target() && !custom()
+                ? noticeId
+                : undefined
+          }
           disabled={props.busy}
           onChange={(event) => {
+            chooseCurrent = false;
             reset();
             setRoute(event.currentTarget.value);
             setAddress("");
@@ -120,7 +255,7 @@ export function ConnectionFields(props: ConnectionProps) {
           <For each={providers()}>
             {(row) => (
               <option value={providerId(row)} selected={providerId(row) === route()}>
-                {row.name}
+                {providerLabel(row)}
               </option>
             )}
           </For>
@@ -151,6 +286,7 @@ export function ConnectionFields(props: ConnectionProps) {
         {(entry) => (
           <SaveConnection
             target={entry}
+            initialAddress={address() || undefined}
             client={props.client}
             busy={props.busy}
             onProviderError={(line) => {
@@ -158,7 +294,7 @@ export function ConnectionFields(props: ConnectionProps) {
               if (line) queueMicrotask(() => providerPicker.focus());
             }}
             onWriting={props.onWriting}
-            onConnected={props.onConnected}
+            onConnected={connected}
             onStarting={async (reference) => {
               await props.onStarting(reference);
               setRoute("");
@@ -211,8 +347,12 @@ export function ConnectionFields(props: ConnectionProps) {
         <label>
           model
           <select
+            ref={modelPicker}
+            aria-describedby={custom() && !notice() ? helpId : noticeId}
             form={checksId}
-            onKeyDown={submitSelection}
+            onKeyDown={(event) => {
+              if (props.canChoose && selected()) submitSelection(event);
+            }}
             disabled={props.busy}
             onChange={(event) => {
               reset();
@@ -234,7 +374,7 @@ export function ConnectionFields(props: ConnectionProps) {
       </Show>
       <Show when={!target() && (!custom() || notice())}>
         <p id={noticeId} class="kw-model-notice" role="status">
-          {notice() ?? providerLine(provider(), picked(), props.canSave)}
+          {explanation()}
         </p>
       </Show>
       <Show
@@ -251,10 +391,9 @@ export function ConnectionFields(props: ConnectionProps) {
             : "to save one and choose a starting model, run `keywork connect --first-model` in a terminal, then choose reload connections here. the installed app keeps the command in its sidecar folder."}
         </p>
       </Show>
-      <Show when={model() && (custom() || provider()?.endpoint)}>
-        <p class="kw-model-notice">
-          the check can send one short request with a test tool and no key. the provider may charge
-          for it.
+      <Show when={model() && checkable()}>
+        <p class="kw-model-notice" id={checkHint}>
+          checking tools sends a short test without a key. the provider may charge for it.
         </p>
       </Show>
       <form
@@ -265,41 +404,54 @@ export function ConnectionFields(props: ConnectionProps) {
           event.preventDefault();
           if (checking() || props.busy || target()) return;
           const choice = selected();
-          if (props.canChoose && choice && event.submitter?.getAttribute("value") !== "check")
-            props.onUse(choice);
-          else if (custom() || (provider()?.endpoint && model())) void check();
+          const explicitCheck = event.submitter?.getAttribute("value") === "check";
+          if (props.canChoose && choice && !explicitCheck) void choose(choice);
+          else if (checkable() && (explicitCheck || custom())) void check();
         }}
       >
-        <Show when={custom() || (provider()?.endpoint && model())}>
+        <Show when={checkable()}>
           <button
             type="submit"
             value="check"
-            class="kw-model-primary"
+            class={props.conversation ? "kw-model-link" : "kw-model-primary"}
+            aria-describedby={model() ? checkHint : undefined}
             aria-disabled={checking() || props.busy}
           >
             {model() ? "check tools" : "find models"}
           </button>
         </Show>
+        <Show when={discovered()}>
+          {(endpoint) => (
+            <button
+              type="button"
+              class="kw-model-primary"
+              disabled={checking() || props.busy}
+              onClick={() => review(endpoint())}
+            >
+              set up this server
+            </button>
+          )}
+        </Show>
         <Show when={props.canChoose && selected()}>
           <button type="submit" class="kw-model-primary" aria-disabled={checking() || props.busy}>
-            use this model
+            {props.conversation ? "use for this conversation" : "use this model"}
           </button>
         </Show>
-        <button
-          type="button"
-          class="kw-model-link"
-          disabled={props.busy || checking()}
-          onClick={() => {
-            reset();
-            setRoute("");
-            setModel("");
-            setListed(undefined);
-            setAddress("");
-            props.onRefresh();
-          }}
-        >
-          reload connections
-        </button>
+        <div class="kw-model-other-actions" data-conversation={props.conversation ? "" : undefined}>
+          <button
+            type="button"
+            class="kw-model-link"
+            disabled={props.busy || checking()}
+            onClick={reload}
+          >
+            reload connections
+          </button>
+          <Show when={props.conversation}>
+            <button type="button" class="kw-model-link" onClick={props.onReturn}>
+              back to conversation
+            </button>
+          </Show>
+        </div>
       </form>
     </div>
   );
@@ -309,28 +461,54 @@ function providerId(row: ModelProvider): string {
   return JSON.stringify([row.name, safeEndpoint(row.endpoint)]);
 }
 
+function providerLabel(row: ModelProvider): string {
+  const endpoint = localSetupAddress(row);
+  return endpoint ? `${row.name} · ${new URL(endpoint).host}` : row.name;
+}
+
 function providerLine(
   row: ModelProvider | undefined,
   model: ProviderModel | undefined,
   canSave: boolean | undefined,
+  current: SelectedModel | undefined,
 ): string {
   if (!row)
     return canSave
       ? "choose a saved connection or add one"
       : "choose a saved connection or check another address";
-  if (row.health === "down" || model?.health.state === "down")
-    return "this connection isn’t available";
+  if (row.health === "down")
+    return "this connection isn’t available. check the server, then reload connections.";
+  if (model?.health.state === "down")
+    return "this model isn’t available. choose another model or reload connections.";
+  if (model && missingText(model))
+    return "this model can’t take and return text. choose another model.";
+  const mode =
+    current && current.provider === row.connection && current.model === model?.id
+      ? current.mode
+      : undefined;
   if (row.endpoint === undefined) {
     const answer =
       row.health === "up" ? "this provider has answered before" : "no reply confirmed yet";
-    const tools = model?.ineligible?.some((entry) => entry.missing.includes("tools"))
-      ? "this model can’t use tools"
-      : "tool use is unconfirmed";
+    const tools =
+      mode === "tools"
+        ? "tools are enabled"
+        : mode === "chat" || model?.ineligible?.some((entry) => entry.missing.includes("tools"))
+          ? "this model can’t use tools"
+          : "tool use is unconfirmed";
     return `${answer}. ${tools}. replies may cost money.`;
   }
-  return row.connection
-    ? "this server is saved. choose a model to check tools."
-    : "this server isn’t a saved connection.";
+  if (!row.connection) return "save a connection to use this server.";
+  if (!model) return "this server is saved. choose a model to check tools.";
+  if (row.health === "loading" || model.health.state === "loading")
+    return "still loading. give the server a moment, then reload connections.";
+  if (row.health === "saturated" || model.health.state === "saturated")
+    return "the server is busy. give it a moment or choose another model.";
+  const where = loopback(row.endpoint) ? "on this computer" : "saved server";
+  const status = model.loaded ? "loaded" : "listed";
+  if (mode === "chat") return `${where} · ${status} · conversation only`;
+  if (mode === "tools") return `${where} · ${status} · tools enabled`;
+  if (model.classes?.includes("strong")) return `${where} · ${status} · listed for project work`;
+  return `${where} · ${status} · tool use unconfirmed`;
 }
 
 const record = z.object({
@@ -352,10 +530,10 @@ function recordsOf(probe: ModelProbeReport) {
 }
 
 const checkFailed = "couldn’t check that server. check the address and try again.";
+const noReply = "the server didn’t answer. check that it’s running, then try again.";
 
 function answerOf(probe: ModelProbeReport, id: string): string {
-  if (probe.status === "unreachable")
-    return "the server didn’t answer. check the address and try again.";
+  if (probe.status === "unreachable") return noReply;
   const records = recordsOf(probe);
   if (!id)
     return probe.listedOnly.length || records.length

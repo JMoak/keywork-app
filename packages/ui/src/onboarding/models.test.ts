@@ -147,6 +147,32 @@ describe("what is reachable now", () => {
     expect(introductionOf(undefined, "inherit")).toEqual({ kind: "waits", detail: undefined });
   });
 
+  it("respects a refused conversation default and offers saved connections that can talk", () => {
+    const health = { state: "up" };
+    const loaded = { health, loaded: true, installed: true, classes: [] };
+    const server = {
+      kind: "vllm",
+      root: "http://localhost:8000/v1",
+      connection: "desk",
+      health,
+      models: [
+        { ...loaded, id: "local/chat", ineligible: [{ class: "strong", missing: ["tools"] }] },
+        { ...loaded, id: "image", ineligible: [{ class: "strong", missing: ["modalities"] }] },
+        { ...loaded, id: "offline", health: { state: "down" } },
+      ],
+    };
+    const body = {
+      conversation: { refused: "ambiguous", detail: "choose a model" },
+      inherits: { strong: { provider: "other", model: "project" } },
+      nodes: [{ node: "home", servers: [server] }],
+      market: [{ kind: "openai", connection: "studio", health, models: [{ id: "remote" }] }],
+    };
+    expect(introductionOf(reachOf({ status: 200, body }, unknown), "inherit")).toEqual({
+      kind: "choose",
+      models: ["desk/local/chat", "studio/remote"],
+    });
+  });
+
   it("introduces through keywork's own OpenRouter default as contract 1.20 answers it, and waits only when nothing is configured", () => {
     const reach = reachOf(inheritsKeyworksDefault, unknown);
     expect(nothingReachable(reach)).toBe(false);

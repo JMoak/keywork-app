@@ -15,16 +15,21 @@ export function ModelSetupDialog(props: {
     <Show when={props.controller.connection()} keyed>
       {(request) => {
         let dialog!: HTMLDialogElement;
+        const conversation = request.conversation !== undefined || request.use !== undefined;
+        const heading = request.conversation?.title ?? "connect a model";
         onMount(() => {
           dialog.showModal();
           if (keyboard) onCleanup(keyboard.claim(dialog));
-          onCleanup(() => dialog.close());
+          onCleanup(() => {
+            dialog.close();
+            if (request.conversation) keyboard?.returnHome();
+          });
         });
         return (
           <dialog
             ref={dialog}
             class="kw-model-dialog"
-            aria-label="connect a model"
+            aria-label={request.conversation ? `model for ${heading}` : heading}
             data-keys-owned
             onCancel={close}
             onKeyDown={(event) => {
@@ -37,16 +42,17 @@ export function ModelSetupDialog(props: {
               host={props.host}
               workspace={request.workspace}
               inAppOnly
-              scope={request.use ? "conversation" : "project"}
-              heading="connect a model"
-              continueLabel={request.use ? "open conversation" : "open it again"}
+              scope={conversation ? "conversation" : "project"}
+              heading={heading}
+              conversation={request.conversation}
+              continueLabel={conversation ? "open conversation" : "open it again"}
               exploreLabel="not now"
               onExplore={close}
               onContinue={async (selected) => {
-                if (request.use) await request.use(`${selected.provider}/${selected.model}`);
+                await request.use?.(`${selected.provider}/${selected.model}`);
                 if (props.controller.connection() !== request) return;
                 close();
-                if (!request.use) props.retry?.();
+                if (!conversation) props.retry?.();
               }}
             />
           </dialog>

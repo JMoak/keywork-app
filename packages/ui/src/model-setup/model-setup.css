@@ -76,6 +76,7 @@
 }
 
 .kw-model-kicker {
+  overflow-wrap: anywhere;
   color: var(--kw-accent);
   font-family: var(--kw-font-mono);
   font-size: 0.75rem;
@@ -86,6 +87,7 @@
 .kw-model-heading h2,
 .kw-meet-creature h2 {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--kw-text);
   font-size: 1.125rem;
   line-height: 1.3;
@@ -163,6 +165,7 @@
 }
 
 .kw-model-notice,
+.kw-model-scope p,
 .kw-model-selection p,
 .kw-meet-creature p {
   margin: 0;
@@ -171,11 +174,65 @@
   overflow-wrap: anywhere;
 }
 
+.kw-model-scope {
+  display: grid;
+  gap: 0.25rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--kw-accent-soft);
+}
+
+.kw-model-scope strong {
+  color: var(--kw-text);
+}
+
+@media (max-height: 40rem) {
+  .kw-model-dialog {
+    max-height: calc(100vh - 1.5rem);
+  }
+
+  .kw-model-dialog .kw-model-setup {
+    gap: 0.5rem;
+    padding-block: 0.65rem;
+  }
+
+  .kw-model-scope p:has(strong) {
+    max-height: 2.9em;
+    overflow-y: auto;
+  }
+
+  @container (min-width: 24rem) {
+    .kw-model-dialog .kw-model-connection > label:has(select) {
+      grid-template-columns: 5.5rem minmax(0, 1fr);
+      align-items: center;
+    }
+
+    .kw-model-dialog .kw-model-connection > label:has(input):not(.kw-model-consent) {
+      grid-template-columns: 9.5rem minmax(0, 1fr);
+      align-items: center;
+    }
+  }
+}
+
 .kw-model-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.kw-model-other-actions {
+  display: contents;
+}
+
+.kw-model-other-actions[data-conversation] {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+  margin-block-start: 0.25rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--kw-border);
 }
 
 .kw-meet-designs {
@@ -192,6 +249,11 @@
   border: 1px solid var(--kw-border);
   color: var(--kw-text);
   background: var(--kw-panel);
+}
+
+.kw-model-other-actions[data-conversation] .kw-model-link {
+  border-color: transparent;
+  padding-inline: 0;
 }
 
 .kw-model-primary {

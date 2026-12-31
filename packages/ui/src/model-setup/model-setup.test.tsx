@@ -363,6 +363,63 @@ describe("connecting in the app", () => {
     expect(host.pty.open).not.toHaveBeenCalled();
   });
 
+  it("reviews a discovered server and keeps the chosen model without changing any defaults", async () => {
+    const change = vi.fn().mockResolvedValue(undefined);
+    const saved = savedConnection();
+    const endpoint = "http://127.0.0.1:8123/v1";
+    const health = { state: "up" };
+    const server = {
+      kind: "vllm",
+      connection: "mill",
+      root: endpoint,
+      health,
+      models: [{ id: "local/chat", loaded: true, health, classes: [] }],
+    };
+    const models = { nodes: [{ servers: [server] }] };
+    const discovered = { ...server, root: "http://127.0.0.1:8123", connection: null };
+    const remote = { ...discovered, kind: "remote", root: "https://remote.test" };
+    const writes: string[] = [];
+    const connections: unknown[] = [];
+    const { host } = setupHost(async (_workspace, path, init) => {
+      if (init.method !== "GET") writes.push(`${init.method} ${path}`);
+      if (path === "/models/connections") {
+        connections.push(JSON.parse(String(init.body)));
+        return json(200, { ...saved, connection: { ...saved.connection, endpoint }, models });
+      }
+      if (path === "/models/refresh") return json(503, { error: "unavailable" });
+      return json(200, { nodes: [{ servers: [discovered, remote] }] });
+    }, connectionDocument);
+    const controller = createOnboardingController();
+    render(() => <ModelSetupDialog controller={controller} host={host} />);
+    controller.conversationModel("home", { title: "A quick look", current: undefined, change });
+    await chooseOption("provider", "remote");
+    expect(screen.queryByRole("button", { name: "set up this server" })).toBeNull();
+    await chooseOption("provider", "vllm · 127.0.0.1:8123");
+    await chooseOption("model", "local/chat");
+    fireEvent.click(screen.getByRole("button", { name: "set up this server" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("connection name"));
+    expect(screen.getByLabelText<HTMLInputElement>("server address").value).toBe(endpoint);
+    expect(writes).toEqual([]);
+    fireEvent.input(screen.getByLabelText("connection name"), { target: { value: "mill" } });
+    fireEvent.click(screen.getByRole("button", { name: "save connection" }));
+    const picker = await screen.findByLabelText<HTMLSelectElement>("model");
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+    expect(screen.queryByLabelText("starting model")).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    expect(connections).toEqual([{ target: "custom", name: "mill", endpoint }]);
+    expect(picker.value).toBe("local/chat");
+    const use = { name: "use for this conversation" };
+    expect(screen.getByRole("button", use)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "reload connections" }));
+    await screen.findByText(/couldn’t reload connections/);
+    expect(picker.value).toBe("local/chat");
+    expect(screen.queryByRole("button", use)).toBeNull();
+    expect(writes).toEqual(["POST /models/connections", "POST /models/refresh"]);
+    fireEvent.click(screen.getByRole("button", { name: "back to conversation" }));
+    expect(controller.connection()).toBeUndefined();
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it.each(["1.45", "partial", "unavailable"])(
     "keeps checks without writes when /doc is %s",
     async (version) => {
@@ -594,7 +651,7 @@ describe("model setup", () => {
     const target = { endpoint: "http://127.0.0.1:1234", model: "local/model" };
     const model = { provider: "local", model: target.model };
     const serverFetch = vi.fn<HostPort["serverFetch"]>(async (_workspace, path) => {
-      if (path === "/models/probe") return json(200, { status: "recognized" });
+      if (path === "/models/probe") return json(200, { status: "unrecognized" });
       if (path === "/models/refresh") return json(200, report(model));
       return json(200, {
         ...report(),
