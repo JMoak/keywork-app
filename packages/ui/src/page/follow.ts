@@ -25,9 +25,12 @@ export function followTail(
   };
   const onScroll = (): void => follow(atTail());
   scroller.addEventListener("scroll", onScroll, { passive: true });
-  const stopObserving = observeSize(content, () => {
+  // A shorter viewport can hide the last line without resizing the transcript.
+  const followResize = (): void => {
     if (following) toTail();
-  });
+  };
+  const stopContent = observeSize(content, followResize);
+  const stopViewport = observeSize(scroller, followResize);
   return {
     resume: () => {
       follow(true);
@@ -35,7 +38,8 @@ export function followTail(
     },
     dispose: () => {
       scroller.removeEventListener("scroll", onScroll);
-      stopObserving();
+      stopContent();
+      stopViewport();
     },
   };
 }

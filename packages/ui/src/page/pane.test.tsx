@@ -263,9 +263,9 @@ describe("following the tail", () => {
     told(2, "turn.delta", { delta: { type: "text", text: "a long answer" } }),
   ]);
 
-  function scrolledUp(container: HTMLElement): { top(): number } {
+  function scrolling(container: HTMLElement, start = 100): { top(): number } {
     const pane = container.querySelector(".kw-pane") as HTMLElement;
-    let top = 100;
+    let top = start;
     Object.defineProperty(pane, "scrollHeight", { configurable: true, get: () => 1000 });
     Object.defineProperty(pane, "clientHeight", { configurable: true, get: () => 200 });
     Object.defineProperty(pane, "scrollTop", {
@@ -275,9 +275,32 @@ describe("following the tail", () => {
         top = Math.min(value, 800);
       },
     });
-    fireEvent.scroll(pane);
     return { top: () => top };
   }
+
+  function scrolledUp(container: HTMLElement) {
+    const reader = scrolling(container);
+    fireEvent.scroll(container.querySelector(".kw-pane") as HTMLElement);
+    return reader;
+  }
+
+  it("opens at the latest saved turn even if the size observer only ran for an empty page", () => {
+    const [projection, setProjection] = createSignal(emptyProjection);
+    const { container } = render(() => <ConversationPane projection={projection()} />);
+    const pane = container.querySelector(".kw-pane") as HTMLElement;
+    const reader = scrolling(container, 0);
+    const history = projectAll(emptyProjection, [
+      told(1, "turn.started", { userText: "a saved prompt", replay: true }),
+    ]);
+    setProjection(history);
+    expect(reader.top()).toBe(800);
+
+    pane.scrollTop = 123;
+    fireEvent.scroll(pane);
+    setProjection({ ...history });
+    expect(reader.top()).toBe(123);
+    expect(container.querySelector(".kw-latest")).not.toBeNull();
+  });
 
   it("stays where the reader scrolled while the reply streams or the pane is touched, and follows a new prompt", () => {
     const [projection, setProjection] = createSignal(asked);

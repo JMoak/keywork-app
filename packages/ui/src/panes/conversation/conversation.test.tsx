@@ -718,6 +718,40 @@ function queuePane(fakes: Fakes = {}) {
 }
 
 describe("the session a pane shows", () => {
+  it("leaves the old scroll position behind when opening another saved conversation", () => {
+    const [session, rebind] = createSignal("s1", { equals: false });
+    const projection = () =>
+      projectAll(emptyProjection, [
+        {
+          id: 1,
+          ts: "2026-11-12T12:00:00.000Z",
+          sessionId: session(),
+          type: "turn.started",
+          payload: { userText: `saved in ${session()}`, replay: true },
+        },
+      ]);
+    mount(
+      { live: { summary: () => undefined, projection, trashed: () => false } },
+      {
+        kind: "conversation",
+        get sessionId() {
+          return session();
+        },
+      },
+    );
+    const pane = screen.getByRole("region", { name: "conversation" });
+    expect(pane.textContent).toContain("saved in s1");
+    Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+    Object.defineProperty(pane, "clientHeight", { value: 200 });
+    pane.scrollTop = 123;
+    fireEvent.scroll(pane);
+    rebind("s1");
+    expect(document.querySelector(".kw-latest")).not.toBeNull();
+    rebind("s2");
+    expect(screen.getByRole("log").textContent).toContain("saved in s2");
+    expect(document.querySelector(".kw-latest")).toBeNull();
+  });
+
   it("is followed however the pane came to show it: mounted, rebound or bound after a first prompt", async () => {
     const sent: Sent = { prompts: [], verbs: [], followed: [] };
     const shell = shellOver(sent);

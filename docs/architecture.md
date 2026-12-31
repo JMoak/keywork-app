@@ -140,6 +140,13 @@ The streaming discipline that makes it feel native:
 - One **pure projection** turns the envelope stream into state (messages, the live turn's
   parts, tool cards, the queue, gate decisions, mode, preset, cost). It is a reducer with
   no Solid in it, tested against envelope fixtures recorded from a real server.
+- The conversation follows its first saved entries even when the window
+  measured an empty page at startup. This puts a pending question at the
+  end of the transcript in view. A pane that opens another conversation
+  starts at that conversation's latest entry, even if both histories are cached.
+  Following tracks changes to both the transcript and the visible area.
+  Readers who scroll back keep their place through updates and resizes
+  until they send a new prompt or choose the latest line.
 - `turn.delta` chatter is **coalesced per animation frame** before the store commits, the
   same discipline as the engine's `coalesceDeltas`. Tool output stays with its session
   and call ID through batching. A late chunk for a finished tool is ignored. A chunk
