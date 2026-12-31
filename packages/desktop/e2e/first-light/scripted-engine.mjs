@@ -8,9 +8,10 @@
 //
 // FIRST_LIGHT_LOG names a file that gains one JSON line per provider turn, per refused fetch,
 // and one with this process's pid, so the smoke can say what the engine was asked and stop it.
-// FIRST_LIGHT_KEYLESS names a folder served with no seam at all: keywork's own CLI resolves its
-// inference from the scratch home, finds no model, and refuses the project in its own words.
+// FIRST_LIGHT_KEYLESS asks the CLI to resolve inference in the scratch home. An empty search
+// path keeps installed coding assistants from turning the refusal into an outside session.
 import { appendFileSync } from "node:fs";
+import { isIPv4 } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -44,13 +45,16 @@ export async function serveScripted(argv) {
   record({ engine: process.pid });
   refuseTheNetwork();
   const cli = await import(keyworkModule("packages/cli/src/main.ts"));
+  const env = { ...process.env, PATH: "" };
   if (servesTheKeylessFolder()) {
-    record({ keyless: process.cwd() });
-    return cli.main(argv);
+    const exit = await cli.main(argv, { env });
+    if (exit !== 0) record({ keyless: process.cwd(), exit });
+    return exit;
   }
   const inference = await import(keyworkModule("packages/cli/src/inference/runtime.ts"));
   ({ yardPrompt } = await import(keyworkModule("packages/engine/src/index.ts")));
   return cli.main([...argv, "--model", scriptedReference], {
+    env,
     composeInference: (inputs) => withScriptedProvider(inference.composeInference(inputs)),
   });
 }
@@ -284,14 +288,18 @@ function refuseTheNetwork() {
   const reachable = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-    if (isLoopback(url.hostname)) return reachable(input, init);
-    record({ refusedFetch: url.origin });
-    return Promise.reject(new TypeError(`the first-light smoke reaches no network: ${url.origin}`));
+    if (isLoopback(url.hostname)) return reachable(input, { ...init, redirect: "error" });
+    record({ refusedFetch: "outside loopback" });
+    return Promise.reject(new TypeError("the first-light smoke reaches no network"));
   };
 }
 
 function isLoopback(hostname) {
-  return hostname === "localhost" || hostname === "[::1]" || hostname.startsWith("127.");
+  return (
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    (isIPv4(hostname) && hostname.startsWith("127."))
+  );
 }
 
 function servesTheKeylessFolder() {
