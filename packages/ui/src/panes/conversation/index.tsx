@@ -541,7 +541,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     >
       <div class="kw-page" ref={page}>
         <Show
-          when={props.spec.sessionId !== undefined}
+          keyed
+          when={props.spec.sessionId}
           fallback={
             <>
               <EmptyState line={emptyLine()} />
@@ -574,6 +575,9 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
             latestChord={props.shell.keys.chord("conversation.latest")}
             tailRef={(following) => {
               tail = following;
+              onCleanup(() => {
+                if (tail === following) tail = undefined;
+              });
             }}
             onResend={resend}
             untrusted={props.shell.trust.untrusted()}

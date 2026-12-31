@@ -134,7 +134,9 @@ The streaming discipline that makes it feel native:
   no Solid in it, tested against envelope fixtures recorded from a real server.
 - The conversation follows its first saved entries even when the window
   measured an empty page at startup. This puts a pending question at the
-  end of the transcript in view. A reader who scrolls back keeps their place
+  end of the transcript in view. A pane that opens another conversation
+  starts at that conversation's latest entry, even if both histories are cached.
+  Within one conversation a reader who scrolls back keeps their place
   through updates until they send a new prompt or choose the latest line.
 - `turn.delta` chatter is **coalesced per animation frame** before the store commits, the
   same discipline as the engine's `coalesceDeltas`. Tool output stays with its session
