@@ -154,6 +154,11 @@ export function modelsOffered(report: ModelsReport | undefined): string[] {
   return report === undefined ? [] : connectedModels(report, () => true);
 }
 
+export function whyNoModelAnswers(report: ModelsReport | undefined): string | undefined {
+  const talking = report?.conversation ?? report?.inherits?.strong;
+  return talking !== undefined && "refused" in talking ? talking.refused : undefined;
+}
+
 export function onlyTalksNote(talking: ConversationModel | undefined): string | undefined {
   if (talking === undefined || "refused" in talking) return undefined;
   return talking.mode === "chat" ? talking.detail : undefined;

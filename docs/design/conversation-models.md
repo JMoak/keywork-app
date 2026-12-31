@@ -46,6 +46,11 @@ the starting-model control. To change the creature’s own policy, use its profi
 
 ## Verifying a change
 
+The Windows reader in `packages/desktop/native` uses the shared model list and
+`whyNoModelAnswers` to decide which choices it can offer. Its TypeScript project
+sits outside the desktop build. `bun run check` includes `check:native` to verify
+those imports without building or launching the Windows application.
+
 Exercise the Stead ground, connection form, onboarding model choices and profile
 reconnect tests under `packages/ui/src`. For a local smoke check, stop the test
 provider, send a draft, then choose another model. Verify the draft is still editable
