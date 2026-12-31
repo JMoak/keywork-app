@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { probeClock } from "../../packages/desktop/src/main/screen/loopback/clock.ts";
 import type { StageReport } from "../../packages/screen/src/latency.ts";
 import { repoRoot } from "../lib/repo-files.ts";
 import type { MachineLoad } from "./machine-load.ts";
@@ -62,6 +63,9 @@ export function screenLatencyOf(recording: unknown): Record<string, number> {
   if (glass === undefined) {
     throw new Error(`${recordingFile} must carry glassToGlassMs { p50, p95, count }`);
   }
+  if (glass.count !== fixedConditions.probes) {
+    throw new Error(`${recordingFile} needs ${fixedConditions.probes} probes, got ${glass.count}`);
+  }
   return { [glassToGlassKey]: Math.round(glass.p50) };
 }
 
@@ -77,6 +81,7 @@ export function recordingOf(
   const glass = glassToGlassOf(run);
   if (glass === undefined) throw new Error(`${runFile} carries no glass-to-glass measurement`);
   const fields = run as Record<string, unknown>;
+  if ("warmupFrames" in fields) checkClock(fields, glass.count, runFile);
   const stats = statsOf(fields.stats);
   return {
     measuredAt: stringOf(fields.measuredAt) ?? new Date().toISOString(),
@@ -154,6 +159,18 @@ const frameStages: ReadonlyArray<readonly [string, keyof StageReport["frames"]]>
   ["present to glass", "presentToGlass"],
 ];
 
+function checkClock(run: Record<string, unknown>, count: number, file: string): void {
+  const { corruptProbes, decodeFailures, framesSeen, warmupFrames, probes } = run;
+  if (corruptProbes !== 0 || decodeFailures !== 0) {
+    const failures = numberOf(decodeFailures) ?? "unknown";
+    const corrupt = numberOf(corruptProbes) ?? "unknown";
+    throw new Error(`${file} failed the clock check (${failures} rejected, ${corrupt} corrupt)`);
+  }
+  if (typeof warmupFrames !== "number" || framesSeen !== warmupFrames + count || probes !== count) {
+    throw new Error(`${file} does not account for every clock frame`);
+  }
+}
+
 function fixedOf(fields: Record<string, unknown>, codec: string | undefined): FixedConditions {
   return {
     display: fields.display,
@@ -184,9 +201,14 @@ function whole(ms: number): number {
 
 function glassToGlassOf(candidate: unknown): GlassToGlass | undefined {
   const glass = recordOf(recordOf(candidate).glassToGlassMs);
-  const { p50, p95, count } = glass;
-  if (![p50, p95, count].every((value) => numberOf(value) !== undefined)) return undefined;
-  return { p50: p50 as number, p95: p95 as number, count: count as number };
+  const p50 = numberOf(glass.p50);
+  const p95 = numberOf(glass.p95);
+  const count = numberOf(glass.count);
+  if (p50 === undefined || p95 === undefined || p50 > p95) return undefined;
+  const clock = probeClock();
+  if (!clock.acceptsAge(p50) || !clock.acceptsAge(p95)) return undefined;
+  if (count === undefined || !Number.isSafeInteger(count) || count < 1) return undefined;
+  return { p50, p95, count };
 }
 
 function statsOf(reported: unknown): Record<string, unknown> {

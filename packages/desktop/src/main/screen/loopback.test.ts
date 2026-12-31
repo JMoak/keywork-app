@@ -89,6 +89,7 @@ describe.skipIf(!enabled)(
 
     it("measures glass-to-glass latency from at least 30 decoded probes", () => {
       expect(run.latency.count).toBeGreaterThanOrEqual(30);
+      expect(run.result.decodeFailures).toBe(0);
     });
   },
 );
@@ -144,6 +145,7 @@ async function runLoopback(
     stages: stagesOf(result, [...sharer.lines, ...viewer.lines]),
     framesDecoded: stats?.frames,
     framesSeen: result.framesSeen,
+    corruptProbes: result.corruptProbes,
     decodeFailures: result.decodeFailures,
     stats: reported,
     glassToGlassMs: latency,

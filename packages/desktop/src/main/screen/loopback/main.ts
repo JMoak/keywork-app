@@ -13,15 +13,15 @@ import { wireScreen } from "../electron.ts";
 import { prepareScreenBeforeReady } from "../guards.ts";
 import { dataUrl } from "../indicator.ts";
 import { inboundSignaling, signalingRoutes } from "../routes.ts";
+import { clockCells, clockWidth } from "./clock.ts";
 import {
-  clockCells,
   clockPage,
   harnessCandidateChannel,
   harnessCodecChannel,
   harnessNoteChannel,
   harnessStatsChannel,
   type ProbeConfig,
-  viewerProbe,
+  viewerScript,
 } from "./probe.ts";
 import { type LoopbackHouse, loopbackHouseEnv, sharerSeams, viewerSeams } from "./seams.ts";
 
@@ -100,9 +100,7 @@ async function view(): Promise<void> {
     samples: Number(process.env.KEYWORK_LOOPBACK_PROBES ?? 150),
     warmupFrames: Number(process.env.KEYWORK_LOOPBACK_WARMUP_FRAMES ?? 60),
   };
-  const result = await window.webContents.executeJavaScript(
-    `(${viewerProbe.toString()})(${JSON.stringify(config)})`,
-  );
+  const result = await window.webContents.executeJavaScript(viewerScript(config));
   report({ event: "result", webgl2: await webgl2(window), ...result });
   await wiring.dispose();
   app.quit();
@@ -122,7 +120,7 @@ function displayRecord(display: Display) {
 }
 
 function clockRect(bounds: Rectangle): Rectangle {
-  return { x: bounds.x + 40, y: bounds.y + 64, width: clockCells * 24, height: 24 };
+  return { x: bounds.x + 40, y: bounds.y + 64, width: clockWidth, height: 24 };
 }
 
 async function showClock(bounds: Rectangle): Promise<BrowserWindow> {

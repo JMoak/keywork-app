@@ -38,6 +38,28 @@ describe("the screen's glass-to-glass ratchet", () => {
     expect(() => screenLatencyOf({ glassToGlassMs: { p50: "fast" } })).toThrow("glassToGlassMs");
   });
 
+  it("keeps impossible timings out of both the recording and the ratchet", () => {
+    for (const change of [
+      { p50: -1 },
+      { p95: 200 },
+      { p95: 5000 },
+      { count: 0 },
+      { count: 150.5 },
+    ]) {
+      const sample = { glassToGlassMs: { ...busyRun.glassToGlassMs, ...change } };
+      expect(() => screenLatencyOf(sample)).toThrow("glassToGlassMs");
+      expect(() => recordingOf(sample, "idle", "run.json")).toThrow("run.json");
+    }
+  });
+
+  it("requires the full sample for T9 and allows equal percentiles", () => {
+    const tied = { p50: 512.25, p95: 512.25, count: fixedConditions.probes };
+    expect(screenLatencyOf({ glassToGlassMs: tied })).toEqual({ [glassToGlassKey]: 512 });
+    expect(() => screenLatencyOf({ glassToGlassMs: { ...tied, count: tied.count - 1 } })).toThrow(
+      "probes",
+    );
+  });
+
   it("records a loopback run with its conditions, codec and candidate pair", () => {
     expect(recordingOf(busyRun, "idle", "artifacts/screen/runs/perf-1.json")).toEqual({
       measuredAt: "2026-11-06T08:35:48.964Z",
@@ -73,6 +95,9 @@ const fixedRun = {
   encoded: { width: 2560, height: 1440 },
   warmupFrames: 60,
   probes: 150,
+  framesSeen: 210,
+  decodeFailures: 0,
+  corruptProbes: 0,
   stages,
 };
 
@@ -100,6 +125,7 @@ describe("perf:screen's fixed conditions", () => {
         ...fixedRun,
         captured: { width: 2560, height: 1440 },
         warmupFrames: 0,
+        framesSeen: 150,
         stats: { stats: { codec: "video/VP9" } },
       },
       "idle",
@@ -110,6 +136,18 @@ describe("perf:screen's fixed conditions", () => {
       "codec video/VP9, not video/H265",
       "0 warm-up frames discarded, not 60",
     ]);
+  });
+
+  it("rejects a damaged or incomplete clock even when 150 other probes decoded", () => {
+    for (const change of [
+      { corruptProbes: 1 },
+      { decodeFailures: 1 },
+      { corruptProbes: undefined },
+      { framesSeen: 211 },
+      { framesSeen: 209, glassToGlassMs: { ...busyRun.glassToGlassMs, count: 149 } },
+    ]) {
+      expect(() => recordingOf({ ...fixedRun, ...change }, "idle", "run.json")).toThrow("clock");
+    }
   });
 
   it("names the stage that moved most since the last recording", () => {

@@ -117,6 +117,25 @@ Only `bun run perf:screen` updates `scripts/textures/screen-latency.json` under 
 conditions. `check:textures` and `scripts/textures/screen-latency.test.ts` enforce the
 ratchet on the median of that committed recording. The interactive check leaves it alone.
 
+### Checking the screen clock
+
+The loopback fixture draws a 32-bit millisecond timestamp in a strip of 42 cells.
+Parity catches one changed timestamp bit. Six more cells hold the XOR of the
+one-based positions of the set bits, so two flipped bits cannot cancel. Markers
+at both ends check the strip. A genuine 512 ms delay stays in the sample, even
+across the clock's rollover.
+
+The private run counts invalid stamps in `corruptProbes`. The broader
+`decodeFailures` also counts ages of 5 seconds or more. A failure anywhere,
+including warm-up, invalidates the timing check. `perf:screen` requires both
+counts to be zero and every frame to be accounted for before recording, even
+with `--record`. A failed or interrupted loopback may still write diagnostic
+measurements. Only a successful loopback can replace the recording.
+The viewer and the summary reader use the same range for frame ages. Both the median
+and the 95th percentile must be nonnegative and below 5 seconds, with the median no
+greater than the 95th percentile. The sample count must be a positive whole number.
+T9 requires the full 150 probes, including when reading an existing recording.
+
 ## Moving a number
 
 - **Tightening** (the common case): when a change improves a measure, lower or raise the value

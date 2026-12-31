@@ -44,6 +44,10 @@ if (import.meta.main) {
     console.error(`perf:screen: the loopback run wrote no measurement (exit ${exit})`);
     process.exit(1);
   }
+  if (exit !== 0) {
+    console.error(`perf:screen: loopback failed (exit ${exit}), so the recording stays unchanged`);
+    process.exit(1);
+  }
   const decision = recordingDecision(load, forced);
   const measured = recordingOf(
     JSON.parse(run),
