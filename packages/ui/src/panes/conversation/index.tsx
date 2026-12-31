@@ -461,20 +461,20 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     composerHold(props.shell.server?.()) ??
     (props.shell.store.childOf(sessionId())?.state === "running" ? childAtWorkNotice : undefined);
   const paused = () => hold() !== undefined || talk.ended();
-  const aside = createMemo(() => createSetAside(sessionId(), props.shell.store, paused, say));
+  const held = createMemo(() => createSetAside(sessionId(), props.shell.store, paused, say));
   const sendNow = delivering(async (text) => {
-    const id = sessionId();
+    const batch = held();
+    const id = props.spec.sessionId;
     if (id === undefined) return props.shell.sessions.startSession(props.id, text);
-    const batch = aside();
-    const waiting = await props.shell.store.sendNow(id, text);
-    if (waiting === "missing") {
+    const aside = await props.shell.store.sendNow(id, text);
+    if (aside === "missing") {
       await props.shell.sessions.startSession(props.id, text);
       return say(promptRehomedNotice);
     }
-    batch.keep(waiting);
+    batch.keep(aside);
   });
   const queueKeys = createQueueEditor(
-    queueEditsOf(props.shell, sessionId, projection, say, (draft) => aside().bringBack(draft)),
+    queueEditsOf(props.shell, sessionId, projection, say, (draft) => held().bringBack(draft)),
   );
   const openSpill = (run: ToolRun): void => {
     const id = props.spec.sessionId;
