@@ -28,7 +28,9 @@ export interface ComposerProps {
   onNow?: ((text: string) => void) | undefined;
   onInterrupt: () => void;
   queueKeys?: QueueKeys | undefined;
-  inputRef?: ((input: HTMLTextAreaElement) => void) | undefined;
+  inputRef?:
+    | ((input: HTMLTextAreaElement, holdIfWriting: (text: string) => boolean) => void)
+    | undefined;
   onDraft?: ((open: boolean) => void) | undefined;
 }
 
@@ -103,6 +105,11 @@ export function Composer(props: ComposerProps) {
     replaceSpan(input, selectionOf(input), pastes.hold(withUnixNewlines(pasted)));
   };
 
+  const holdIfWriting = (text: string): boolean => {
+    if (!draft()) return false;
+    history.remember({ text, pastes: [] });
+    return true;
+  };
   const queueDraft = (): QueueDraft => ({
     empty: draft() === "",
     edit: (text) => adopt({ text, pastes: [] }),
@@ -184,7 +191,7 @@ export function Composer(props: ComposerProps) {
         <textarea
           ref={(input) => {
             field = input;
-            props.inputRef?.(input);
+            props.inputRef?.(input, holdIfWriting);
           }}
           class="kw-composer-input"
           aria-label="prompt"

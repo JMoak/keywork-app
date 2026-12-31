@@ -71,7 +71,7 @@ export interface ControlsStore {
   setThinking(id: string, on: boolean): Promise<ThinkingReading>;
   setEffort(id: string, level: EffortLevel | null): Promise<EffortReading>;
   compact(id: string, focus?: string): Promise<CompactReading>;
-  undo(id: string): Promise<UndoReading>;
+  undo(id: string, hold?: (text: string) => boolean): Promise<UndoReading>;
   redo(id: string): Promise<RedoReading>;
   restoreTurn(id: string, turn: number): Promise<TurnRestoreReading>;
   rename(id: string, title: string): Promise<RenameReading>;
@@ -168,9 +168,10 @@ export function createControlsStore(
     setThinking: (id, on) => client.setThinking(id, on),
     setEffort: (id, level) => client.setEffort(id, level),
     compact: (id, focus) => whenAnswered(client.compact(id, focus), () => seams.reload(id)),
-    undo: (id) =>
+    undo: (id, hold) =>
       whenAnswered(client.undo(id), async (undone) => {
-        if (undone.prompt !== null) setState("seeds", id, { text: undone.prompt.text });
+        const text = undone.prompt?.text;
+        if (text !== undefined && !hold?.(text)) setState("seeds", id, { text });
         await seams.reload(id);
       }),
     redo: (id) =>

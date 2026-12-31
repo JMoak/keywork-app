@@ -65,12 +65,10 @@ import {
   presetNotice,
   presetStep,
   promptRehomedNotice,
-  redoneNotice,
   refusalNotice,
   sessionGoneNotice,
   thinkingNotice,
   trashedQuestion,
-  undoneNotice,
   unsteppableNotice,
 } from "./controls.ts";
 import { copyActions, copyVerbs } from "./copy.ts";
@@ -88,6 +86,7 @@ import { followLedgerTalk, LedgerBand } from "./ledger-talk.tsx";
 import { conversationModel, ModelHelp } from "./model.tsx";
 import { revealWhatWaits } from "./reveal.ts";
 import { createTurnLedger, turnRibbon } from "./turn-ledger.ts";
+import { conversationHistory } from "./undo.ts";
 import { walkTranscript } from "./walk.ts";
 
 const conversationSpec = z.object({
@@ -299,6 +298,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   };
   const knownName = lastKnownName(props.shell, () => props.spec.sessionId);
   let composerInput: HTMLTextAreaElement | undefined;
+  let holdIfWriting: ((text: string) => boolean) | undefined;
   let page: HTMLDivElement | undefined;
   let pane: HTMLDivElement | undefined;
   const keyboard = useKeyboardScope();
@@ -338,6 +338,14 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   const emptyLine = (): string =>
     lostItsSession() ? sessionGoneNotice : conversationPane.emptyState(props.shell.keys);
 
+  createEffect(
+    on(
+      () => props.spec.sessionId,
+      (id, previous) => {
+        if (id !== previous) setPending(undefined);
+      },
+    ),
+  );
   createEffect(() => {
     const id = props.spec.sessionId;
     if (id === undefined || !props.shell.store.trashed(id)) return;
@@ -498,6 +506,15 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     if (!replying) props.shell.keysToTheStead?.();
   };
 
+  const currentSession = () => props.spec.sessionId;
+  const withSession = commandIn(currentSession, say);
+  const history = conversationHistory(
+    props.shell,
+    currentSession,
+    say,
+    setPending,
+    (text) => holdIfWriting?.(text) ?? false,
+  );
   const turns = createTurnLedger(
     props.shell,
     () => props.spec.sessionId,
@@ -514,6 +531,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   const controls: Record<string, (argument?: string) => void> = {
     ...sessionControlsOf(props.shell, () => props.spec.sessionId, say, setPending, model),
     ...turns.actions,
+    "conversation.undo": withSession(history.undo),
+    "conversation.redo": withSession(history.redo),
     ...copyVerbs(props.shell.host, shownProjection, say),
     "conversation.latest": () => tail?.resume(),
     "conversation.retry": retryLatest,
@@ -613,10 +632,13 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
               ? undefined
               : () => props.shell.commands?.find("palette")?.run()
           }
-          inputRef={(input) => {
+          inputRef={(input, hold) => {
             composerInput = input;
+            holdIfWriting = hold;
             onCleanup(() => {
-              if (composerInput === input) composerInput = undefined;
+              if (composerInput !== input) return;
+              composerInput = undefined;
+              holdIfWriting = undefined;
             });
           }}
           onDraft={setDrafting}
@@ -676,6 +698,15 @@ function queueRefusalNotice(refusal: QueueRefusal): string {
   }
 }
 
+function commandIn(sessionId: () => string | undefined, say: Say) {
+  return (run: (id: string, argument?: string) => Promise<void> | void) =>
+    (argument?: string): void => {
+      const id = sessionId();
+      if (id === undefined) say("no session here yet · send a prompt first");
+      else void run(id, argument);
+    };
+}
+
 function sessionControlsOf(
   shell: ShellSeams,
   sessionId: () => string | undefined,
@@ -685,13 +716,7 @@ function sessionControlsOf(
 ): Record<string, (argument?: string) => void> {
   const store = shell.store;
   const verbs = store.controls;
-  const withSession =
-    (run: (id: string, argument?: string) => Promise<void> | void) =>
-    (argument?: string): void => {
-      const id = sessionId();
-      if (id === undefined) say("no session here yet · send a prompt first");
-      else void run(id, argument);
-    };
+  const withSession = commandIn(sessionId, say);
   const report = <Reading,>(
     reading: Reading,
     settled: (answer: Exclude<Reading, "missing" | ControlRefusal>) => string,
@@ -788,12 +813,6 @@ function sessionControlsOf(
           ? `session page written to ${exported.file}`
           : "the server sent the page inline",
       );
-    }),
-    "conversation.undo": withSession(async (id) => {
-      report(await verbs.undo(id), undoneNotice);
-    }),
-    "conversation.redo": withSession(async (id) => {
-      report(await verbs.redo(id), () => redoneNotice);
     }),
     "conversation.forget": withSession((id, argument) => beginForget(id, argument)),
     "conversation.cost": withSession(async (id) => {

@@ -85,7 +85,9 @@ export function compactNotice(
     : `folded ${reading.compacted.tokensBefore} tokens into a summary`;
 }
 
-export function undoneNotice(undone: Undone): string {
+export function undoneNotice(undone: Undone, held = false): string {
+  if (held)
+    return `undone · kept your draft · ↑ in an empty prompt recalls the undone message · ${undone.filesNote}`;
   return undone.prompt === null
     ? undone.filesNote
     : `undone · the prompt is back in the composer · ${undone.filesNote}`;

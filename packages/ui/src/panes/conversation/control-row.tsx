@@ -161,11 +161,13 @@ function ConfirmLine(props: { ask: ConfirmAskShape; onConfirm: (answer: ConfirmA
   onMount(() => line?.focus());
   const onKeyDown = (event: KeyboardEvent): void => {
     const key = event.key.toLowerCase();
-    if (widened()) answerWidened(key);
-    else answerNarrow(key);
     if (!confirmKeys.has(key) && key !== props.ask.widen?.key) return;
     event.preventDefault();
     event.stopPropagation();
+    // Holding Enter to run a command must not also answer its confirmation.
+    if (event.repeat || event.isComposing) return;
+    if (widened()) answerWidened(key);
+    else answerNarrow(key);
   };
   const answerNarrow = (key: string): void => {
     if (key === "y" || key === "enter") props.onConfirm(true);
