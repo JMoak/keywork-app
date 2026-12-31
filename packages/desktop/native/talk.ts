@@ -14,6 +14,7 @@ import {
   type UserEntry,
 } from "@keywork-app/client";
 import {
+  type BusEnvelope,
   type EffortLevel,
   isServedRefusal,
   type QueuedPrompt,
@@ -956,7 +957,8 @@ export function liveTalk(
   }
 
   async function listen() {
-    let awaitingOutcome: "failed" | "interrupted" | undefined;
+    let promptKey: string | number | undefined;
+    let awaitingOutcome = false;
 
     async function reconcile(reason: "join" | "tree" | "end" | "outcome") {
       const detail = await client.session(id);
@@ -969,18 +971,20 @@ export function liveTalk(
         detail.asOf < cursor
       )
         throw new Error("Missing or outdated conversation");
-      const settled = awaitingOutcome && lastTurnEnding(detail) === awaitingOutcome;
-      if (reason === "outcome" && !settled) return;
-      if (settled) awaitingOutcome = undefined;
       const joining = reason === "join";
-      const [running, joined] = [reason === "tree" && !settled ? state.turn : undefined, unheard];
+      if (joining) promptKey = lastPromptIndex(detail);
+      const ending = savedEnding(detail, promptKey ?? lastPromptIndex(detail));
+      if (reason === "outcome" && (!ending || ending === "completed")) return;
+      if (ending) awaitingOutcome = false;
+      else if (joining && detail.outcomes && promptKey !== -1) awaitingOutcome = true;
+      const [running, joined] = [reason === "tree" && !ending ? state.turn : undefined, unheard];
       read(detail);
       if (running && !state.turn) {
         state = { ...state, turn: running };
         unheard = joined;
       }
       learn(detail);
-      if (joining) joinWork();
+      if (joining && !ending) joinWork();
       // What follows is for an engine that does not say what waits, and so for what the desk
       // remembered alone. A server that started again counts its events anew, and holds nothing
       // that waited.
@@ -1037,10 +1041,11 @@ export function liveTalk(
         break;
       if (event.sessionId !== id) continue;
       hear(event);
-      if (event.type === "engine.error") awaitingOutcome ??= "failed";
-      if (event.type === "turn.interrupted") awaitingOutcome = "interrupted";
-      if (event.type === "turn.started" || event.type === "turn.completed")
-        awaitingOutcome = undefined;
+      if (event.type === "turn.started") promptKey = event.payload.entryId;
+      const recorded = typeof promptKey === "string" && Object.hasOwn(state.outcomes, promptKey);
+      if (event.type === "engine.error" || event.type === "turn.interrupted")
+        awaitingOutcome = !recorded;
+      if (event.type === "turn.started" || event.type === "turn.completed") awaitingOutcome = false;
       // The history says nothing of what waits, so this is heard whatever the history has told
       // since. It is drawn with what follows it: a message taken up leaves the list and starts
       // its turn in one breath, and stands once throughout.
@@ -1049,14 +1054,10 @@ export function liveTalk(
         drawSoon();
       }
       if (event.id <= cursor) {
-        // The history has told of all this event tells, but for one thing: it never says
-        // that a turn is under way. One that started in the history's own reach, and has not
-        // ended there, is at work all the same.
-        const before = state.turn;
-        if (event.type === "turn.started")
-          state = { ...state, turn: { startedAt: event.ts, userText: event.payload.userText } };
-        else if (closesTurn(event) && state.turn) state = { ...state, turn: undefined };
-        if (state.turn !== before) drawSoon();
+        if (recorded) continue;
+        const before = state;
+        state = projectInFlight(state, event);
+        if (state !== before) drawSoon();
         continue;
       }
       cursor = event.id;
@@ -1078,8 +1079,11 @@ export function liveTalk(
         await reconcile("outcome");
         continue;
       }
-      if (closesTurn(event) || event.type === "session.tree") {
-        await reconcile(event.type === "session.tree" ? "tree" : "end");
+      const refreshTree =
+        event.type === "session.tree" &&
+        (event.payload.reason === "leaf" || state.streaming === undefined);
+      if (closesTurn(event) || refreshTree) {
+        await reconcile(refreshTree ? "tree" : "end");
         if (
           !signal.aborted &&
           event.type === "turn.completed" &&
@@ -1276,10 +1280,22 @@ export function liveTalk(
   };
 }
 
-function lastTurnEnding(detail: SessionDetail) {
-  const last = detail.messages.findLastIndex(({ role }) => role === "user");
-  const outcome = detail.outcomes?.find(({ index }) => index === last)?.outcome;
-  return outcome === "shutdown" ? "interrupted" : outcome;
+function lastPromptIndex(detail: SessionDetail) {
+  return detail.messages.findLastIndex(({ role }) => role === "user");
+}
+
+function savedEnding(detail: SessionDetail, key: string | number) {
+  return detail.outcomes?.find(({ index, entryId }) => index === key || entryId === key)?.outcome;
+}
+
+function projectInFlight(state: SessionProjection, event: BusEnvelope): SessionProjection {
+  if (event.type === "turn.started")
+    return { ...state, turn: { startedAt: event.ts, userText: event.payload.userText } };
+  if (!state.turn) return state;
+  if (closesTurn(event)) return { ...state, turn: undefined };
+  if (event.type !== "turn.delta" || event.payload.delta.type !== "text") return state;
+  if (state.streaming === undefined && state.entries.at(-1)?.kind !== "user") return state;
+  return project(state, event);
 }
 
 /**

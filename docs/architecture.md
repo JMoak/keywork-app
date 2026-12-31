@@ -149,9 +149,11 @@ The streaming discipline that makes it feel native:
 - The native reader checks the saved outcome after a stop or error. The
   event can arrive before that outcome is written, and a listener can also
   raise an error while the turn is still running. On `session.state` the
-  reader checks the latest prompt for the expected outcome. A confirmed
-  failure stays with the accepted message and its pictures, including after
-  reopening. Only a completed assistant reply triggers a reply notification.
+  reader checks the affected prompt by entry ID, or by its place in history
+  when joining a turn in progress. A queued turn can already be streaming.
+  A confirmed failure stays with the accepted message and its pictures,
+  including after reopening. Only a completed assistant reply triggers a
+  reply notification.
   See [the native reader](../packages/desktop/native/README.md).
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.

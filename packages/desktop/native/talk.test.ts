@@ -74,16 +74,7 @@ test("consecutive completed replies each announce once after reconciliation", as
 });
 
 test("a stop saved after its event appears once, across a stream gap and the next reply", async () => {
-  const lab = await open();
-  const outcomes: OutcomeMark[] = [];
-  const history = Object.assign(lab.history, { outcomes });
-  const say = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
-  const shown = () => chatOf(lastOf(lab.frames, "chat")).map(({ role, text }) => [role, text]);
-  const tell = async (type: string, payload: object = {}) => {
-    const event = { id: ++history.asOf, ts: "", sessionId: history.id, type, payload };
-    lab.push(`data: ${JSON.stringify(event)}\n\n`);
-    await Bun.sleep(0);
-  };
+  const { lab, history, say, outcomes, tell, shown } = await timeline();
   const warning = { error: { name: "Error", message: "Listener failed" } };
   try {
     history.messages = [say("user", "Check the form")];
@@ -115,6 +106,78 @@ test("a stop saved after its event appears once, across a stream gap and the nex
     await tell("session.state");
     expect(shown()).toEqual([...stopped, ["user", "Continue"], ["assistant", "Done."]]);
     expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(1);
+  } finally {
+    lab.talk.dispose();
+  }
+});
+
+test("a stream gap can lose the error itself before its outcome is saved", async () => {
+  const { lab, history, say, outcomes, tell, shown } = await timeline();
+  try {
+    history.messages = [say("user", "Check")];
+    history.asOf = 1005;
+    lab.push(": resumed with a gap, events 4 to 5 are gone\n\n");
+    await Bun.sleep(0);
+    outcomes.push({ index: 0, entryId: "p0", outcome: "failed", error: "Not accepted" });
+    await tell("session.state");
+    expect(shown()).toEqual([
+      ["user", "Check"],
+      ["failure", "Not accepted"],
+    ]);
+    expect(lab.frames).not.toContain("replied\t2");
+  } finally {
+    lab.talk.dispose();
+  }
+});
+
+test("a queued reply keeps the earlier failure and its own first words across a label change", async () => {
+  const { lab, history, say, outcomes, tell, shown } = await timeline();
+  try {
+    history.messages = [say("user", "First")];
+    await tell("turn.started", { userText: "First", entryId: "p0" });
+    history.asOf = 9;
+    outcomes.push({ index: 0, entryId: "p0", outcome: "failed", error: "Not accepted" });
+    history.messages.push(say("user", "Next"));
+    await tell("engine.error", { error: { name: "Error", message: "Not accepted" } }, 5);
+    await tell("session.state", {}, 6);
+    await tell("queue.changed", { queued: [] }, 7);
+    await tell("turn.started", { userText: "Next", entryId: "p1" }, 8);
+    await tell("turn.delta", { delta: { type: "text", text: "First, " } }, 9);
+    await tell("session.tree", { reason: "label", entryId: "p1" });
+    await tell("turn.delta", { delta: { type: "text", text: "Hello" } });
+    await lab.streamed.promise;
+    const streaming = [
+      ["user", "First"],
+      ["failure", "Not accepted"],
+      ["user", "Next"],
+      ["assistant", "First, Hello"],
+    ];
+    expect(shown()).toEqual(streaming);
+    expect(lab.frames).not.toContain("replied\t2");
+    const message = say("assistant", "First, Hello");
+    history.messages.push(message);
+    await tell("turn.completed", { message });
+    expect(shown()).toEqual(streaming);
+    expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(1);
+  } finally {
+    lab.talk.dispose();
+  }
+});
+
+test("a label refresh that already saw a failure does not put the turn back to work", async () => {
+  const { lab, history, say, outcomes, tell, shown } = await timeline();
+  try {
+    history.messages = [say("user", "First")];
+    await tell("turn.started", { userText: "First", entryId: "p0" });
+    history.asOf = 7;
+    outcomes.push({ index: 0, entryId: "p0", outcome: "failed", error: "Not accepted" });
+    await tell("session.tree", { reason: "label", entryId: "p0" }, 5);
+    await tell("engine.error", { error: { name: "Error", message: "Not accepted" } }, 6);
+    await tell("session.state", {}, 7);
+    expect(shown()).toEqual([
+      ["user", "First"],
+      ["failure", "Not accepted"],
+    ]);
   } finally {
     lab.talk.dispose();
   }
@@ -213,6 +276,20 @@ test("a failed timed transcript closes only the affected conversation", async ()
     lab.talk.dispose();
   }
 });
+
+async function timeline() {
+  const lab = await open();
+  const outcomes: OutcomeMark[] = [];
+  const history = Object.assign(lab.history, { outcomes });
+  const say = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
+  const shown = () => chatOf(lastOf(lab.frames, "chat")).map(({ role, text }) => [role, text]);
+  const tell = async (type: string, payload: object = {}, id = ++history.asOf) => {
+    const event = { id, ts: "", sessionId: history.id, type, payload };
+    lab.push(`data: ${JSON.stringify(event)}\n\n`);
+    await Bun.sleep(0);
+  };
+  return { lab, history, say, outcomes, tell, shown };
+}
 
 async function open(onFrame?: (line: string) => void) {
   const frames: string[] = [];
