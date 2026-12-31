@@ -342,12 +342,20 @@ test("a turn that only made way for his words draws no line, live or read again,
     await eventually(() =>
       expect(foot(1)).toEqual([["doing", expect.any(String), "Running ping gate"]]),
     );
-    // His words go into the work. The engine ends its listening turn to make way, and says that
-    // is all it was: the program goes on, and so does the step it was at.
+    garden.steerEndsTheTurn = false;
     await window.say(`talk-now 1 1 ${hex("And say kettle")}`);
+    await eventually(() =>
+      expect(foot(2)).toEqual([
+        ["doing", expect.any(String), "Running ping gate"],
+        ["waiting", `q${waitingWords.now}`, "And say kettle"],
+      ]),
+    );
+    done("gate answered");
+    garden.interrupted("times", true);
+    expect(garden.takesNext("times")).toBe(true);
     const inTheWork = [
       ["user", "Rebuild the form"],
-      ["doing", "Running ping gate"],
+      ["did", "Ran ping gate"],
       ["user", "And say kettle"],
       ["doing", "Working"],
     ];
@@ -357,8 +365,6 @@ test("a turn that only made way for his words draws no line, live or read again,
     // Not one frame on the way said that anything stopped.
     const frames = window.lines.filter((line) => line.startsWith("chat\t1\t"));
     expect(frames.some((line) => /Stopped|interrupted/.test(line))).toBe(false);
-    // The step ends in the turn his words began, and the creature answers.
-    done("gate answered");
     garden.replies("times", "kettle");
     const answered = [
       ["user", "Rebuild the form"],
@@ -388,6 +394,48 @@ test("a turn that only made way for his words draws no line, live or read again,
         ["status", "Stopped before it was done."],
       ]),
     );
+  } finally {
+    window.dispose();
+  }
+});
+
+test("stopping before a command runs marks it skipped in the conversation and log, even after reopening", async () => {
+  const { garden, window, foot } = await atWork({ model: "ollama/llama3", saysMore: true });
+  const callId = garden.nextCall();
+  const call = {
+    type: "tool-call",
+    callId,
+    name: "bash",
+    arguments: { command: "bun test" },
+  } as const;
+  const skipped = (turn: number) => {
+    expect(foot(2)).toEqual([
+      ["slip", "qskipped\x1es0", "Wanted to run bun test"],
+      ["status", "", endings.stopped],
+    ]);
+    expect(window.last("run")).toBe(`run\t${turn}\t0\tslip\tWanted to run bun test\tskipped`);
+  };
+  try {
+    const job = garden.sessions.get("times");
+    if (!job) throw new Error("Missing garden job");
+    garden.event("times", "turn.delta", { delta: { type: "tool-call", call } });
+    job.messages.push(
+      { role: "assistant", parts: [call] },
+      {
+        role: "tool",
+        parts: [
+          { type: "tool-result", callId, output: "interrupted before execution", isError: true },
+        ],
+      },
+    );
+    await window.say("stop 1");
+    await eventually(() => skipped(1));
+    await window.say("home 2");
+    await window.say(`job-open 3 ${jobKey("times")}`);
+    await eventually(() => skipped(3));
+    expect(window.lines.some((line) => line.includes("Ran bun test"))).toBe(false);
+    await window.say("run-open 3 0");
+    expect(window.last("run-output")).toBe("run-output\t3\t0\tinterrupted before execution");
   } finally {
     window.dispose();
   }

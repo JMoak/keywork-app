@@ -32,6 +32,7 @@ export interface DeedLine {
 
 export const notAllowed = "not allowed";
 const stopped = "stopped";
+const skipped = "skipped";
 /** What stands after a step that waits for his answer: nothing of it has happened yet. */
 export const waitsForYou = "waits for you";
 
@@ -90,7 +91,7 @@ function lineOf(deed: Deed, now: number): DeedLine {
  * colour: "exit 1" alone is "failed, exit 1"; "2 failed" and "not allowed" say it already.
  */
 function failedWords({ state, note = "" }: Deed) {
-  const said = /fail|did not work/i.test(note) || note === notAllowed || note === stopped;
+  const said = /fail|did not work/i.test(note) || neverBegan(note) || note === stopped;
   return state === "slip" && !said ? `failed, ${note}` : note;
 }
 
@@ -101,11 +102,14 @@ function failedWords({ state, note = "" }: Deed) {
  */
 export function deedWords({ tool, subject, state, note }: Deed) {
   if (state === "doing" && note === waitsForYou) return clean(wantsWords(tool, subject), 300);
-  if (state === "slip" && note === notAllowed)
-    return clean(wantsWords(tool, subject).replace("Wants", "Wanted"), 300);
-  const isDone = state !== "doing" && note !== notAllowed && note !== stopped;
+  if (neverBegan(note)) return clean(wantsWords(tool, subject).replace("Wants", "Wanted"), 300);
+  const isDone = state !== "doing" && note !== stopped;
   if (tool === fileChange) return clean(changeWords(isDone ? "Changed" : "Changing", subject), 300);
   return clean(capital(stepWords(tool, subject, isDone)), 300);
+}
+
+function neverBegan(note: string | undefined) {
+  return note === notAllowed || note === skipped;
 }
 
 /** What each step is called before it is taken: "run", "edit", "search for". */
@@ -196,6 +200,13 @@ export function deedOf(
   // whatever the window has or has not heard of that turn's start.
   const cut = turnIsOver && !asked && (given.phase === "running" || given.phase === "proposed");
   const run: ToolRun = cut ? { ...given, phase: "failed", stopped: true } : given;
+  const step = {
+    id: run.callId,
+    tool: run.name,
+    subject: run.name === "bash" ? run.subject.replace(intoFolder, "") : run.subject,
+    output: run.detail,
+  };
+  if (run.phase === "skipped") return { ...step, state: "slip", note: skipped };
   const running = run.phase === "running" || run.phase === "proposed" || run.phase === "asking";
   // A request stands for this call until it is answered, whatever else the engine has said of the
   // call meanwhile: a program's own step is told as started while its request still waits.
@@ -203,9 +214,7 @@ export function deedOf(
   const since = run.startedAt === undefined ? Number.NaN : Date.parse(run.startedAt);
   const slipped = run.phase === "failed" || run.phase === "refused" || run.stopped === true;
   return {
-    id: run.callId,
-    tool: run.name,
-    subject: run.name === "bash" ? run.subject.replace(intoFolder, "") : run.subject,
+    ...step,
     state: running ? "doing" : slipped ? "slip" : "did",
     since: running && Number.isFinite(since) ? since : undefined,
     ms: running ? undefined : ms,
@@ -218,7 +227,6 @@ export function deedOf(
           : slipped
             ? (run.exitNote ?? "did not work")
             : passed(run),
-    output: run.detail,
   };
 }
 

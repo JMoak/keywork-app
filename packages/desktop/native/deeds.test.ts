@@ -18,6 +18,24 @@ const did = (tool: string, subject: string, more: Partial<Deed> = {}): Deed => (
   ...more,
 });
 
+test("a skipped read stays separate from the files that were actually read", () => {
+  const skipped = deedOf({
+    callId: "b",
+    name: "read",
+    subject: "b.ts",
+    phase: "skipped",
+    detail: ["skipped after a refusal"] as readonly string[],
+  } as ToolRun);
+  const deeds = [did("read", "a.ts"), skipped, did("read", "c.ts")];
+  expect(deedLines(deeds, 0).map(({ role, text }) => [role, text])).toEqual([
+    ["did", "Read a.ts"],
+    ["slip", "Wanted to read b.ts"],
+    ["did", "Read c.ts"],
+  ]);
+  expect(skipped.note).toBe("skipped");
+  expect(skipped.output).toEqual(["skipped after a refusal"]);
+});
+
 test("reads and searches in a row fold into one line, and anything else ends the run", () => {
   const words = (deeds: Deed[]) =>
     deedLines(deeds, 0).map(({ text, tail }) => [text, ...tail.map(([, words]) => words)]);

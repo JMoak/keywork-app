@@ -139,7 +139,9 @@ The streaming discipline that makes it feel native:
 - `replay: true` paints history; live events animate. The distinction `docs/events.md`
   draws is honored in the projection, not in components.
 - A turn can end with proposed calls still in the batch. The projection marks those
-  calls `skipped` and releases their IDs. A question carried across an engine stop
+  calls `skipped` and releases their IDs. In the native reader, the conversation
+  and Log show the proposed action as skipped and keep its explanation.
+  A skipped read stays out of the count of files read. A question carried across an engine stop
   remains open until the answer arrives. Either answer releases the original call ID.
   History can supply an explicit pre-execution interruption or a skip after a refusal.
   The same neutral outcome appears on reload. A denial still belongs to the call

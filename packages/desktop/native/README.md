@@ -382,10 +382,14 @@ you leave and open again shows what waits there, and a message already waiting w
 started shows once the engine next says so. Only your own messages show: what a creature's
 thread or an agent program put behind the work is not yours to take back.
 
-When your words go into a program's work, the engine ends its own turn of listening to make way
-for them. Nothing stopped, so the conversation draws no line for that ending: the step the
-program was at goes on above your words. That needs an engine that says so (contract 1.49); an
-earlier one's ending reads “Stopped before it was done.” there, as a real stop does.
+When you send words into a program's work, the engine waits for a quiet moment to hand them
+over. A step already under way finishes above your words. The program keeps going. From
+contract 1.49 the engine tells the reader when a turn ended only to make way for your words,
+so the conversation draws no stop line there. Earlier engines report it like a real stop.
+
+If the engine skips a step before it starts, the conversation and Log say what the creature
+wanted to do and mark it “skipped”. For example, a command you stopped before it ran reads
+“Wanted to run bun test” with “skipped” beside it, even when you open the job again.
 
 Which way Enter goes is one constant, `ENTER_WHILE_IT_WORKS` in `src/win32/chat.rs`. With the
 other value Enter keeps your words until the work is done and the press beside the arrow sends
