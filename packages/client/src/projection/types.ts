@@ -122,6 +122,7 @@ export type NoticeLevel = "info" | "error" | "progress";
 
 export interface NoticeEntry {
   readonly kind: "notice";
+  readonly emptyReply?: true;
   readonly level: NoticeLevel;
   readonly text: string;
   readonly entryId?: string;

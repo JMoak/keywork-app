@@ -152,8 +152,10 @@ The streaming discipline that makes it feel native:
   reader checks the affected prompt by entry ID, or by its place in history
   when joining a turn in progress. A queued turn can already be streaming.
   A confirmed failure stays with the accepted message and its pictures,
-  including after reopening. Only a completed assistant reply triggers a
-  reply notification.
+  including after reopening. Only a completed assistant message with text
+  triggers a reply notification. A turn with only thinking or blank text
+  gets an informational line in the transcript, including on replay.
+  Tool work, interruptions and failures keep their own representations.
   See [the native reader](../packages/desktop/native/README.md).
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.

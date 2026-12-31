@@ -483,6 +483,27 @@ describe("project", () => {
     ]);
   });
 
+  it("marks a silent completion through thinking and whitespace, without mislabelling tool work", () => {
+    const usage = { inputTokens: 3, outputTokens: 2 };
+    const thought = { type: "visible-thinking", text: "considering" } as const;
+    const space = { type: "text", text: "\n " } as const;
+    const message = { role: "assistant", parts: [thought, space] } as const;
+    const state = projectAll(emptyProjection, [
+      at("turn.started", { userText: "Which shape?" }),
+      at("turn.delta", { delta: thought }),
+      at("turn.delta", { delta: space }),
+      at("turn.completed", { message, usage }),
+      at("turn.started", { userText: "Show the note" }),
+      at("turn.delta", { delta: { type: "tool-call", call } }),
+      at("turn.delta", { delta: thought }),
+      at("turn.completed", { message, usage }),
+    ]);
+    expect(state.entries.filter((entry) => entry.kind === "notice")).toEqual([
+      { kind: "notice", level: "info", text: emptyReplyLine, emptyReply: true },
+    ]);
+    expect(state.entries.some((entry) => entry.kind === "assistant")).toBe(false);
+  });
+
   it("tracks queue, preset, mode, injections, diagnostics and errors", () => {
     const state = projectAll(emptyProjection, [
       at("queue.changed", { queued: [{ id: "q1", text: "later", behavior: "queue" }] }),

@@ -1,6 +1,6 @@
 // What the creatures do, whichever server they do it on, for the town to play: the open
 // conversation tells it for itself, and every other job through the stream of its server.
-import { toolSubject } from "@keywork-app/client";
+import { hasReplyText, toolSubject } from "@keywork-app/client";
 import type { BusEnvelope } from "@keywork-app/protocol";
 import { sleep } from "../src/main/local-workspaces.ts";
 import type { Tool } from "./doings.ts";
@@ -59,7 +59,8 @@ export function ear(hearing: Hearing) {
         steps.delete(event.sessionId);
         if (event.type === "turn.interrupted" || event.payload.message.role !== "assistant")
           return hearing.ended(key);
-        hearing.replied(key);
+        if (hasReplyText(event.payload.message)) hearing.replied(key);
+        else hearing.ended(key);
         if (plan && event.payload.usage?.billed === "plan") hearing.paid(key, plan);
     }
   };

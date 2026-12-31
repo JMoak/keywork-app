@@ -4,6 +4,7 @@ import {
   type EndingEntry,
   emptyProjection,
   endingLines,
+  hasReplyText,
   historyEnvelopes,
   PromptRefusal,
   project,
@@ -1087,7 +1088,7 @@ export function liveTalk(
         if (
           !signal.aborted &&
           event.type === "turn.completed" &&
-          event.payload.message.role === "assistant"
+          hasReplyText(event.payload.message)
         )
           emit(["replied", turn].join("\t"));
         void asks.refresh();
@@ -1443,6 +1444,8 @@ export function transcript(
     if (!entry) continue;
     if (entry.kind === "user") parts.push(spoken(entry, shown?.(entry)));
     else if (entry.kind === "assistant") parts.push({ role: "assistant", text: entry.text, ...by });
+    else if (entry.kind === "notice" && entry.emptyReply)
+      parts.push({ role: "status", text: "The model finished without a text reply." });
     else if (entry.kind === "tool") {
       const { callId } = entry.run;
       parts.push(deedOf(entry.run, durations?.get(callId), isOver, waits?.has(callId)));

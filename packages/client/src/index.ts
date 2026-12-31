@@ -138,7 +138,13 @@ export {
   lineageOfProjection,
   lineageState,
 } from "./projection/lineage.ts";
-export { detailLineLimit, endingLines, project, projectAll } from "./projection/project.ts";
+export {
+  detailLineLimit,
+  endingLines,
+  hasReplyText,
+  project,
+  projectAll,
+} from "./projection/project.ts";
 export {
   emptyReview,
   hunkDigest,

@@ -73,6 +73,43 @@ test("consecutive completed replies each announce once after reconciliation", as
   }
 });
 
+test("a model that finishes with thinking alone leaves a quiet status, even on reopening", async () => {
+  const { lab, history, outcomes, tell, say, shown } = await timeline();
+  try {
+    const question = "What shape is it?";
+    const message = { role: "assistant", parts: [{ type: "visible-thinking", text: "private" }] };
+    history.messages = [say("user", question)];
+    await tell("turn.started", { userText: question, entryId: "p0" });
+    history.messages.push(message);
+    await tell("turn.completed", { message });
+    const quiet = [
+      ["user", question],
+      ["status", "The model finished without a text reply."],
+    ];
+    expect(shown()).toEqual(quiet);
+    expect(lab.frames).not.toContain("replied\t2");
+    outcomes.push({ index: 0, entryId: "p0", outcome: "completed" });
+    await tell("session.tree", { reason: "leaf" });
+    expect(shown()).toEqual(quiet);
+    expect(lab.prompts).toHaveLength(0);
+
+    const answer = say("assistant", "Triangle");
+    history.messages.push(say("user", "Try again"));
+    await tell("turn.started", { userText: "Try again", entryId: "p1" });
+    history.messages.push(answer);
+    await tell("turn.completed", { message: answer });
+    const expected = [...quiet, ["user", "Try again"], ["assistant", "Triangle"]];
+    expect(shown()).toEqual(expected);
+    lab.talk.receive(`job-open 3 ${jobKey(history.id)}`);
+    await Bun.sleep(0);
+    expect(lastOf(lab.frames, "chat")).toStartWith("chat\t3\t1\t");
+    expect(shown()).toEqual(expected);
+    expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(1);
+  } finally {
+    lab.talk.dispose();
+  }
+});
+
 test("a stop saved after its event appears once, across a stream gap and the next reply", async () => {
   const { lab, history, say, outcomes, tell, shown } = await timeline();
   const warning = { error: { name: "Error", message: "Listener failed" } };
