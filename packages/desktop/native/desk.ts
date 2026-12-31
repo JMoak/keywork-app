@@ -14,7 +14,7 @@ import type { Contact } from "./town.ts";
 export interface Desk {
   /** What the town draws from. Its items are the feed as it stands now. */
   snapshot(): Snapshot;
-  people(refresh?: boolean): Promise<readonly Contact[]>;
+  people(): Promise<readonly Contact[]>;
   jobs(): readonly Job[];
   open(
     job: Job,

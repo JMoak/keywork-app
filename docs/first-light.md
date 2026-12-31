@@ -40,3 +40,21 @@ too. Trail and Stead images also appear under `artifacts/e2e/`.
 
 This checks the app’s Stead profile. Test the packaged Stead entry and live
 provider behavior separately. No model downloads or credentials are needed here.
+
+## Native Home and the first conversation
+
+On 2026-12-31 the reader began checking the roster when its event stream
+opens or reports a gap. Setup can save the first creature before the window
+starts hearing about changes. Home reads the names again, keeps a single read
+in flight, and checks once more if the list changed during that read. A
+matching list leaves the town on its current revision.
+
+Run `bun test ./welcome.test.ts ./town.test.ts` in
+`packages/desktop/native`. One case holds the stream until the creature is
+saved, misses a rename during a gap, then sends a first message without a
+manual reload. Another changes the list while the old answer is still on
+the way. These checks run in the existing CI job using an in-memory home.
+
+For a packaged Windows build, create a new creature with a clean profile.
+Its name should appear in Home without F5. Send a first message, reconnect
+and confirm that the same conversation is still selected.

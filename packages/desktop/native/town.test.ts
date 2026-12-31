@@ -6,6 +6,26 @@ import { sampleSnapshot } from "./sample.ts";
 import { lastOf, rowsOf, until } from "./testing.ts";
 import { contactBook, sampleResidents, shortNames, townFrame } from "./town.ts";
 
+test("a roster change during a read refreshes the names once for everyone waiting", async () => {
+  const slow = Promise.withResolvers<Response>();
+  let reads = 0;
+  const fern = { name: "Fern", slug: "fern", conversation: "at-home" };
+  const book = contactBook(
+    keyworkClientOver(async () =>
+      ++reads === 1 ? slow.promise : Response.json({ creatures: [fern] }),
+    ),
+  );
+  const first = book.read();
+  const changed = book.read(true);
+  const changedAgain = book.read(true);
+  slow.resolve(Response.json({ creatures: [] }));
+  await first;
+  for (const people of await Promise.all([changed, changedAgain, book.read()])) {
+    expect(people.map(({ name }) => name)).toEqual(["Fern"]);
+  }
+  expect(reads).toBe(2);
+});
+
 test("town uses live slugs and the newest visible state, and a creature without work is at home", async () => {
   const creatures = [
     { name: "Pip\t\n\u202e", slug: "pip", conversation: "pip-private", skin: "hippo" },
