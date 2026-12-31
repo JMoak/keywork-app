@@ -62,7 +62,9 @@ queues, so the app never starts a second one.
   each accepted prompt. A refusal leaves that prompt and the rest for another explicit
   attempt. If delivery is uncertain, the next **Alt+↑** puts that prompt in the draft
   for review. If a session disappears, the pane stays open for draft recovery.
-  Copy or clear each draft before recovering the next. Sending stays paused until
+  A fresh send that discovers the loss also stays here for review, without opening
+  a replacement session over the held queue. Copy or clear each draft before
+  recovering the next. Sending stays paused until
   the last one is out of the queue. Closing the pane or switching sessions drops
   the remaining prompts. Recovery neither resends them nor starts a session.
 - The app bundles the same single-file `keywork` binary every release ships (Bun-compiled,

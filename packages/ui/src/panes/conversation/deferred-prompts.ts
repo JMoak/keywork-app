@@ -1,19 +1,21 @@
 import { ServerRefusal } from "@keywork-app/client";
-import type { QueuedPrompt } from "@keywork-app/protocol";
+import type { PromptBehavior, QueuedPrompt } from "@keywork-app/protocol";
 import { createSignal, onCleanup } from "solid-js";
 import { broughtBackNotice, type QueueDraft, setAsideNotice } from "../../composer/queue-editor.ts";
 import type { SessionStore } from "../../shell/session-store.ts";
 
 export function createSetAside(
   sessionId: string | undefined,
-  store: Pick<SessionStore, "prompt" | "gone">,
+  store: Pick<SessionStore, "prompt" | "sendNow" | "gone">,
   paused: () => boolean,
   say: (...lines: string[]) => void,
+  returnDraft: (text: string) => void,
 ) {
   const [waiting, setWaiting] = createSignal<readonly QueuedPrompt[]>([]);
   const [review, setReview] = createSignal<"uncertain" | "missing">();
   const status = () => (sessionId !== undefined && store.gone(sessionId) ? "missing" : review());
   const retire = () => setWaiting((items) => items.slice(1));
+  const [receiving, setReceiving] = createSignal(0);
   let active = true;
   let restoring = false;
   onCleanup(() => {
@@ -35,6 +37,27 @@ export function createSetAside(
     say(...lines);
   };
 
+  const keep = (prompts: readonly QueuedPrompt[]) => {
+    if (!active || prompts.length === 0) return;
+    if (waiting().length === 0) setReview(undefined);
+    setWaiting((items) => [...items, ...prompts]);
+    if (!restoring) report();
+  };
+  const missing = () => {
+    setReview("missing");
+    report();
+  };
+  const sendHere = async (id: string, text: string, behavior: PromptBehavior) => {
+    const outcome =
+      behavior === "now" ? await store.sendNow(id, text) : await store.prompt(id, text, behavior);
+    if (!active) return;
+    if (outcome === "missing") {
+      returnDraft(text);
+      return missing();
+    }
+    if (typeof outcome !== "string") keep(outcome);
+  };
+
   const restore = async (id: string): Promise<void> => {
     const batch = waiting();
     restoring = true;
@@ -45,10 +68,7 @@ export function createSetAside(
         if (paused()) return say(pausedNotice);
         const outcome = await store.prompt(id, prompt.text, "queue");
         if (!active) return;
-        if (outcome === "missing") {
-          setReview("missing");
-          return report();
-        }
+        if (outcome === "missing") return missing();
         retire();
       }
       report(broughtBackNotice(batch.length));
@@ -65,12 +85,21 @@ export function createSetAside(
   };
 
   return {
-    protects: (drafting: boolean) => waiting().length > 0 || (drafting && status() === "missing"),
+    protects: (drafting: boolean) =>
+      receiving() > 0 || waiting().length > 0 || (drafting && status() === "missing"),
+    async receive(send: () => Promise<void>) {
+      setReceiving((count) => count + 1);
+      try {
+        await send();
+      } finally {
+        setReceiving((count) => count - 1);
+      }
+    },
     hold: () => (waiting().length > 0 && status() === "missing" ? recoveryNotice : undefined),
-    keep(prompts: readonly QueuedPrompt[]) {
-      if (!active || prompts.length === 0) return;
-      setWaiting((items) => [...items, ...prompts]);
-      if (!restoring) report();
+    keep,
+    sendIfWaiting(text: string, behavior: PromptBehavior) {
+      if (!active || sessionId === undefined || waiting().length === 0) return;
+      return sendHere(sessionId, text, behavior);
     },
     bringBack(draft: QueueDraft): boolean {
       const next = waiting()[0];

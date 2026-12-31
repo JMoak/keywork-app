@@ -450,6 +450,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     };
   const send = (behavior: SendBehavior) =>
     delivering(async (text) => {
+      const sending = held().sendIfWaiting(text, behavior);
+      if (sending) return sending;
       const id = props.spec.sessionId;
       if (id === undefined) return props.shell.sessions.startSession(props.id, text);
       const outcome = await props.shell.store.prompt(id, text, behavior);
@@ -463,9 +465,15 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     composerHold(props.shell.server?.()) ??
     (props.shell.store.childOf(sessionId())?.state === "running" ? childAtWorkNotice : undefined);
   const paused = () => hold() !== undefined || talk.ended();
-  const held = createMemo(() => createSetAside(sessionId(), props.shell.store, paused, say));
+  const held = createMemo(() =>
+    createSetAside(sessionId(), props.shell.store, paused, say, (text) => {
+      if (!composerInput?.value) setReturned({ text });
+    }),
+  );
   const sendNow = delivering(async (text) => {
     const batch = held();
+    const sending = batch.sendIfWaiting(text, "now");
+    if (sending) return sending;
     const id = props.spec.sessionId;
     if (id === undefined) return props.shell.sessions.startSession(props.id, text);
     const aside = await props.shell.store.sendNow(id, text);
@@ -601,7 +609,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
           hold={hold()}
           onSteer={(text) => void send("steer")(text)}
           onQueue={(text) => void send("queue")(text)}
-          onNow={(text) => void sendNow(text)}
+          onNow={(text) => void held().receive(() => sendNow(text))}
           onInterrupt={interrupt}
           queueKeys={queueKeys}
           commands={props.shell.commands}

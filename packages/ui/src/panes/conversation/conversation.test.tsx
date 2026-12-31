@@ -631,6 +631,45 @@ describe("prompts set aside by ctrl+enter", () => {
     expect(sent.verbs).toEqual(['rebind conversation-1 {"kind":"conversation"}']);
   });
 
+  it.each(["queue", "now"] as const)(
+    "keeps the current draft and earlier batch when %s discovers the session is gone",
+    async (behavior) => {
+      const { setAside, restore, prompt, input, type, sent, shell } = queuePane();
+      await setAside("earlier");
+      prompt.mockResolvedValueOnce("missing");
+      shell.store.sendNow = async () => "missing";
+      type("current");
+      fireEvent.keyDown(input, { key: "Enter", ctrlKey: behavior === "now" });
+      await settle();
+      expect(input.value).toBe("current");
+      expect(sent.verbs).toEqual([]);
+      type("");
+      restore();
+      expect(input.value).toBe("earlier");
+      expect(prompt).toHaveBeenCalledTimes(behavior === "now" ? 0 : 1);
+    },
+  );
+
+  it("keeps the batch that arrives after its session disappears", async () => {
+    const [gone, setGone] = createSignal(false);
+    const { shell, restore, prompt, input, type, sent } = queuePane({
+      get gone() {
+        return gone();
+      },
+    });
+    shell.store.sendNow = async () => {
+      setGone(true);
+      return [{ id: "old", text: "held", behavior: "queue" }];
+    };
+    type("urgent");
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await settle();
+    restore();
+    expect(input.value).toBe("held");
+    expect(prompt).not.toHaveBeenCalled();
+    expect(sent.verbs).toEqual([]);
+  });
+
   it("holds the rest across a server loss until another explicit restore", async () => {
     const { shell, setAside, restore, prompt } = queuePane();
     await setAside("first", "second");
