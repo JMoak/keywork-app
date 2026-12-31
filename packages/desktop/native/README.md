@@ -272,7 +272,22 @@ Your own messages stand in a quiet box that hugs the words, as you wrote them.
 
 Work that ended before it was done says so in plain words where it ended: “Stopped before it
 was done.”, “Stopped before it was done: Stead's engine went away.”, “It could not finish
-this.”, or the reason the engine recorded for a failure.
+this.”, or the reason the engine recorded for a failure. A stop or error can arrive before the
+engine saves the outcome. On `session.state` the reader checks the prompt that was running
+when the stop or error arrived. Its entry ID still identifies it when a queued message has
+already started a new turn. A listener error while work continues leaves the running line in
+place.
+
+When opening a conversation or recovering a stream gap, the reader checks again on
+`session.state` if the last prompt has no saved outcome. A saved turn stays closed when
+its events arrive late. The engine can count a reply's first words in the event stream
+before it stores them in history. The reader keeps those words through a label change
+or a fork and still follows a change of branch.
+
+A message the engine accepted keeps its pictures beside the words even if the model refuses it.
+The reader never resends it on its own. If a model finishes a question with only thinking
+or blank text, the conversation says “The model finished without a text reply.” No reply
+alert sounds. A step the model took without saying anything still stands as a step.
 
 A press on a step opens the Log at that step with its output under it; a folded line such as
 “Read 6 files” opens at its first step. In a narrow window that is the Log's own tab. The

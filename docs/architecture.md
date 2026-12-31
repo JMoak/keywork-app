@@ -154,6 +154,17 @@ The streaming discipline that makes it feel native:
   that received it. The terminal mirror uses the transcript status for settled
   calls, including a stopped command or a nonzero shell exit. A stored skip
   explanation remains available in transcript detail.
+- The native reader checks the saved outcome after a stop or error. The
+  event can arrive before that outcome is written, and a listener can also
+  raise an error while the turn is still running. On `session.state` the
+  reader checks the affected prompt by entry ID, or by its place in history
+  when joining a turn in progress. A queued turn can already be streaming.
+  A confirmed failure stays with the accepted message and its pictures,
+  including after reopening. Only a completed assistant message with text
+  triggers a reply notification. A turn with only thinking or blank text
+  gets an informational line in the transcript, including on replay.
+  Tool work, interruptions and failures keep their own representations.
+  See [the native reader](../packages/desktop/native/README.md).
 - The projection's output lives in a Solid store; components read paths from it. There is
   no second state library.
 

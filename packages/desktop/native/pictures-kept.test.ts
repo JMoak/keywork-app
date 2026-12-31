@@ -411,6 +411,61 @@ test("a picture that cannot be fetched leaves its message readable, and is tried
   }
 });
 
+test("a provider failure appears on the accepted message when the engine records it", async () => {
+  const { server, put, open } = await garden();
+  server.saysMore = true;
+  const job = server.sessions.get("times");
+  if (!job) throw new Error("Missing garden job");
+  const { window } = await open();
+  const announceState = () =>
+    server.event("times", "session.state", {
+      title: job.title,
+      leafId: "p0",
+      thinking: false,
+      undoable: true,
+      redoable: false,
+    });
+  const lines = () => chatOf(window.last("chat"));
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    await window.say(`talk-send 1 1 ${hex("What colour?")} ${hex(put("one.png"))}`);
+    expect(await heard(window.lines, "sent\t1\t1\t")).toBe("sent\t1\t1\t1\t");
+    server.event("times", "engine.error", { error: { name: "Error", message: "Request failed" } });
+    announceState();
+    await window.settle();
+    expect(lines().at(-1)?.role).toBe("doing");
+
+    server.event("times", "session.tree", {});
+    await window.settle();
+    expect(lines().at(-1)?.role).toBe("doing");
+
+    job.working = false;
+    job.outcomes.push({
+      index: 0,
+      entryId: "p0",
+      outcome: "failed",
+      error: "One picture at a time.",
+    });
+    announceState();
+    await eventually(() => expect(lines().at(-1)?.role).toBe("failure"));
+    expect(lines().map(({ role, text, pictures }) => [role, text, pictures.length])).toEqual([
+      ["user", "What colour?", 1],
+      ["failure", "One picture at a time.", 0],
+    ]);
+    expect(window.lines).not.toContain("replied\t1");
+
+    server.begins("times", "Can we continue?");
+    server.event("times", "engine.error", { error: { name: "Error", message: "Listener failed" } });
+    announceState();
+    await eventually(() => expect(lines().at(-1)?.role).toBe("doing"));
+    server.replies("times", "Yes.");
+    await heard(window.lines, "replied\t1");
+    expect(lines().map(({ role }) => role)).toEqual(["user", "failure", "user", "assistant"]);
+  } finally {
+    window.dispose();
+  }
+});
+
 test("his words on their way point at the drafts, then at the kept files, and no picture is ever without a file", async () => {
   const { server, keptFolder, put, open } = await garden();
   const { window, his } = await open();

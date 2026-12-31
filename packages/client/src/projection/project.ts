@@ -173,7 +173,7 @@ function absorb(state: SessionProjection, envelope: BusEnvelope): SessionProject
   }
 }
 
-export const emptyReplyLine = "· the model returned nothing";
+export const emptyReplyLine = "· the model finished without a text reply";
 
 function startTurn(
   state: SessionProjection,
@@ -322,13 +322,36 @@ function isUserEntry(entry: TranscriptEntry): entry is UserEntry {
   return entry.kind === "user";
 }
 
-function noteEmptyReply(state: SessionProjection, message: Message): SessionProjection {
-  const said = message.parts.some(
-    (part) => (part.type === "text" && part.text.trim() !== "") || part.type === "tool-call",
+export function hasReplyText(message: Message): boolean {
+  return (
+    message.role === "assistant" &&
+    message.parts.some((part) => part.type === "text" && part.text.trim() !== "")
   );
-  return said || state.entries.at(-1)?.kind !== "user"
-    ? state
-    : notice(state, "info", emptyReplyLine);
+}
+
+function noteEmptyReply(state: SessionProjection, message: Message): SessionProjection {
+  if (
+    message.role !== "assistant" ||
+    hasReplyText(message) ||
+    message.parts.some((part) => part.type === "tool-call")
+  )
+    return state;
+  const last = state.entries.at(-1);
+  if (last?.kind === "assistant" && !last.text.trim())
+    state = { ...state, entries: state.entries.slice(0, -1), streaming: undefined };
+  const prompt = state.entries.findLast(
+    (entry) => entry.kind !== "thinking" && (entry.kind !== "notice" || entry.emptyReply),
+  );
+  if (prompt?.kind !== "user" || writtenByTheEngine(prompt.origin)) return state;
+  const mark = prompt.entryId === undefined ? undefined : state.outcomes[prompt.entryId];
+  if (mark && mark.outcome !== "completed") return state;
+  return {
+    ...state,
+    entries: [
+      ...state.entries,
+      { kind: "notice", level: "info", text: emptyReplyLine, emptyReply: true },
+    ],
+  };
 }
 
 function settleFlush(state: SessionProjection): SessionProjection {
