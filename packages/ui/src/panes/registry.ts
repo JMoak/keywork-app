@@ -158,7 +158,7 @@ export interface NeedsYouSeams {
 export interface SessionIntents {
   openSession(sessionId: string): void;
   newSession(): Promise<void>;
-  startSession(paneId: PaneId, text: string): Promise<void>;
+  startSession(paneId: PaneId, text: string, accept?: (id: string) => boolean): Promise<void>;
 }
 
 export interface ShellSeams {

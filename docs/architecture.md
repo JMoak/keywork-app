@@ -83,22 +83,20 @@ queues, so the app never starts a second one.
   launch, no CORS.
 - The app never reads or writes `~/.keywork` directly. Sessions, config, memory, and
   credentials are keywork's; the app sees them through routes.
-- Onboarding offers Local, Flagship AI direct (OpenAI or Anthropic), and OpenRouter through
-  one shared setup card. A discovered local model is highlighted without changing the
-  user's choice or moving keyboard focus. Keywork can open its managed home for setup
-  before a project is open; Stead lets the keeper meet a creature and explore first.
-  Connection entry stays in the existing PTY running
-  `keywork connect --group <route> --first-model`; renderer components add no credential
-  fields or storage. The terminal transport still carries its input.
-- After successful setup, the client calls authenticated `POST /models/refresh` (contract
-  1.31) and uses the returned model for the requested activity. Creature conversation
-  reads `conversation`, whose `chat` mode permits smaller models with tools disabled by
-  the engine. Project setup continues to require `inherits.strong`. It keeps recovery visible if refresh is
-  unsupported or fails. Setup never grants project trust, restarts the shared engine,
-  or changes a running conversation. A chosen model is presented as ready to try; only
-  the normal conversation supplies evidence of a real response. The keeper explicitly
-  continues into the project or creature conversation. Advanced creature controls remain
-  available separately from the first meeting.
+- Keywork can open its managed home for setup before a project opens. Stead lets the
+  keeper meet a creature and explore first. The shared card uses Keywork’s connection
+  flow when `/doc` advertises both `POST /models/connections` and `PUT /models/starting`
+  (contract 1.46). The engine verifies connections and stores credentials. On older
+  hosts the card can check an address without a key. Where a terminal is available,
+  setup can run `keywork connect --group <route> --first-model`.
+- Project setup requires `inherits.strong`. A creature can start a conversation on
+  `conversation` in `chat` mode with tools disabled by the engine. Older hosts can omit
+  `conversation`, in which case the app reads `inherits.strong`. The card reloads saved
+  connections through `POST /models/refresh` and leaves recovery available on failure.
+- [Model recovery in an open conversation](design/conversation-models.md) names the
+  affected session and uses `POST /sessions/{id}/model`. A model change leaves the
+  draft in the composer. The keeper decides when to send. Setup never grants project
+  trust or restarts the shared engine.
 
 ### AD3. The shell: Electron, with a thin main process
 

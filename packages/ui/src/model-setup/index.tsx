@@ -12,6 +12,7 @@ import {
 import { tabStopsIn } from "../chrome/tab-trap.ts";
 import type { HostPort } from "../host/port.ts";
 import { hostFetch } from "../host/transport.ts";
+import type { OpenConversation } from "../onboarding/controller.ts";
 import { servedOperations } from "../panes/mills/port.ts";
 import type { PtyEvent } from "../panes/terminal/session.ts";
 import { ConnectionFields } from "./connection.tsx";
@@ -38,6 +39,7 @@ export interface ModelSetupProps {
   readonly scope?: ModelSetupScope;
   readonly inAppOnly?: boolean;
   readonly current?: SelectedModel | undefined;
+  readonly conversation?: OpenConversation | undefined;
   readonly exploreLabel?: string;
   onContinue(selected: SelectedModel): Promise<void> | void;
   onExplore(): void;
@@ -79,7 +81,8 @@ export function ModelSetup(props: ModelSetupProps) {
 
   const currentInventory = () => updated() ?? inventory();
   const explicit = () => (usingUpdatedDefault() ? undefined : props.current);
-  const selected = () => selectedForSetup(currentInventory(), explicit());
+  const selected = () =>
+    props.conversation ? undefined : selectedForSetup(currentInventory(), explicit());
   const unconfirmed = () => (selected() === undefined ? explicit() : undefined);
   const alternative = () => {
     const freshDefault = updated()?.selected;
@@ -88,8 +91,18 @@ export function ModelSetup(props: ModelSetupProps) {
       : undefined;
   };
   const busy = () => refreshing() || continuing() || checkingProject() || writing();
+  const canChoose = () => props.scope === "conversation" && !refreshFailed();
+  const conversationStatus = () => {
+    if (!props.conversation) return;
+    if (continuing()) return "changing the model…";
+    if (refreshing() || inventory.loading) return "checking saved connections…";
+    if (refreshFailed()) return "couldn’t reload connections. try again.";
+    if (!currentInventory()) return "couldn’t read saved connections. try reloading.";
+  };
   const selectionProblem = () =>
-    selected() === undefined ? currentInventory()?.selectionProblem : undefined;
+    !props.conversation && selected() === undefined
+      ? currentInventory()?.selectionProblem
+      : undefined;
 
   const showStartingModel = async (reference: string): Promise<void> => {
     const saved = `new conversations start on ${reference}`;
@@ -186,7 +199,7 @@ export function ModelSetup(props: ModelSetupProps) {
         refresh: true,
       });
       if (disposed) return;
-      if (isServedRefusal(probe) || probe.status !== "recognized") {
+      if (isServedRefusal(probe) || probe.status === "unreachable") {
         setNotice(projectCheckFailed);
         return;
       }
@@ -206,12 +219,17 @@ export function ModelSetup(props: ModelSetupProps) {
     }
   };
 
-  const use = async (model: SelectedModel): Promise<void> => {
+  const use = async (model: SelectedModel): Promise<string | undefined> => {
     setContinuing(true);
     setNotice(undefined);
     try {
+      if (props.conversation) {
+        const problem = await props.conversation.change(`${model.provider}/${model.model}`);
+        if (problem || disposed) return problem;
+      }
       await props.onContinue(model);
     } catch {
+      if (props.conversation) return "couldn’t use this model. try again or choose another.";
       if (!disposed)
         setNotice(
           props.inAppOnly
@@ -226,7 +244,10 @@ export function ModelSetup(props: ModelSetupProps) {
   return (
     <section class="kw-model-setup" aria-labelledby={title} data-native-activation>
       <div class="kw-model-heading">
-        <span class="kw-model-kicker">Model setup</span>
+        <span class="kw-model-kicker">
+          {props.conversation ? "Conversation model" : "Model setup"}
+          <Show when={props.conversation?.owner}>{(owner) => <> · {owner()}</>}</Show>
+        </span>
         <h2 id={title} tabIndex={-1} ref={heading} onKeyDown={tabOnFromHeading}>
           {props.heading}
         </h2>
@@ -236,6 +257,26 @@ export function ModelSetup(props: ModelSetupProps) {
         keyed
         fallback={
           <>
+            <Show when={props.conversation}>
+              {(target) => (
+                <div class="kw-model-scope">
+                  <Show when={target().current}>
+                    {(current) => (
+                      <p>
+                        Current choice ·{" "}
+                        <strong>
+                          {current().provider}/{current().model}
+                        </strong>
+                      </p>
+                    )}
+                  </Show>
+                  <p>
+                    Only this conversation changes. Your draft stays here. When you send, the
+                    provider may receive earlier messages and tool results.
+                  </p>
+                </div>
+              )}
+            </Show>
             <Show when={unconfirmed()}>
               {(saved) => (
                 <div class="kw-model-selection">
@@ -294,7 +335,7 @@ export function ModelSetup(props: ModelSetupProps) {
                 </div>
               )}
             </Show>
-            <Show when={currentInventory()?.projectCheck}>
+            <Show when={!props.conversation && currentInventory()?.projectCheck}>
               {(target) => (
                 <div class="kw-model-selection">
                   <p>
@@ -317,9 +358,12 @@ export function ModelSetup(props: ModelSetupProps) {
               canSave={canSave()}
               terminalRoutes={terminalRoutes()}
               inventory={currentInventory()}
+              conversation={props.conversation}
+              status={conversationStatus()}
               busy={busy()}
-              canChoose={props.scope === "conversation" && !refreshFailed()}
-              onUse={(model) => void use(model)}
+              canChoose={canChoose()}
+              onUse={use}
+              onReturn={props.onExplore}
               onRefresh={() => void refresh()}
               onWriting={(active) => {
                 if (active) setNotice(undefined);
@@ -372,7 +416,7 @@ export function ModelSetup(props: ModelSetupProps) {
                 )}
               </For>
             </div>
-            <Show when={notice()}>
+            <Show when={!props.conversation && notice()}>
               {(line) => (
                 <p class="kw-model-notice" role="status">
                   {line()}
@@ -388,50 +432,52 @@ export function ModelSetup(props: ModelSetupProps) {
                 </p>
               )}
             </Show>
-            <div class="kw-model-actions">
-              <button
-                type="button"
-                class="kw-model-link"
-                disabled={busy() && !writing()}
-                onClick={() => props.onExplore()}
-              >
-                {props.exploreLabel ?? "Explore first"}
-              </button>
-              <Show when={refreshFailed() || terminalReceipt() !== undefined}>
+            <Show when={!props.conversation}>
+              <div class="kw-model-actions">
                 <button
                   type="button"
                   class="kw-model-link"
-                  disabled={busy()}
-                  onClick={() => void refresh()}
+                  disabled={busy() && !writing()}
+                  onClick={() => props.onExplore()}
                 >
-                  Check selection again
+                  {props.exploreLabel ?? "Explore first"}
                 </button>
-              </Show>
-              <Show when={retry() && notice() && !busy() && !refreshFailed()}>
-                <button
-                  type="button"
-                  class="kw-model-link"
-                  onClick={() => {
-                    const group = retry();
-                    if (group !== undefined) start(group);
-                  }}
+                <Show when={refreshFailed() || terminalReceipt() !== undefined}>
+                  <button
+                    type="button"
+                    class="kw-model-link"
+                    disabled={busy()}
+                    onClick={() => void refresh()}
+                  >
+                    Check selection again
+                  </button>
+                </Show>
+                <Show when={retry() && notice() && !busy() && !refreshFailed()}>
+                  <button
+                    type="button"
+                    class="kw-model-link"
+                    onClick={() => {
+                      const group = retry();
+                      if (group !== undefined) start(group);
+                    }}
+                  >
+                    Try setup again
+                  </button>
+                </Show>
+                <Show
+                  when={
+                    inventory.state === "ready" &&
+                    inventory() === undefined &&
+                    updated() === undefined &&
+                    !busy()
+                  }
                 >
-                  Try setup again
-                </button>
-              </Show>
-              <Show
-                when={
-                  inventory.state === "ready" &&
-                  inventory() === undefined &&
-                  updated() === undefined &&
-                  !busy()
-                }
-              >
-                <button type="button" class="kw-model-link" onClick={() => void refetch()}>
-                  Check models again
-                </button>
-              </Show>
-            </div>
+                  <button type="button" class="kw-model-link" onClick={() => void refetch()}>
+                    Check models again
+                  </button>
+                </Show>
+              </div>
+            </Show>
           </>
         }
       >

@@ -1,5 +1,13 @@
 import { createSignal } from "solid-js";
+import type { SelectedModel } from "../model-setup/inventory.ts";
 import type { Onboarding, Verb } from "./onboarding.ts";
+
+export interface OpenConversation {
+  readonly title: string;
+  readonly owner?: string | undefined;
+  readonly current: SelectedModel | undefined;
+  change(reference: string): Promise<string | undefined>;
+}
 
 export function createOnboardingController() {
   const [requested, setRequested] = createSignal(false);
@@ -8,11 +16,15 @@ export function createOnboardingController() {
   const [connection, setConnection] = createSignal<{
     workspace: string;
     use?: ((reference: string) => Promise<void>) | undefined;
+    conversation?: OpenConversation | undefined;
   }>();
   return {
     connection,
     connect: (workspace: string, use?: (reference: string) => Promise<void>): void => {
       setConnection({ workspace, use });
+    },
+    conversationModel: (workspace: string, conversation: OpenConversation): void => {
+      setConnection({ workspace, conversation });
     },
     closeConnection: (): void => {
       setConnection(undefined);

@@ -5,9 +5,8 @@ import {
   type ModelConnectionReport,
   type ModelConnectionRequest,
   type ModelConnectionTarget,
-  type ModelsReport,
 } from "@keywork-app/protocol";
-import { createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
+import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { needsHttpConsent, safeEndpoint } from "./inventory.ts";
 
 interface Target {
@@ -30,10 +29,11 @@ export const connectionTargets: readonly Target[] = [
 interface SaveProps {
   readonly client: Pick<RanchClient, "connectModel" | "chooseStartingModel">;
   readonly target: Target;
+  readonly initialAddress?: string | undefined;
   readonly busy: boolean;
   onProviderError(line: string | undefined): void;
   onWriting(active: boolean): void;
-  onConnected(report: ModelsReport): void;
+  onConnected(report: ModelConnectionReport): void;
   onStarting(reference: string): Promise<void>;
   onUnavailable(): void;
 }
@@ -59,6 +59,9 @@ export function SaveConnection(props: SaveProps) {
   let consent: HTMLInputElement | undefined;
   let key!: HTMLInputElement;
   let disposed = false;
+  onMount(() => {
+    if (props.initialAddress) name?.focus();
+  });
   onCleanup(() => {
     disposed = true;
     key.value = "";
@@ -119,8 +122,8 @@ export function SaveConnection(props: SaveProps) {
         return fail(problemOf(result, address !== undefined, suppliedKey));
       }
       const { choices, cannotTalk, starting } = result;
-      setSaved({ choices, cannotTalk, starting });
-      props.onConnected(result.models);
+      props.onConnected(result);
+      if (!disposed) setSaved({ choices, cannotTalk, starting });
     } catch {
       if (!disposed) fail(unconfirmed);
     } finally {
@@ -170,7 +173,7 @@ export function SaveConnection(props: SaveProps) {
               <input
                 type="url"
                 ref={address}
-                value={props.target.address}
+                value={props.initialAddress ?? props.target.address}
                 placeholder="http://localhost:1234/v1"
                 autocomplete="off"
                 spellcheck={false}

@@ -49,6 +49,11 @@ export interface PickOption {
   readonly note?: string | undefined;
 }
 
+export interface PendingAsk {
+  readonly ask: ControlAsk;
+  readonly answer: (reply: string | boolean) => Promise<void>;
+}
+
 export interface ControlRowProps {
   ask: ControlAsk | undefined;
   lines: readonly string[];
