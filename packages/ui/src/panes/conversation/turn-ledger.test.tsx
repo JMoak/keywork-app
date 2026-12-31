@@ -140,6 +140,7 @@ function messagesIn(phase: Phase): Message[] {
 async function mounted(options: ServerOptions = {}) {
   const server = scriptedServer(options);
   const store = createRoot(() => createSessionStore(server.client, server.feed));
+  const [session, show] = createSignal("s1");
   const opened: string[] = [];
   const shell = {
     store,
@@ -159,7 +160,7 @@ async function mounted(options: ServerOptions = {}) {
   render(() => (
     <conversationPane.component
       id="conversation-1"
-      spec={{ kind: "conversation", sessionId: "s1" }}
+      spec={{ kind: "conversation", sessionId: session() }}
       focused
       shell={shell}
       onAction={(handler) => {
@@ -177,6 +178,7 @@ async function mounted(options: ServerOptions = {}) {
     server,
     shell,
     opened,
+    show,
     act: (action: string) => handle(action),
   };
 }
@@ -209,6 +211,34 @@ describe("undo and redo from the composer", () => {
     ],
     others: [{ sessionId: "s2", title: "revise", paths: ["brief.md"] }],
   } as const;
+
+  it("keeps words typed while an approved undo is still applying", async () => {
+    const { act, server } = await mounted({ preview });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const undo = server.client.undo;
+    server.client.undo = async (id) => {
+      const answer = await undo(id);
+      await pending;
+      return answer;
+    };
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
+    await waitFor(() => expect(server.sent).toEqual(["undo s1"]));
+    const input = document.querySelector(".kw-composer-input") as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: "a newer draft" } });
+    finish();
+    await waitFor(() => expect(said()[0]).toContain("undone"));
+    expect(input.value).toBe("a newer draft");
+    expect(said()[0]).toContain("↑");
+    fireEvent.input(input, { target: { value: "" } });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input.value).toBe("one more turn");
+    expect(server.sent).toEqual(["undo s1"]);
+  });
 
   it("names only files at risk, keeps them on Escape and sends one undo on approval", async () => {
     const { act, server } = await mounted({ preview });
@@ -275,6 +305,17 @@ describe("undo and redo from the composer", () => {
     act("conversation.undo");
     await waitFor(() => expect(confirmLine()?.textContent).toContain("workspace"));
     fireEvent.keyDown(confirmLine() as HTMLElement, { key: "n" });
+    expect(server.sent).toEqual([]);
+  });
+
+  it("dismisses the file review when another session takes the pane", async () => {
+    const { act, show, server } = await mounted({ preview });
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()?.textContent).toContain("brief.md"));
+    show("s2");
+    expect(confirmLine()).toBeNull();
+    show("s1");
+    expect(confirmLine()).toBeNull();
     expect(server.sent).toEqual([]);
   });
 

@@ -19,6 +19,7 @@ export function conversationHistory(
   sessionId: () => string | undefined,
   say: (text: string) => void,
   ask: (pending: LedgerConfirm) => void,
+  holdIfWriting?: (text: string) => boolean,
 ) {
   let active = true;
   let reading = false;
@@ -57,10 +58,18 @@ export function conversationHistory(
           },
         });
       }
-      const answer = await shell.store.controls[command](id);
+      let held = false;
+      const hold = (text: string) => {
+        held = active && sessionId() === id && holdIfWriting?.(text) === true;
+        return held;
+      };
+      const answer =
+        command === "undo"
+          ? await shell.store.controls.undo(id, hold)
+          : await shell.store.controls.redo(id);
       if (!here()) return;
       if (!isSettled(answer)) return say(refusalNotice(answer));
-      say("prompt" in answer ? undoneNotice(answer) : redoneNotice);
+      say("prompt" in answer ? undoneNotice(answer, held) : redoneNotice);
     } catch {
       if (here()) say(`${command} could not be confirmed · check the conversation and files`);
     } finally {
