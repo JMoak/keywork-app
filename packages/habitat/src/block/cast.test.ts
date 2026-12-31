@@ -17,6 +17,17 @@ const views = [0, 1, 2, 3].flatMap((quarter) => [
 ]);
 
 describe("the creatures of the town, from every side and every corner", () => {
+  it("counts all opaque texels when several land on the same cell at a corner", () => {
+    const { world } = blockScene(sketchTown(1, noon), {
+      kit: firstKit,
+      appearance: "day",
+      now: noon,
+      partnerships: sketchPartnerships(1),
+    });
+    const positions = standingFor(world, restCamera(0, levelEye, true), 1.75);
+    expect(positions.get("c00")).toEqual({ x: -30, z: 10 });
+  });
+
   it("makes room at the porch in residence order without taking a resident away from its door", () => {
     const state = sketchTown(5);
     const order = ["c03", "c02", "c00", "c01", "c04"];

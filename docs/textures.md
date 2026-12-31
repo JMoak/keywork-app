@@ -67,6 +67,20 @@ the busiest frame may take at most `reducerStepsPerFrame` reducer steps. The con
 first paint over every fixture builds at most `firstPaintElements` DOM elements. Work is
 counted, so the numbers hold on any CI runner.
 
+## Checking creature placement
+
+A placement search tries many positions for the same sprite at one scale. It
+projects the opaque texels once per sprite during that search. The weight of
+each projected cell counts all its opaque texels, so a small scale preserves
+the original visibility score. Each candidate still checks the scene cover and
+the positions already taken. The samples expire with the search.
+
+Run `bun run test packages/habitat/src/block` to check placement, rasterization
+and the sky. The corner view at 175% distinguishes texel weights from a simple
+count of occupied cells. The sky test checks each pixel of every dithered
+rectangle and reports the first incorrect coordinate. The pixel test retains
+all kits, population sizes, zooms, views, and camera turns.
+
 ## T9: a screen you can read as it happens
 
 The screen check captures the primary display. Use a private desktop showing only

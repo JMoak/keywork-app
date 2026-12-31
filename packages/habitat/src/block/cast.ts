@@ -80,6 +80,7 @@ export function standingSpots(world: BlockWorld, rest: Camera, step = 1 / figure
     point: projectorOf(world, rest, view),
     cover: new Int32Array(view.width * view.height).fill(-1),
     taken: new Uint8Array(view.width * view.height),
+    samples: new Map(),
   };
   stage.units.forEach((unit, index) => {
     for (const quad of unit.quads)
@@ -102,7 +103,7 @@ export function standingSpots(world: BlockWorld, rest: Camera, step = 1 / figure
         : seatPoint(member.seat, axes),
     );
     spots.set(member.slug, spot);
-    eachTexel(stage, member, spot, (at) => {
+    eachSample(stage, member, spot, (at) => {
       stage.taken[at] = 1;
     });
   }
@@ -125,6 +126,7 @@ export function shownShare(
     point: projectorOf(world, rest, view),
     cover: new Int32Array(view.width * view.height).fill(-1),
     taken: new Uint8Array(0),
+    samples: new Map(),
   });
   const everything = layer();
   const alone = layer();
@@ -320,6 +322,7 @@ interface Stage {
   readonly point: Projector;
   readonly cover: Int32Array;
   readonly taken: Uint8Array;
+  readonly samples: Map<Sprite, readonly Sample[]>;
 }
 
 interface Ring {
@@ -534,9 +537,9 @@ function shownAt(stage: Stage, member: CastMember, spot: Point): number {
   const rank = rankOf(stage, spot);
   let all = 0;
   let shown = 0;
-  eachTexel(stage, member, spot, (at) => {
-    all += 1;
-    if (at >= 0 && (stage.cover[at] ?? -1) < rank && stage.taken[at] === 0) shown += 1;
+  eachSample(stage, member, spot, (at, weight) => {
+    all += weight;
+    if (at >= 0 && (stage.cover[at] ?? -1) < rank && stage.taken[at] === 0) shown += weight;
   });
   return all === 0 ? 0 : shown / all;
 }
@@ -555,11 +558,17 @@ function rankOf(stage: Stage, spot: Point): number {
   return after;
 }
 
-function eachTexel(
+interface Sample {
+  readonly dx: number;
+  readonly dy: number;
+  weight: number;
+}
+
+function eachSample(
   stage: Stage,
   member: CastMember,
   spot: Point,
-  visit: (at: number) => void,
+  visit: (at: number, weight: number) => void,
 ): void {
   const body = bodyOf(member, stage.axes, spot);
   if (body === undefined) return;
@@ -567,14 +576,39 @@ function eachTexel(
   const left = Math.round(x);
   const top = Math.round(y);
   const { width, height } = stage.view;
-  for (let v = 0; v < body.texture.height; v += 1) {
-    for (let u = 0; u < body.texture.width; u += 1) {
-      if (!opaqueAt(body.texture, u, v)) continue;
-      const px = left + Math.floor((body.sprite.left + u + 0.5) * stage.step);
-      const py = top + Math.floor((body.sprite.top + v + 0.5) * stage.step);
-      visit(px < 0 || py < 0 || px >= width || py >= height ? -1 : py * width + px);
+  for (const { dx, dy, weight } of samplesOf(stage, body.sprite, body.texture)) {
+    const px = left + dx;
+    const py = top + dy;
+    visit(px < 0 || py < 0 || px >= width || py >= height ? -1 : py * width + px, weight);
+  }
+}
+
+// At small scales several opaque texels can land on one cell. Each still counts
+// toward the visible share at every candidate position.
+function samplesOf(stage: Stage, sprite: Sprite, texture: IndexedTexture): readonly Sample[] {
+  const known = stage.samples.get(sprite);
+  if (known !== undefined) return known;
+  const samples: Sample[] = [];
+  const row = new Map<number, Sample>();
+  let previous: number | undefined;
+  for (let v = 0; v < texture.height; v += 1) {
+    const dy = Math.floor((sprite.top + v + 0.5) * stage.step);
+    if (dy !== previous) row.clear();
+    previous = dy;
+    for (let u = 0; u < texture.width; u += 1) {
+      if (!opaqueAt(texture, u, v)) continue;
+      const dx = Math.floor((sprite.left + u + 0.5) * stage.step);
+      const present = row.get(dx);
+      if (present !== undefined) present.weight++;
+      else {
+        const sample = { dx, dy, weight: 1 };
+        row.set(dx, sample);
+        samples.push(sample);
+      }
     }
   }
+  stage.samples.set(sprite, samples);
+  return samples;
 }
 
 function bodyOf(
