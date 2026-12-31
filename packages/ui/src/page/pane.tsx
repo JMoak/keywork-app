@@ -152,10 +152,14 @@ export function ConversationPane(props: ConversationPaneProps) {
     entry.kind === "ending" &&
     entry.outcome === "shutdown" &&
     (questionCarried() || carriedOnByAnAnswer(props.projection.entries, index));
-  const sentAt = createMemo(() => lastSentPrompt(props.projection));
+  // The first size notification can precede the saved history. An empty pane
+  // and a replay with no live prompt must be different states for following.
+  const sentAt = createMemo(() =>
+    props.projection.entries.length === 0 ? undefined : lastSentPrompt(props.projection),
+  );
   createEffect(
     on(sentAt, (sent, before) => {
-      if (before !== undefined && sent > before) tail?.resume();
+      if (sent !== undefined && (before === undefined || sent > before)) tail?.resume();
     }),
   );
   return (
