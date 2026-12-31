@@ -307,6 +307,34 @@ describe("drafts in a shared conversation seat", () => {
     expect(input.value).toBe("ask Fern");
   });
 
+  it.each(["", "next thought"])(
+    "opens a replacement after the old session leaves the list, keeping the next draft %j",
+    async (next) => {
+      let row = talkOf("wren", "Wren");
+      const prompt = vi
+        .fn<ConsoleClient["prompt"]>()
+        .mockResolvedValueOnce("missing")
+        .mockResolvedValue("started");
+      const { input, type, enter } = await atHome({
+        sessions: async () => [row],
+        session: async (id) =>
+          id === row.id ? { ...row, cwd: homePath, asOf: 0, live: true, messages: [] } : undefined,
+        prompt,
+        createSession: async () => {
+          row = talkOf("new", "New");
+          return row;
+        },
+      });
+      type("first message");
+      enter();
+      if (next) type(next);
+      await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+      expect(prompt).toHaveBeenLastCalledWith("new-talk", "first message", "queue");
+      expect(seatedTalk()).toBe("New at home");
+      expect(input.value).toBe(next);
+    },
+  );
+
   it.each(["refused", "missing", "creating"] as const)(
     "leaves a later conversation alone when the previous send is %s",
     async (stage) => {

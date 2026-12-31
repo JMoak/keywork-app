@@ -19,8 +19,9 @@ The composer follows the conversation when a pane changes hands. An empty
 destination opens blank. A late refusal can restore the earlier conversation’s
 draft only if it is still empty. Switching conversations also cancels the fallback
 that starts a new session for a missing one. If creation already began, an empty
-session can remain on the server. It receives no prompt. Words typed while the
-first session opens move into that session with the composer.
+session can remain on the server. It receives no prompt. A server refresh that
+removes the old session still allows the replacement to open. Words typed while
+a first or replacement session opens move with the composer.
 
 **Model settings** sits above the composer after a refusal or failed turn and when
 the creature can only chat. Shift+Tab reaches it from the composer. The `/model`

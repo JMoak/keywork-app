@@ -332,10 +332,11 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
   );
   onCleanup(() => props.shell.drafts?.mark(props.id, undefined));
 
+  const [sending, setSending] = createSignal(0);
   const [lostItsSession, setLostItsSession] = createSignal(false);
   createEffect(() => {
     const id = props.spec.sessionId;
-    if (id === undefined || !props.shell.store.gone(id)) return;
+    if (id === undefined || sending() > 0 || drafting() || !props.shell.store.gone(id)) return;
     props.shell.rebind(props.id, { kind: "conversation" });
     setLostItsSession(true);
   });
@@ -367,6 +368,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
       bound,
       () => {
         revision++;
+        setSending(0);
         model.setRefusal(undefined);
         setReturned(undefined);
         setLines([]);
@@ -396,8 +398,9 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
       if (writing) say("↑ in an empty prompt recalls earlier messages");
     } else say(writing ? messageOf(cause) : promptReturnedNotice(messageOf(cause)));
   };
-  const carryNextDraft = (session: string) => {
-    const pending = memory(undefined);
+  const carryNextDraft = (from: string | undefined, session: string) => {
+    if (from === session) return;
+    const pending = memory(from);
     const draft = pending?.recall();
     if (!draft) return;
     memory(session)?.keep(draft);
@@ -413,7 +416,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
         return false;
       }
       recipient = session;
-      if (id === undefined) carryNextDraft(session);
+      carryNextDraft(id, session);
       return true;
     };
     if (!current()) return preserve(id, text);
@@ -429,6 +432,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     async (text: string): Promise<void> => {
       if (talk.ended()) return say(talk.endedLine());
       const id = bound();
+      const visit = revision;
+      setSending((count) => count + 1);
       setLines([]);
       model.setRefusal(undefined);
       setReturned(undefined);
@@ -436,6 +441,8 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
         await deliver(text);
       } catch (cause) {
         failed(id, text, cause);
+      } finally {
+        if (visit === revision) setSending((count) => count - 1);
       }
     };
   const send = (behavior: SendBehavior) =>
