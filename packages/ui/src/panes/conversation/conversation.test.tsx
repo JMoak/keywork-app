@@ -603,6 +603,34 @@ describe("prompts set aside by ctrl+enter", () => {
     expect(sent.verbs).toEqual([]);
   });
 
+  it("keeps a removed session open for review until its last draft is cleared", async () => {
+    const [gone, setGone] = createSignal(false);
+    const { setAside, restore, prompt, input, type, sent } = queuePane({
+      get gone() {
+        return gone();
+      },
+    });
+    await setAside("first", "last");
+    prompt.mockImplementationOnce(async () => {
+      setGone(true);
+      return "missing";
+    });
+    restore();
+    await settle();
+    restore();
+    expect(input.value).toBe("first");
+    type("edited");
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(input.value).toBe("edited");
+    type("");
+    restore();
+    expect(input.value).toBe("last");
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(sent.verbs).toEqual([]);
+    type("");
+    expect(sent.verbs).toEqual(['rebind conversation-1 {"kind":"conversation"}']);
+  });
+
   it("holds the rest across a server loss until another explicit restore", async () => {
     const { shell, setAside, restore, prompt } = queuePane();
     await setAside("first", "second");
@@ -628,17 +656,14 @@ describe("prompts set aside by ctrl+enter", () => {
   });
 });
 
-function queuePane() {
+function queuePane(fakes: Fakes = {}) {
   const [session, rebind] = createSignal("s1");
-  const { shell, sent } = mount(
-    {},
-    {
-      kind: "conversation",
-      get sessionId() {
-        return session();
-      },
+  const { shell, sent } = mount(fakes, {
+    kind: "conversation",
+    get sessionId() {
+      return session();
     },
-  );
+  });
   const prompt = vi.spyOn(shell.store, "prompt");
   const input = document.querySelector(".kw-composer-input") as HTMLTextAreaElement;
   const type = (text: string) => fireEvent.input(input, { target: { value: text } });

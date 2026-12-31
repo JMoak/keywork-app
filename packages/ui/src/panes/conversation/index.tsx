@@ -350,6 +350,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
 
   const [lostItsSession, setLostItsSession] = createSignal(false);
   createEffect(() => {
+    if (held().protects(drafting())) return;
     const id = props.spec.sessionId;
     if (id === undefined || !props.shell.store.gone(id)) return;
     props.shell.rebind(props.id, { kind: "conversation" });
@@ -458,6 +459,7 @@ function ConversationSlot(props: PaneProps<ConversationSpec>) {
     });
   const sessionId = createMemo(() => props.spec.sessionId);
   const hold = (): string | undefined =>
+    held().hold() ??
     composerHold(props.shell.server?.()) ??
     (props.shell.store.childOf(sessionId())?.state === "running" ? childAtWorkNotice : undefined);
   const paused = () => hold() !== undefined || talk.ended();

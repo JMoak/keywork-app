@@ -1,51 +1,55 @@
 import { ServerRefusal } from "@keywork-app/client";
 import type { QueuedPrompt } from "@keywork-app/protocol";
-import { onCleanup } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { broughtBackNotice, type QueueDraft, setAsideNotice } from "../../composer/queue-editor.ts";
 import type { SessionStore } from "../../shell/session-store.ts";
 
 export function createSetAside(
   sessionId: string | undefined,
-  store: Pick<SessionStore, "prompt">,
+  store: Pick<SessionStore, "prompt" | "gone">,
   paused: () => boolean,
   say: (...lines: string[]) => void,
 ) {
-  const waiting: QueuedPrompt[] = [];
+  const [waiting, setWaiting] = createSignal<readonly QueuedPrompt[]>([]);
+  const [review, setReview] = createSignal<"uncertain" | "missing">();
+  const status = () => (sessionId !== undefined && store.gone(sessionId) ? "missing" : review());
+  const retire = () => setWaiting((items) => items.slice(1));
   let active = true;
   let restoring = false;
-  let review: "uncertain" | "missing" | undefined;
   onCleanup(() => {
     active = false;
-    if (waiting.length > 0) say();
+    if (waiting().length > 0) say();
   });
 
   const report = (notice?: string): void => {
+    if (!active) return;
     const lines: string[] = [];
     if (notice !== undefined) lines.push(notice);
-    else if (review === "missing") lines.push("this session is gone");
-    else if (review === "uncertain") lines.push(uncertainDelivery);
-    if (waiting.length > 0) {
+    else if (status() === "missing") lines.push("this session is gone");
+    else if (status() === "uncertain") lines.push(uncertainDelivery);
+    if (waiting().length > 0) {
       lines.push(
-        review === undefined ? setAsideNotice(waiting.length) : reviewHint(waiting.length),
+        status() === undefined ? setAsideNotice(waiting().length) : reviewHint(waiting().length),
       );
     }
     say(...lines);
   };
 
   const restore = async (id: string): Promise<void> => {
-    const batch = waiting.slice();
+    const batch = waiting();
     restoring = true;
     say("bringing back set-aside prompts");
     try {
       for (const prompt of batch) {
+        if (status() === "missing") return report();
         if (paused()) return say(pausedNotice);
         const outcome = await store.prompt(id, prompt.text, "queue");
         if (!active) return;
         if (outcome === "missing") {
-          review = "missing";
+          setReview("missing");
           return report();
         }
-        waiting.shift();
+        retire();
       }
       report(broughtBackNotice(batch.length));
     } catch (cause) {
@@ -53,7 +57,7 @@ export function createSetAside(
       if (cause instanceof ServerRefusal && refusedBeforeAcceptance.has(cause.status)) {
         return report(cause.message);
       }
-      review = "uncertain";
+      setReview("uncertain");
       report();
     } finally {
       restoring = false;
@@ -61,25 +65,27 @@ export function createSetAside(
   };
 
   return {
+    protects: (drafting: boolean) => waiting().length > 0 || (drafting && status() === "missing"),
+    hold: () => (waiting().length > 0 && status() === "missing" ? recoveryNotice : undefined),
     keep(prompts: readonly QueuedPrompt[]) {
       if (!active || prompts.length === 0) return;
-      waiting.push(...prompts);
+      setWaiting((items) => [...items, ...prompts]);
       if (!restoring) report();
     },
     bringBack(draft: QueueDraft): boolean {
-      const next = waiting[0];
+      const next = waiting()[0];
       if (!active || sessionId === undefined || next === undefined) return false;
       if (restoring) return true;
-      if (review === undefined) {
+      if (status() === undefined) {
         void restore(sessionId);
         return true;
       }
       draft.edit(next.text);
-      waiting.shift();
-      if (review === "missing") {
+      retire();
+      if (status() === "missing") {
         report("this session is gone · copy the draft to keep it");
       } else {
-        review = undefined;
+        setReview(undefined);
         report(uncertainDelivery);
       }
       return true;
@@ -88,6 +94,8 @@ export function createSetAside(
 }
 
 const refusedBeforeAcceptance: ReadonlySet<number> = new Set([400, 401, 409, 422]);
+const recoveryNotice =
+  "copy or clear your draft · alt+↑ reviews the remaining prompts in this pane";
 const pausedNotice = "still set aside · alt+↑ once this session can take prompts again";
 const uncertainDelivery =
   "that prompt may have arrived · check the conversation and queue before sending it again";
