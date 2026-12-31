@@ -12,7 +12,7 @@ import type {
   TurnRestoreReading,
 } from "@keywork-app/protocol";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import recordedChanges from "../../../../client/src/fixtures/changes.json";
 import recordedRestore from "../../../../client/src/fixtures/restored.json";
@@ -22,7 +22,8 @@ import { browserHost } from "../../host/browser.ts";
 import { createSessionStore } from "../../shell/session-store.ts";
 import type { ShellSeams } from "../registry.ts";
 import { conversationPane } from "./index.tsx";
-import { forkedNotice, restoredNotice, unplacedNotice } from "./turn-ledger.ts";
+import { forkedNotice, type LedgerConfirm, restoredNotice, unplacedNotice } from "./turn-ledger.ts";
+import { conversationHistory } from "./undo.ts";
 
 afterEach(cleanup);
 
@@ -78,6 +79,15 @@ function scriptedServer(options: ServerOptions = {}): Server {
       const answer = options.restore ?? { ...restored, scope: scope ?? "session" };
       if (typeof answer !== "string" && !("refused" in answer)) phase = "restored";
       return answer;
+    },
+    undo: async (id: string) => {
+      sent.push(`undo ${id}`);
+      return {
+        prompt: { entryId: "q4", text: "one more turn" },
+        filesNote: "files put back",
+        undoable: true,
+        redoable: true,
+      };
     },
     redo: async (id: string) => {
       sent.push(`redo ${id}`);
@@ -187,6 +197,136 @@ function confirmLine(): HTMLElement | null {
   return document.querySelector(".kw-controls-confirm");
 }
 
+describe("undo and redo from the composer", () => {
+  const preview = {
+    turn: 2,
+    prompt: { entryId: "q4", text: "one more turn" },
+    scope: "session",
+    undoneTurns: 1,
+    files: [
+      { path: "brief.md", added: 2, deleted: 3, touched: true, goesBack: true },
+      { path: "outside.md", added: 0, deleted: 1, touched: false, goesBack: false },
+    ],
+    others: [{ sessionId: "s2", title: "revise", paths: ["brief.md"] }],
+  } as const;
+
+  it("names only files at risk, keeps them on Escape and sends one undo on approval", async () => {
+    const { act, server } = await mounted({ preview });
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    const warning = confirmLine()?.textContent;
+    expect(warning).toContain("brief.md");
+    expect(warning).toContain("revise");
+    expect(warning).toContain("later edits");
+    expect(warning).not.toContain("outside.md");
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "Enter", repeat: true });
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y", repeat: true });
+    expect(confirmLine()).toBeTruthy();
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "Escape" });
+    expect(server.sent).toEqual([]);
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
+    await waitFor(() => expect(server.sent).toEqual(["undo s1"]));
+    await waitFor(() => expect(said()[0]).toContain("prompt is back"));
+  });
+
+  it("does not apply an old answer to a changed file list", async () => {
+    const options: ServerOptions = { preview };
+    const { act, server } = await mounted(options);
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    options.preview = { ...preview, files: [{ ...preview.files[0], path: "next.md" }] };
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
+    await waitFor(() => expect(said()[0]).toContain("changed"));
+    expect(server.sent).toEqual([]);
+  });
+
+  it("reviews every saved redo path even if the undo left it alone", async () => {
+    const options: ServerOptions = {};
+    const { act, server } = await mounted(options);
+    const log = (paths: string[]): SessionEntries => ({
+      ...logs.restored,
+      entries: logs.restored.entries.map((entry) =>
+        entry.id === "q6" && entry.type === "custom"
+          ? { ...entry, data: { from: "q5", files: "then", redo: "saved", paths } }
+          : entry,
+      ),
+    });
+    options.log = log(["brief.md", "dormant.md"]);
+    act("conversation.redo");
+    await waitFor(() => expect(confirmLine()?.textContent).toContain("dormant.md"));
+    expect(confirmLine()?.textContent).toContain("brief.md");
+    options.log = log(["brief.md", "other.md"]);
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
+    await waitFor(() => expect(said()[0]).toContain("changed"));
+    expect(server.sent).toEqual([]);
+  });
+
+  it("calls out the workspace checkpoint when there is no staged prompt", async () => {
+    const options: ServerOptions = {};
+    const { act, server } = await mounted(options);
+    // The restore in the journal is on an abandoned branch.
+    act("conversation.redo");
+    await waitFor(() => expect(confirmLine()?.textContent).toContain("workspace"));
+    expect(confirmLine()?.textContent).not.toContain("notes.txt");
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "n" });
+    options.log = { ...logs.before, leafId: null, activePath: [] };
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()?.textContent).toContain("workspace"));
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "n" });
+    expect(server.sent).toEqual([]);
+  });
+
+  it("ignores an answer after the pane visits another session and comes back", async () => {
+    const { shell, server } = await mounted({ preview });
+    const [sessionId, setSession] = createSignal("s1");
+    const asked: LedgerConfirm[] = [];
+    const { history, dispose } = createRoot((dispose) => ({
+      history: conversationHistory(
+        shell,
+        sessionId,
+        () => {},
+        (ask) => asked.push(ask),
+      ),
+      dispose,
+    }));
+    try {
+      await history.undo("s1");
+      expect(asked).toHaveLength(1);
+      setSession("s2");
+      setSession("s1");
+      await asked[0]?.answer(true);
+      expect(server.sent).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("checks the journal head again even when the preview is identical", async () => {
+    const options: ServerOptions = { preview };
+    const { act, server } = await mounted(options);
+    act("conversation.undo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    options.log = logs.redone;
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
+    await waitFor(() => expect(said()[0]).toContain("changed"));
+    expect(server.sent).toEqual([]);
+  });
+
+  it("refuses stale or missing previews and keeps file-free undo immediate", async () => {
+    const options: ServerOptions = { preview: "unknown-turn" };
+    const { act, server } = await mounted(options);
+    act("conversation.undo");
+    await waitFor(() => expect(said()[0]).toContain("preview"));
+    expect(server.sent).toEqual([]);
+    options.preview = { ...preview, files: [preview.files[1]], others: [] };
+    act("conversation.undo");
+    await waitFor(() => expect(server.sent).toEqual(["undo s1"]));
+    expect(confirmLine()).toBeNull();
+  });
+});
+
 describe("the turn ledger in a live conversation", () => {
   it("asks before restoring, naming the turns and files that go back, then restores on y", async () => {
     const { server } = await mounted();
@@ -289,6 +429,7 @@ describe("the turn ledger in a live conversation", () => {
 
   it("shows the restore taken back once redo brings the turns home", async () => {
     const { server, act } = await mounted();
+    expect(ledgerLines()).toEqual(["turn 1 · 1 file · +2 −0 · 500ms in tools", "turn 2"]);
     fireEvent.keyDown(ledgerOf(1), { key: "u" });
     await waitFor(() => expect(confirmLine()).toBeTruthy());
     fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
@@ -297,14 +438,23 @@ describe("the turn ledger in a live conversation", () => {
     await waitFor(() => expect(document.querySelector("[data-mark='restore']")).toBeTruthy());
 
     act("conversation.redo");
+    await waitFor(() => expect(confirmLine()?.textContent).toContain("notes.txt"));
+    expect(confirmLine()?.textContent).toContain("edits since");
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "Escape" });
+    expect(server.sent).toEqual(["restore s1 1"]);
+    act("conversation.redo");
+    await waitFor(() => expect(confirmLine()).toBeTruthy());
+    fireEvent.keyDown(confirmLine() as HTMLElement, { key: "y" });
     await waitFor(() => expect(server.sent).toEqual(["restore s1 1", "redo s1"]));
+    // The live duration belongs to the feed. Wait for the journal reload to finish.
+    await waitFor(() => expect(said()[0]).toContain("redone"));
     server.emit(afterRedo);
     await waitFor(() =>
       expect(document.querySelector("[data-mark='restore-undone']")?.textContent).toBe(
         "the restore to before turn 1 was taken back",
       ),
     );
-    expect(ledgerLines()).toEqual(["turn 1 · 1 file · +2 −0 · 500ms in tools", "turn 2"]);
+    expect(ledgerLines()).toEqual(["turn 1 · 1 file · +2 −0", "turn 2"]);
   });
 
   it("leaves everything as it was when the restore is declined", async () => {

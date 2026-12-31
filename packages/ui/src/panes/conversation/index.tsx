@@ -82,12 +82,10 @@ import {
   presetNotice,
   presetStep,
   promptRehomedNotice,
-  redoneNotice,
   refusalNotice,
   sessionGoneNotice,
   thinkingNotice,
   trashedQuestion,
-  undoneNotice,
   unsteppableNotice,
 } from "./controls.ts";
 import { copyActions, copyVerbs } from "./copy.ts";
@@ -111,6 +109,7 @@ import {
 } from "./refused.ts";
 import { revealWhatWaits } from "./reveal.ts";
 import { createTurnLedger, turnRibbon } from "./turn-ledger.ts";
+import { conversationHistory } from "./undo.ts";
 import { walkTranscript } from "./walk.ts";
 
 const conversationSpec = z.object({
@@ -710,6 +709,7 @@ function sessionControlsOf(
 ): Record<string, (argument?: string) => void> {
   const store = shell.store;
   const verbs = store.controls;
+  const history = conversationHistory(shell, sessionId, say, ask);
   const withSession =
     (run: (id: string, argument?: string) => Promise<void> | void) =>
     (argument?: string): void => {
@@ -834,12 +834,8 @@ function sessionControlsOf(
           : "the server sent the page inline",
       );
     }),
-    "conversation.undo": withSession(async (id) => {
-      report(await verbs.undo(id), undoneNotice);
-    }),
-    "conversation.redo": withSession(async (id) => {
-      report(await verbs.redo(id), () => redoneNotice);
-    }),
+    "conversation.undo": withSession(history.undo),
+    "conversation.redo": withSession(history.redo),
     "conversation.forget": withSession((id, argument) => beginForget(id, argument)),
     "conversation.cost": withSession(async (id) => {
       await verbs.watchReadings(id);

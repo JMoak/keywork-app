@@ -251,7 +251,10 @@ export const unplacedNotice =
 
 export const noSettledTurnNotice = "no turn has settled here yet";
 
-function goingBackItem(file: RestoreCandidate, others: readonly OtherSessionFiles[]): ConfirmItem {
+export function goingBackItem(
+  file: RestoreCandidate,
+  others: readonly OtherSessionFiles[],
+): ConfirmItem {
   const other = others.find((session) => session.paths.includes(file.path));
   const shared = other === undefined ? "" : ` · "${promptExcerpt(other.title)}" changed it too`;
   return { text: file.path, note: `${countsOf(file)} · goes back${shared}` };
