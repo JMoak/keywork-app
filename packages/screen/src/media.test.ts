@@ -169,6 +169,21 @@ describe("stream stats", () => {
     expect(isHostPair(summarizeStats([], "inbound", 0))).toBe(false);
   });
 
+  it("uses a nominated pair only when the transport names no selected pair", () => {
+    const entries = report(60, 1_000_000).filter((entry) => entry.type !== "transport");
+    expect(selectedPathOf(entries)).toBe("direct");
+    const another = { type: "candidate-pair", id: "CP3", state: "succeeded", nominated: true };
+    expect(selectedPathOf([...entries, another])).toBeUndefined();
+    const reportWithMissingPair = [
+      { type: "transport", id: "T01", selectedCandidatePairId: "CP2" },
+      ...entries,
+    ];
+    expect(selectedPathOf(reportWithMissingPair)).toBeUndefined();
+    const latest = summarizeStats(reportWithMissingPair, "inbound", 1000);
+    expect(latest.pair).toBeUndefined();
+    expect(latest.frames).toBe(60);
+  });
+
   it("derives bitrate and frame rate between two samples", () => {
     const first = summarizeStats(report(60, 1_000_000), "inbound", 1000);
     const second = summarizeStats(report(90, 2_000_000), "inbound", 2000);

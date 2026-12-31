@@ -38,7 +38,7 @@ describe.skipIf(!enabled)(
 
     beforeAll(async () => {
       workDir = await mkdtemp(join(tmpdir(), "keywork-screen-loopback-"));
-      await buildHarness(join(workDir, "out"));
+      await buildHarness(workDir);
       node = await startLoopbackNode(keeperOnSpark, keyworkRoot);
     }, 120_000);
 
@@ -87,7 +87,7 @@ describe.skipIf(!enabled)(
       expect(node.ticketsIssued).toBeGreaterThan(0);
     });
 
-    it("keeps glass-to-glass latency within the direct-path budget", () => {
+    it("measures glass-to-glass latency from at least 30 decoded probes", () => {
       expect(run.latency.count).toBeGreaterThanOrEqual(30);
     });
   },
@@ -178,15 +178,14 @@ function launch(
   children: ChildProcess[],
 ): Launched {
   const electron = createRequire(import.meta.url)("electron") as string;
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    KEYWORK_LOOPBACK_ROLE: role,
-    [loopbackHouseEnv]: JSON.stringify(node.house),
-    KEYWORK_LOOPBACK_DIR: workDir,
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const { ELECTRON_RUN_AS_NODE: _node, ELECTRON_RENDERER_URL: _server, ...env } = process.env;
   const child = spawn(electron, [join(workDir, "out", "main.mjs")], {
-    env,
+    env: {
+      ...env,
+      KEYWORK_LOOPBACK_ROLE: role,
+      [loopbackHouseEnv]: JSON.stringify(node.house),
+      KEYWORK_LOOPBACK_DIR: workDir,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(child);
@@ -231,8 +230,12 @@ function launch(
   };
 }
 
-async function buildHarness(outDir: string): Promise<void> {
+async function buildHarness(workDir: string): Promise<void> {
   const { build } = await import("vite");
+  const outDir = join(workDir, "out");
+  const renderer = join(workDir, "renderer");
+  await mkdir(renderer);
+  await writeFile(join(renderer, "index.html"), "<!doctype html><title>screen probe</title>");
   await build({
     configFile: false,
     logLevel: "warn",

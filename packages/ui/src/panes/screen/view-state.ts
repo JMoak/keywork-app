@@ -1,4 +1,4 @@
-import { pathOfPair } from "@keywork-app/screen";
+import { isTailnetAddress, pathOfPair } from "@keywork-app/screen";
 import type {
   PathClass,
   ScreenDisplay,
@@ -68,7 +68,7 @@ export function viewState(state: ScreenViewState, event: ScreenViewEvent): Scree
     case "stats":
       return {
         ...state,
-        path: pathOfPair(event.stats.pair) ?? state.path,
+        path: pathOfPair(event.stats.pair),
         stats: event.stats,
         rates: event.rates,
       };
@@ -109,12 +109,21 @@ export function failedView(problem: string): ScreenViewState {
   return { ...startingView, phase: "failed", problem };
 }
 
-export function pathWord(path: PathClass | undefined): string {
+export function pathWord({ path, stats }: ScreenViewState): string {
   switch (path) {
     case "local":
       return "this machine";
-    case "direct":
+    case "direct": {
+      const pair = stats?.pair;
+      if (
+        pair &&
+        [pair.local, pair.remote].some(
+          (end) => end.type !== "host" || !isTailnetAddress(end.address),
+        )
+      )
+        return "direct · tailnet pair unconfirmed";
       return "direct";
+    }
     case "relayed":
       return "relayed · low-bandwidth preset";
     case "peer-relay":
