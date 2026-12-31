@@ -77,9 +77,9 @@ count) measured by flashing a probe and timing its arrival. Only `bun run perf:s
 it; the loopback acceptance writes its own run under `artifacts/screen/runs/` and never moves
 the ratchet. The ratchet holds the recording's median; `check:textures` and
 `scripts/textures/screen-latency.test.ts` read the recording and fail a run that got slower.
-The product target is 120 ms. The committed idle run on moak-main measured 167 ms.
-The loopback checks the capture and reports its timing. The T9 check compares the
-recorded median against `ratchets.json`.
+The budget in `docs/spec/product/SCREEN.md` is 120 ms; the idle measurement on moak-main is 183 ms
+(134 the first time, 167 on the morning of the second first-light run), so the number sits
+where it was measured and only falls from there.
 
 ### Checking the screen clock
 
