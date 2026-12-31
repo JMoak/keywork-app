@@ -5,17 +5,20 @@ import {
   keyworkClientOver,
   type SessionProjection,
 } from "@keywork-app/client";
+import type { OutcomeMark } from "@keywork-app/protocol";
 import type { Deed } from "./deeds.ts";
 import { jobKey } from "./jobs.ts";
 import {
   type ChatLine,
   chatLines,
   counting,
+  endings,
   liveTalk,
   makeTalk,
   stepLog,
   transcript,
 } from "./talk.ts";
+import { chatOf, lastOf } from "./testing.ts";
 import { contactBook } from "./town.ts";
 
 test("only an explicit, current draft reaches its selected creature and uncertain sends never retry", async () => {
@@ -65,6 +68,53 @@ test("consecutive completed replies each announce once after reconciliation", as
       await Bun.sleep(0);
     }
     expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(2);
+  } finally {
+    lab.talk.dispose();
+  }
+});
+
+test("a stop saved after its event appears once, across a stream gap and the next reply", async () => {
+  const lab = await open();
+  const outcomes: OutcomeMark[] = [];
+  const history = Object.assign(lab.history, { outcomes });
+  const say = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
+  const shown = () => chatOf(lastOf(lab.frames, "chat")).map(({ role, text }) => [role, text]);
+  const tell = async (type: string, payload: object = {}) => {
+    const event = { id: ++history.asOf, ts: "", sessionId: history.id, type, payload };
+    lab.push(`data: ${JSON.stringify(event)}\n\n`);
+    await Bun.sleep(0);
+  };
+  const warning = { error: { name: "Error", message: "Listener failed" } };
+  try {
+    history.messages = [say("user", "Check the form")];
+    await tell("turn.started", { userText: "Check the form", entryId: "p0" });
+    await tell("turn.interrupted", { message: { role: "assistant", parts: [] } });
+    await tell("session.tree");
+    await tell("engine.error", warning);
+    const gap = ++history.asOf;
+    lab.push(`: resumed with a gap, events ${gap} to ${gap} are gone\n\n`);
+    await Bun.sleep(0);
+    outcomes.push({ index: 0, entryId: "p0", outcome: "interrupted" });
+    await tell("session.state");
+    const stopped = [
+      ["user", "Check the form"],
+      ["status", endings.stopped],
+    ];
+    expect(shown()).toEqual(stopped);
+
+    history.messages.push(say("user", "Continue"));
+    await tell("turn.started", { userText: "Continue", entryId: "p1" });
+    await tell("engine.error", warning);
+    await tell("session.state");
+    await tell("session.tree");
+    expect(shown()).toEqual([...stopped, ["user", "Continue"], ["doing", "Working"]]);
+    const message = say("assistant", "Done.");
+    history.messages.push(message);
+    await tell("turn.completed", { message });
+    outcomes.push({ index: 1, entryId: "p1", outcome: "completed" });
+    await tell("session.state");
+    expect(shown()).toEqual([...stopped, ["user", "Continue"], ["assistant", "Done."]]);
+    expect(lab.frames.filter((line) => line === "replied\t2")).toHaveLength(1);
   } finally {
     lab.talk.dispose();
   }

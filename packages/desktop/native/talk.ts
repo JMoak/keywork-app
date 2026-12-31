@@ -956,9 +956,9 @@ export function liveTalk(
   }
 
   async function listen() {
-    let awaitingOutcome = false;
+    let awaitingOutcome: "failed" | "interrupted" | undefined;
 
-    async function reconcile(reason: "join" | "tree" | "end" | "error") {
+    async function reconcile(reason: "join" | "tree" | "end" | "outcome") {
       const detail = await client.session(id);
       if (signal.aborted) return;
       if (
@@ -969,13 +969,11 @@ export function liveTalk(
         detail.asOf < cursor
       )
         throw new Error("Missing or outdated conversation");
-      // A tree refresh can arrive between the error and the saved outcome.
-      // Keep the live turn and the pending check until the history settles it.
-      const failed = awaitingOutcome && lastTurnFailed(detail);
-      if (reason === "error" && !failed) return;
-      if (failed) awaitingOutcome = false;
+      const settled = awaitingOutcome && lastTurnEnding(detail) === awaitingOutcome;
+      if (reason === "outcome" && !settled) return;
+      if (settled) awaitingOutcome = undefined;
       const joining = reason === "join";
-      const [running, joined] = [reason === "tree" && !failed ? state.turn : undefined, unheard];
+      const [running, joined] = [reason === "tree" && !settled ? state.turn : undefined, unheard];
       read(detail);
       if (running && !state.turn) {
         state = { ...state, turn: running };
@@ -1039,8 +1037,10 @@ export function liveTalk(
         break;
       if (event.sessionId !== id) continue;
       hear(event);
-      if (event.type === "engine.error") awaitingOutcome = true;
-      if (event.type === "turn.started" || closesTurn(event)) awaitingOutcome = false;
+      if (event.type === "engine.error") awaitingOutcome ??= "failed";
+      if (event.type === "turn.interrupted") awaitingOutcome = "interrupted";
+      if (event.type === "turn.started" || event.type === "turn.completed")
+        awaitingOutcome = undefined;
       // The history says nothing of what waits, so this is heard whatever the history has told
       // since. It is drawn with what follows it: a message taken up leaves the list and starts
       // its turn in one breath, and stands once throughout.
@@ -1075,7 +1075,7 @@ export function liveTalk(
       );
       if (mayAsk) void asks.refresh();
       if (event.type === "session.state" && awaitingOutcome) {
-        await reconcile("error");
+        await reconcile("outcome");
         continue;
       }
       if (closesTurn(event) || event.type === "session.tree") {
@@ -1276,9 +1276,10 @@ export function liveTalk(
   };
 }
 
-function lastTurnFailed(detail: SessionDetail) {
+function lastTurnEnding(detail: SessionDetail) {
   const last = detail.messages.findLastIndex(({ role }) => role === "user");
-  return detail.outcomes?.some(({ index, outcome }) => index === last && outcome === "failed");
+  const outcome = detail.outcomes?.find(({ index }) => index === last)?.outcome;
+  return outcome === "shutdown" ? "interrupted" : outcome;
 }
 
 /**

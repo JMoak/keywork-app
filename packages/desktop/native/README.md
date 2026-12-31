@@ -272,10 +272,14 @@ Your own messages stand in a quiet box that hugs the words, as you wrote them.
 
 Work that ended before it was done says so in plain words where it ended: “Stopped before it
 was done.”, “Stopped before it was done: Stead's engine went away.”, “It could not finish
-this.”, or the reason the engine recorded for a failure. The reader checks the recorded outcome
-on `session.state` after an `engine.error`, since an error can arrive before the turn is saved or
-while it is still running. A message the engine accepted keeps its pictures beside the words
-even if the model refuses it. The reader never resends it on its own.
+this.”, or the reason the engine recorded for a failure. A stop or error can arrive before the
+engine saves the outcome. After `turn.interrupted` or `engine.error`, the reader checks for a
+matching outcome on `session.state`. A tree refresh keeps that check pending until the outcome
+is saved, a new turn starts or a reply completes. A listener error while work continues leaves
+the running line in place.
+
+A message the engine accepted keeps its pictures beside the words even if the model refuses it.
+The reader never resends it on its own.
 
 A press on a step opens the Log at that step with its output under it; a folded line such as
 “Read 6 files” opens at its first step. In a narrow window that is the Log's own tab. The
