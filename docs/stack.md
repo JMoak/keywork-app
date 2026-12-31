@@ -40,7 +40,7 @@
 |---|---|---|
 | Bun | 1.3.x (`packageManager` pinned) | Workspaces, scripts, the check rail; matches keywork. Electron itself runs on Node; Bun drives the repo |
 | TypeScript | 5.9.3 | keywork's pin; TypeScript 7 (7.0.2 today) evaluated once keywork moves |
-| Vitest | 4.1.10 | keywork's pin; `happy-dom` 20.14.0 and `@solidjs/testing-library` 0.8.10 for components |
+| Vitest | 4.1.11 | Node and UI tests with `happy-dom` 20.14.0 and `@solidjs/testing-library` 0.8.10 for components |
 | Biome | 2.5.12 | Lint and format |
 | Playwright | 1.63.0 | End-to-end against the built app with a mock server; screenshots per theme and per width tier |
 
