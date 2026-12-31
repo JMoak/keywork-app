@@ -198,6 +198,49 @@ describe("the screen pane's path class", () => {
     },
   } as ScreenViewEvent;
 
+  it("keeps the live route honest as selected endpoints change or go missing", async () => {
+    const port = fakePort();
+    const { container } = mount({ kind: "screen", peer: "nMain", label: "main" }, shellWith(port));
+    await settle();
+    port.emit({ ...granted, path: "peer-relay" } as ScreenViewEvent);
+    port.emit({ kind: "connection", sessionId, state: "connected" });
+    const path = () => container.querySelector(".kw-screen-path");
+    expect(path()?.textContent).toBe("peer relay");
+    const host = (address: string) => ({ type: "host", address, port: 47100 });
+    const v4 = host("100.64.0.1");
+    const v6 = host("fd7a:115c:a1e0::1");
+    const sample = (local: typeof v4, remote: typeof v4) => {
+      port.emit({
+        ...stats,
+        stats: { at: 3000, frames: 120, bytes: 3456, pair: { local, remote } },
+      });
+    };
+    sample(v4, v6);
+    expect(path()?.textContent).toBe("direct");
+    for (const [local, remote] of [
+      [host("2001:db8::2"), v4],
+      [v6, host("192.0.2.5")],
+      [host(""), v4],
+      [v4, { ...v6, type: "prflx" }],
+      [{ ...v4, type: "srflx" }, v6],
+    ] as const) {
+      sample(local, remote);
+      expect(path()?.textContent).toBe("direct · tailnet pair unconfirmed");
+      expect(path()?.getAttribute("data-path")).toBe("direct");
+      for (const address of [local.address, remote.address].filter(Boolean)) {
+        expect(container.textContent).not.toContain(address);
+      }
+    }
+    port.emit({ ...stats, stats: { at: 4000, frames: 150, bytes: 4567 } });
+    expect(path()?.textContent).toBe("path unknown");
+    expect(path()?.getAttribute("data-path")).toBe("unknown");
+    sample(v4, v6);
+    expect(path()?.textContent).toBe("direct");
+    sample(v4, { ...v6, type: "unknown" });
+    expect(path()?.textContent).toBe("path unknown");
+    expect(container.querySelector("[data-phase]")?.getAttribute("data-phase")).toBe("live");
+  });
+
   it("reads a connected session's class off its selected pair, live, in the header", async () => {
     const port = fakePort();
     const { container } = mount(

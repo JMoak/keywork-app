@@ -69,17 +69,39 @@ counted, so the numbers hold on any CI runner.
 
 ## T9: a screen you can read as it happens
 
-The screen pane shows another machine's desktop over the tailnet, and a desktop that lags
-behind the hand moving it is not the same desktop. `scripts/textures/screen-latency.json` is
-the committed recording of one idle loopback run between two Electron instances on this
-machine: capture size, codec, candidate pair, and the glass-to-glass latency (p50, p95, probe
-count) measured by flashing a probe and timing its arrival. Only `bun run perf:screen` writes
-it; the loopback acceptance writes its own run under `artifacts/screen/runs/` and never moves
-the ratchet. The ratchet holds the recording's median; `check:textures` and
-`scripts/textures/screen-latency.test.ts` read the recording and fail a run that got slower.
-The budget in `docs/spec/product/SCREEN.md` is 120 ms; the idle measurement on moak-main is 183 ms
-(134 the first time, 167 on the morning of the second first-light run), so the number sits
-where it was measured and only falls from there.
+The screen check captures the primary display. Use a private desktop showing only
+test content, with WebGL2 and a tailnet interface. Check out Keywork at `../keywork`,
+install dependencies in both repos and run `bun run setup:electron` in the app.
+
+```sh
+KEYWORK_SCREEN_LOOPBACK=1 bun run test packages/desktop/src/main/screen/loopback.test.ts
+```
+
+Two local Electron processes use the node's screen route. The viewer opens a blank
+page at the app's renderer path so the usual IPC checks apply. The test checks
+the signaled candidates and the viewer's selected pair for literal tailnet hosts.
+It requires decoded frames, a JPEG snapshot and at least 30 latency samples.
+The run records p50, p95 and the 120 ms target. Keep the raw file under
+`artifacts/screen/runs/` private because it includes network candidates.
+
+### Reading the viewer path
+
+The grant supplies an initial path. Once media stats arrive, the header follows
+the viewer's selected ICE pair. `direct` means neither end reports a relay.
+`direct · tailnet pair unconfirmed` means the sample lacks two literal host
+addresses in the tailnet ranges. A new sample with no readable pair shows
+`path unknown`. An explicit selection that is missing from the report cannot
+be replaced by an older nominated pair. A sole successful nominee can serve
+as a fallback when the browser supplies no selection ID.
+
+These are viewer observations. Even a matching pair cannot establish which
+interface the sender selected. The pane leaves addresses out of the header.
+Keep the interactive assertions strict when diagnosing a path that changes
+during capture. No change to connection policy or the recorded latency budget.
+
+Only `bun run perf:screen` updates `scripts/textures/screen-latency.json` under fixed
+conditions. `check:textures` and `scripts/textures/screen-latency.test.ts` enforce the
+ratchet on the median of that committed recording. The interactive check leaves it alone.
 
 ## Moving a number
 

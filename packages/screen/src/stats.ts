@@ -111,12 +111,7 @@ function selectedPair(
 ): StreamStats["pair"] {
   const transport = entries.find((entry) => entry.type === "transport");
   const pairId = transport?.selectedCandidatePairId;
-  const pair =
-    (pairId === undefined ? undefined : byId.get(String(pairId))) ??
-    entries.find(
-      (entry) =>
-        entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated === true,
-    );
+  const pair = pairId === undefined ? soleNominee(entries) : byId.get(String(pairId));
   if (pair === undefined) return undefined;
   const local = candidateEnd(byId.get(String(pair.localCandidateId)));
   const remote = candidateEnd(byId.get(String(pair.remoteCandidateId)));
@@ -127,6 +122,14 @@ function selectedPair(
     remote,
     ...defined("rttMs", rtt === undefined ? undefined : Math.round(rtt * 1000)),
   };
+}
+
+function soleNominee(entries: readonly StatsEntry[]): StatsEntry | undefined {
+  const nominated = entries.filter(
+    (entry) =>
+      entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated === true,
+  );
+  return nominated.length === 1 ? nominated[0] : undefined;
 }
 
 function candidateEnd(entry: StatsEntry | undefined): CandidateEnd | undefined {

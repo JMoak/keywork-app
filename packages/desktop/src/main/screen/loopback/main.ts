@@ -8,6 +8,7 @@ import {
   type Rectangle,
   screen,
 } from "electron";
+import { appPage } from "../../app-page.ts";
 import { wireScreen } from "../electron.ts";
 import { prepareScreenBeforeReady } from "../guards.ts";
 import { dataUrl } from "../indicator.ts";
@@ -90,7 +91,7 @@ async function view(): Promise<void> {
     skipTaskbar: true,
     webPreferences: { preload, sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
-  await window.loadURL("about:blank");
+  await window.loadURL(appPage());
   window.showInactive();
   const config: ProbeConfig = {
     display: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },

@@ -182,7 +182,7 @@ function ScreenViewer(props: ScreenViewerProps) {
     <section class="kw-screen" data-phase={state().phase}>
       <header class="kw-screen-rail" data-grant={grantOf(state())}>
         <span class="kw-screen-path" data-path={state().path ?? "unknown"}>
-          {pathWord(state().path)}
+          {pathWord(state())}
         </span>
         <span class="kw-screen-status">{statusLine(state(), props.label)}</span>
         <span class="kw-screen-stats">{statsLine(state())}</span>
