@@ -87,7 +87,7 @@ describe.skipIf(!enabled)(
       expect(node.ticketsIssued).toBeGreaterThan(0);
     });
 
-    it("keeps glass-to-glass latency within the direct-path budget", () => {
+    it("collects at least 30 glass-to-glass samples without a rejected frame", () => {
       expect(run.latency.count).toBeGreaterThanOrEqual(30);
       expect(run.result.decodeFailures).toBe(0);
     });

@@ -2,7 +2,11 @@ export const clockCells = probeClock().stamp(0).length;
 export const clockWidth = clockCells * 20;
 
 export function probeClock() {
-  return { stamp, read };
+  return { stamp, read, acceptsAge };
+
+  function acceptsAge(milliseconds: number): boolean {
+    return milliseconds >= 0 && milliseconds < 5000;
+  }
 
   function stamp(milliseconds: number): number[] {
     const cells = [1, 0];

@@ -137,7 +137,7 @@ async function viewerProbe(
       } else {
         const ageAt = (time: number): number => elapsed(performance.timeOrigin + time);
         const latency = ageAt(metadata.expectedDisplayTime);
-        if (latency >= 5000) decodeFailures += 1;
+        if (!clock.acceptsAge(latency)) decodeFailures += 1;
         else if (warmup > 0) {
           warmup -= 1;
           measuredFrom = Date.now();

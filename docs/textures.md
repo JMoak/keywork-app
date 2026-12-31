@@ -77,9 +77,9 @@ count) measured by flashing a probe and timing its arrival. Only `bun run perf:s
 it; the loopback acceptance writes its own run under `artifacts/screen/runs/` and never moves
 the ratchet. The ratchet holds the recording's median; `check:textures` and
 `scripts/textures/screen-latency.test.ts` read the recording and fail a run that got slower.
-The budget in `docs/spec/product/SCREEN.md` is 120 ms; the idle measurement on moak-main is 183 ms
-(134 the first time, 167 on the morning of the second first-light run), so the number sits
-where it was measured and only falls from there.
+The product target is 120 ms. The committed idle run on moak-main measured 167 ms.
+The loopback checks the capture and reports its timing. The T9 check compares the
+recorded median against `ratchets.json`.
 
 ### Checking the screen clock
 
@@ -95,7 +95,10 @@ including warm-up, invalidates the timing check. `perf:screen` requires both
 counts to be zero and every frame to be accounted for before recording, even
 with `--record`. A failed or interrupted loopback may still write diagnostic
 measurements. Only a successful loopback can replace the recording.
-The committed T9 recording remains readable.
+The viewer and the summary reader use the same range for frame ages. Both the median
+and the 95th percentile must be nonnegative and below 5 seconds, with the median no
+greater than the 95th percentile. The sample count must be a positive whole number.
+T9 requires the full 150 probes, including when reading an existing recording.
 
 ## Moving a number
 
