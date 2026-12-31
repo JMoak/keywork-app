@@ -343,6 +343,131 @@ test("an open job takes another effort and mode at once, and another model when 
   }
 });
 
+test("a model chosen during work gets the draft only when he sends it again after the change", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const draft = hex("For the new program");
+  const prompts = () => garden.acts.filter(([act]) => act.endsWith("/prompt"));
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    await window.take("agent", 0);
+    for (const [serial, send] of [
+      [1, "talk-now"],
+      [2, "talk-send"],
+    ] as const) {
+      await window.say(`${send} 1 ${serial} ${draft}`);
+      expect(window.last("sent")).toBe(
+        `sent\t1\t${serial}\t0\tWait for the model to change, then send again. Draft kept.`,
+      );
+    }
+    expect(prompts()).toEqual([]);
+    garden.replies("times", "Done");
+    await window.settle();
+    expect(garden.sessions.get("times")?.model).toBe("codex/gpt-5.5");
+    expect(prompts()).toEqual([]);
+    await window.say(`talk-send 1 3 ${draft}`);
+    expect(window.last("sent")).toBe("sent\t1\t3\t1\t");
+    expect(prompts()).toEqual([
+      ["POST /sessions/times/prompt", { text: "For the new program", behavior: "queue" }],
+    ]);
+  } finally {
+    window.dispose();
+  }
+});
+
+test("the draft stays put until the model change is confirmed, even after the turn ends", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const changing = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<Response>();
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    await window.take("agent", 0);
+    const answer = garden.answer;
+    garden.answer = (at, options) => {
+      if (at.pathname !== "/sessions/times/model") return answer(at, options);
+      changing.resolve();
+      return result.promise;
+    };
+    garden.replies("times", "Done");
+    await changing.promise;
+    await window.say(`talk-send 1 1 ${hex("For the new program")}`);
+    expect(window.last("sent")).toContain("sent\t1\t1\t0\t");
+    result.resolve(Response.json({ error: "That model went away." }, { status: 400 }));
+    await until(window.lines, () => window.last("notice").endsWith("That model went away."));
+    await window.settle();
+    expect(window.picks()[0]).toBe("agent|Claude|Opus 5.6");
+    expect(garden.acts.some(([act]) => act.endsWith("/prompt"))).toBe(false);
+  } finally {
+    result.resolve(Response.json({}, { status: 400 }));
+    window.dispose();
+  }
+});
+
+test("a busy answer that arrives after the turn ends cannot strand a model change", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const busy = Promise.withResolvers<void>();
+  const deliver = Promise.withResolvers<void>();
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    const answer = garden.answer;
+    garden.answer = async (at, options) => {
+      const reading = await answer(at, options);
+      if (at.pathname === "/sessions/times/model" && reading.status === 409) {
+        busy.resolve();
+        await deliver.promise;
+      }
+      return reading;
+    };
+    await window.take("agent", 0);
+    await busy.promise;
+    garden.replies("times", "Done");
+    await window.settle();
+    deliver.resolve();
+    await window.settle();
+    expect(garden.sessions.get("times")?.model).toBe("codex/gpt-5.5");
+    expect(garden.acts.filter(([act]) => act.endsWith("/model"))).toHaveLength(2);
+  } finally {
+    deliver.resolve();
+    window.dispose();
+  }
+});
+
+test("starting from home never queues a new model's draft with the busy one", async () => {
+  const home = withWork();
+  home.home.begins("pip-home", "Check the board");
+  const kept = heldPicks();
+  kept.keep({ ...kept.now, project: null });
+  const window = await openedOn(home, { kept });
+  const draft = hex("For the next model");
+  const prompts = () => home.home.acts.filter(([act]) => act.endsWith("/prompt"));
+  try {
+    await window.take("agent", 0);
+    await window.say(`job-new 1 ${draft}`);
+    expect(window.last("notice")).toBe(
+      "notice\t1\tThis conversation is busy. Send again when it finishes. Draft kept.",
+    );
+    expect(prompts()).toEqual([]);
+    home.home.replies("pip-home", "Done");
+    await window.settle();
+    expect(prompts()).toEqual([]);
+    await window.say(`job-new 2 ${draft}`);
+    expect(home.home.sessions.get("pip-home")?.model).toBe("codex/gpt-5.5");
+    expect(prompts()).toEqual([
+      ["POST /sessions/pip-home/prompt", { text: "For the next model", behavior: "queue" }],
+    ]);
+  } finally {
+    window.dispose();
+  }
+});
+
 test("a creature nobody has spoken to yet has no job", async () => {
   const home = fakeHome();
   home.home.seat({

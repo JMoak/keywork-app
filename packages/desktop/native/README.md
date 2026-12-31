@@ -181,7 +181,13 @@ the creature’s own conversation at home.
 The pickers offer what the engine says each signed-in program offers: its models, their efforts and
 its modes, in its own words. What you pick for the next job is kept for each project and program in
 `%APPDATA%/stead/native-window.json`. In an open job a pick acts at once, except that a model chosen
-while a turn runs is taken when the turn is over.
+while a turn runs is taken when the turn is over. While that choice waits for the engine,
+Enter and Alt+Enter leave your words and pictures in the box. Check the model when the job
+finishes and press Enter again. If the engine declines the change, the window tells you why.
+
+At Home, **No project** uses the creature's existing conversation. When that conversation is
+busy on a different model, your draft stays at Home. Send again after the current turn ends.
+A model choice never sends the draft on its own.
 
 The gauges in the title bar show the plans the programs last reported. The window never asks for a
 reading. A program without one has no gauge.

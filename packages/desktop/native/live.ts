@@ -45,8 +45,8 @@ import {
   settleFolder,
   whyNot,
 } from "./projects.ts";
-import { jobSettings } from "./settings.ts";
-import type { Snapshot } from "./source.ts";
+import { busyAtHome, jobSettings } from "./settings.ts";
+import { clean, type Snapshot } from "./source.ts";
 import {
   type Began,
   type Hearing,
@@ -94,6 +94,7 @@ export function liveDesk(
     | {
         readonly id: string;
         readonly reread: () => void;
+        readonly notice: (words: string) => void;
         readonly waits: (held: Held) => void;
       }
     | undefined;
@@ -118,6 +119,7 @@ export function liveDesk(
     own: () => jobOf(creature()?.conversation),
   });
   const settings = jobSettings(
+    jobOf,
     async ({ root }) => (root ? serverFor(root) : talk),
     (reference) => modelWords(models, reference).model,
   );
@@ -210,18 +212,22 @@ export function liveDesk(
   ): Promise<LiveJob | string> {
     const job = jobOf(contact.conversation);
     if (!talk || !job) return nobodyYet;
+    const blocked = settings.beforeSend(job.id);
+    if (blocked) return blocked;
     const { promptWith } = talk;
     const images = sent?.images ?? [];
     if (images.length && !promptWith) return pictureRefusals.nowhere;
     const { model, effort, mode } = next.worksWith();
+    if (job.working && model && model !== job.model) return busyAtHome;
     const wanted = [
       ["agent", model, job.model],
       ["effort", effort, job.effort],
       ["asks", mode, job.mode],
     ] as const;
     for (const [picker, want, has] of wanted) {
-      const refused = want && want !== has ? await settings.change(job, picker, want) : undefined;
-      if (refused && !settings.waitingFor(job.id)) return refused;
+      const refused =
+        want && want !== has ? await settings.change(job, picker, want, "refuse") : undefined;
+      if (refused) return refused;
     }
     const unconfirmed = "Delivery unconfirmed. Check the conversation before sending again.";
     try {
@@ -320,6 +326,7 @@ export function liveDesk(
             kept: shelf,
             began: first,
             program: (model) => programOf(model ?? jobOf(job.id)?.model) !== undefined,
+            beforeSend: () => settings.beforeSend(job.id),
             waited: waited.get(job.id),
             waits: (held) => nowWaits(job.id, held),
           },
@@ -335,6 +342,7 @@ export function liveDesk(
       const entry = {
         id: job.id,
         reread: () => here.reread?.(),
+        notice: (words: string) => emit(["notice", turn, clean(words, 400)].join("\t")),
         waits: (held: Held) => here.waits?.(held),
       };
       open = entry;
@@ -489,8 +497,11 @@ export function liveDesk(
         tellWork(hearing);
         tellMarket(hearing);
         changed();
-        await settings.giveWaiting(jobOf, (id) => {
-          if (open?.id === id) open.reread();
+        await settings.giveWaiting((id, refused) => {
+          if (left || open?.id !== id) return;
+          open.reread();
+          if (refused) open.notice(refused);
+          changed();
         });
       }
       async function modelsChanged() {
