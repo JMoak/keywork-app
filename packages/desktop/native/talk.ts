@@ -104,6 +104,8 @@ export interface Prompted {
 }
 export type Emit = (line: string) => void;
 const streamPaintMs = 100;
+export const changedDestination =
+  "Your choice changed. Check the job and model before sending. Draft kept.";
 const uncertain = "Delivery unconfirmed. Check the conversation before sending again.";
 
 /**
@@ -248,7 +250,8 @@ export interface TalkSetting {
    * itself. Where the engine works the job, or nothing says, his words only ever wait.
    */
   readonly program?: (model: string | undefined) => boolean;
-  readonly beforeSend?: () => string | undefined;
+  readonly beforeSend?: (model: string | undefined) => string | undefined;
+  readonly pickRevision?: () => number;
   /** What the desk last heard waits here, from before this conversation was opened. */
   readonly waited?: Held | undefined;
   /** Told what waits here whenever the conversation hears of it. */
@@ -530,6 +533,7 @@ export function liveTalk(
     began,
     program = () => false,
     beforeSend,
+    pickRevision = () => 0,
     waited,
     waits: tellWaits = () => {},
   }: TalkSetting = {},
@@ -1120,6 +1124,7 @@ export function liveTalk(
     paths: readonly (string | undefined)[],
     way: Way,
   ) {
+    const picked = { model, mode, effort, revision: pickRevision() };
     pending = serial;
     let submitted = false;
     let riding: Ride | undefined;
@@ -1144,7 +1149,14 @@ export function liveTalk(
         unavailable();
         return;
       }
-      const blocked = beforeSend?.();
+      if (
+        picked.model !== model ||
+        picked.mode !== mode ||
+        picked.effort !== effort ||
+        picked.revision !== pickRevision()
+      )
+        return refuse(changedDestination);
+      const blocked = beforeSend?.(model);
       if (blocked) return refuse(blocked);
       submitted = true;
       // Words go into the work only where an agent program takes them itself: the engine would
@@ -1201,7 +1213,7 @@ export function liveTalk(
       sent(serial, false, "Not sent. Check the conversation and draft.");
       return;
     }
-    const blocked = beforeSend?.();
+    const blocked = beforeSend?.(model);
     if (blocked) return sent(serial, false, blocked);
     hearing?.sent(contact.key);
     void submit(serial, text, paths, way);

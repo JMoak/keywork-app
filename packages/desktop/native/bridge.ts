@@ -28,6 +28,7 @@ import {
   controlsFrame,
   isPicker,
   type Picker,
+  pickerNumbers,
   placePicker,
   plansFrame,
 } from "./picks.ts";
@@ -86,7 +87,9 @@ export function session(
       }
     | undefined;
   // What was last offered in a picker, so a row he takes is the row he was shown.
-  let offered: { turn: number; picker: Picker; rows: readonly Choice[] } | undefined;
+  const numberedChoices = pickerNumbers();
+  let readingChoices = 0;
+  let offered: { turn: number; picker: Picker; visible: ReadonlyMap<string, Choice> } | undefined;
   // And what was last offered behind the project's name in the open job's head.
   let places: { turn: number; rows: readonly Choice[] } | undefined;
   /**
@@ -609,16 +612,19 @@ export function session(
     if (act === "open") {
       const typed = value === "-" ? "" : draft(value);
       if (typed === undefined) return;
+      const reading = ++readingChoices;
       const rows = await from.choices(at?.job, picker, at?.facts).catch(() => []);
-      if (disposed || desk !== from || open !== at) return;
-      offered = { turn: talk.turn(), picker, rows };
-      const numbered = rows.map((row, index) => ({ ...row, id: String(index) }));
-      emit(choicesFrame(talk.turn(), picker, numbered, typed));
+      if (disposed || desk !== from || open !== at || reading !== readingChoices) return;
+      if (turn !== String(talk.turn())) return;
+      const { frame, visible } = numberedChoices(talk.turn(), picker, rows, typed);
+      offered = { turn: talk.turn(), picker, visible };
+      emit(frame);
       return;
     }
-    if (act !== "take" || !/^(0|[1-9]\d{0,3})$/.test(value)) return;
-    const row = offered?.picker === picker ? offered.rows[Number(value)] : undefined;
-    if (!row || offered?.turn !== talk.turn()) return;
+    if (act !== "take" || offered?.turn !== talk.turn() || offered.picker !== picker) return;
+    const row = offered.visible.get(value);
+    if (!row) return;
+    readingChoices++;
     offered = undefined;
     if (row.id === folderChoice) return askFolder();
     const refused = await from.take(at?.job, picker, row.id);

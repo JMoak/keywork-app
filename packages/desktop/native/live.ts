@@ -9,9 +9,11 @@ import { folderName } from "../src/main/product.ts";
 import {
   agentOf,
   agentsIn,
+  canStart,
   effortChoices,
   effortPick,
   isAsking,
+  isOffered,
   modelChoices,
   modelPick,
   modelsInUse,
@@ -49,6 +51,7 @@ import { busyAtHome, jobSettings } from "./settings.ts";
 import { clean, type Snapshot } from "./source.ts";
 import {
   type Began,
+  changedDestination,
   type Hearing,
   type Held,
   liveTalk,
@@ -64,6 +67,7 @@ const tidyMs = 20_000;
 /** The engine gives a program ten seconds to say how it stands. */
 const answersWithinMs = 12_000;
 const nobodyYet = "There is no creature here to take it yet.";
+const modelGone = "That model is unavailable. Choose another with Ctrl+K. Draft kept.";
 
 /**
  * The folder a job works in, as its project's server may know it: from the project's own folder
@@ -88,6 +92,7 @@ export function liveDesk(
   let cast: readonly Contact[] = [];
   let listed: JobsReport | undefined;
   let models: ModelsReport | undefined;
+  let pickRevision = 0;
   /** Jobs he started here that the home does not list yet. */
   let started: readonly LiveJob[] = [];
   let open:
@@ -194,10 +199,42 @@ export function liveDesk(
     );
   }
 
-  /** Words sent before the programs answered wait for what will do the work. */
+  function destination() {
+    const contact = creature();
+    const place = next.place();
+    const { model, effort, mode } = next.worksWith();
+    return {
+      pickRevision,
+      creature: contact?.key,
+      conversation: contact?.conversation,
+      root: place?.root,
+      project: place?.project,
+      model,
+      effort,
+      mode,
+    };
+  }
+
+  function checkDestination(then: ReturnType<typeof destination>) {
+    const now = destination();
+    if (
+      then.pickRevision !== now.pickRevision ||
+      then.creature !== now.creature ||
+      then.conversation !== now.conversation ||
+      then.root !== now.root ||
+      (then.project !== undefined && then.project !== now.project) ||
+      (then.model !== undefined && then.model !== now.model) ||
+      then.effort !== now.effort ||
+      then.mode !== now.mode
+    )
+      return changedDestination;
+    return canStart(models, now.model) ? undefined : modelGone;
+  }
+
   async function modelToBeKnown() {
     const until = Date.now() + answersWithinMs;
-    while (!next.worksWith().model && isAsking(models) && Date.now() < until) await sleep(100);
+    while (isAsking(models) && !canStart(models, next.worksWith().model) && Date.now() < until)
+      await sleep(100);
   }
 
   async function serverFor(root: string): Promise<TalkClient> {
@@ -209,6 +246,7 @@ export function liveDesk(
     contact: Contact,
     text: string,
     sent: Pictures | undefined,
+    held: ReturnType<typeof destination>,
   ): Promise<LiveJob | string> {
     const job = jobOf(contact.conversation);
     if (!talk || !job) return nobodyYet;
@@ -217,7 +255,7 @@ export function liveDesk(
     const { promptWith } = talk;
     const images = sent?.images ?? [];
     if (images.length && !promptWith) return pictureRefusals.nowhere;
-    const { model, effort, mode } = next.worksWith();
+    const { model, effort, mode } = held;
     if (job.working && model && model !== job.model) return busyAtHome;
     const wanted = [
       ["agent", model, job.model],
@@ -229,6 +267,8 @@ export function liveDesk(
         want && want !== has ? await settings.change(job, picker, want, "refuse") : undefined;
       if (refused) return refused;
     }
+    const change = checkDestination(held);
+    if (change) return change;
     const unconfirmed = "Delivery unconfirmed. Check the conversation before sending again.";
     try {
       const { outcome, images: named } =
@@ -249,12 +289,15 @@ export function liveDesk(
     contact: Contact,
     text: string,
     sent: Pictures | undefined,
+    held: ReturnType<typeof destination>,
   ): Promise<LiveJob | string> {
-    const { model, effort, mode } = next.worksWith();
+    const { model, effort, mode } = held;
     const images = sent?.images ?? [];
     try {
       const at = await settled(contact);
       if (!startIn || !at) return "There is no project here to work in.";
+      const change = checkDestination(held);
+      if (change) return change;
       const id = await startIn(contact, at, text, { model, effort, mode }, images);
       // A project's answer names no picture: the conversation does, once it is open.
       if (sent?.images.length) began.set(id, { text, queued: false, drafts: sent, named: [] });
@@ -326,7 +369,12 @@ export function liveDesk(
             kept: shelf,
             began: first,
             program: (model) => programOf(model ?? jobOf(job.id)?.model) !== undefined,
-            beforeSend: () => settings.beforeSend(job.id),
+            pickRevision: () => pickRevision,
+            beforeSend: (model) =>
+              settings.beforeSend(job.id) ??
+              (model && agentOf(models, model) && !isOffered(models, model)
+                ? modelGone
+                : undefined),
             waited: waited.get(job.id),
             waits: (held) => nowWaits(job.id, held),
           },
@@ -413,8 +461,14 @@ export function liveDesk(
           return projectChoices(next.places(), next.place());
         case "creature":
           return cast.map(({ key, name }) => ({ id: key, name, chosen: key === creature()?.key }));
-        case "agent":
-          return modelChoices(models, now.model);
+        case "agent": {
+          const active = job
+            ? (facts?.model ?? jobOf(job.id)?.model)
+            : next.place()
+              ? undefined
+              : jobOf(creature()?.conversation)?.model;
+          return modelChoices(models, now.model, active);
+        }
         case "effort":
           return effortChoices(models, now.model, now.effort);
         case "asks":
@@ -422,6 +476,8 @@ export function liveDesk(
       }
     },
     async take(job, picker, id) {
+      if (picker === "agent" && !isOffered(models, id)) return modelGone;
+      pickRevision++;
       if (job) {
         const row = jobOf(job.id);
         return row ? settings.change(row, picker, id) : "This job is no longer here.";
@@ -436,17 +492,19 @@ export function liveDesk(
     async start(text, paths = []) {
       const contact = creature();
       if (!contact) return nobodyYet;
-      // A picture that fails its check starts nothing, and its file stays where the window put it.
+      const whenSent = destination();
       const pictures = paths.length ? await drafts.read(paths) : undefined;
       if (typeof pictures === "string") return pictures;
       await modelToBeKnown();
-      // Had the engine refused, the drafts would stay for him to try again. They stay when it
-      // accepts, too, until the job's conversation has each picture kept under its name.
-      return next.place()
-        ? startInProject(contact, text, pictures)
-        : startAtHome(contact, text, pictures);
+      const change = checkDestination(whenSent);
+      if (change) return change;
+      const held = destination();
+      return held.root
+        ? startInProject(contact, text, pictures, held)
+        : startAtHome(contact, text, pictures, held);
     },
     async folder(path) {
+      pickRevision++;
       const contact = creature();
       if (!contact) return "There is no creature here to work in it yet.";
       try {
