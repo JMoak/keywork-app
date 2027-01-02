@@ -5,40 +5,80 @@ import type { LiveJob } from "./listed.ts";
 import type { Picker } from "./picks.ts";
 import type { TalkClient } from "./talk.ts";
 
+export const busyAtHome = "This conversation is busy. Send again when it finishes. Draft kept.";
+
 export function jobSettings(
+  jobOf: (id: string) => LiveJob | undefined,
   clientOf: (job: LiveJob) => Promise<TalkClient | undefined>,
   modelName: (reference: string) => string,
 ) {
-  const waiting = new Map<string, string>();
+  const changes = new Map<string, { model: string; applying: boolean }>();
 
-  /** The engine's own sentence says why when it cannot. */
-  async function change(job: LiveJob, picker: Picker, id: string): Promise<string | undefined> {
-    const reading = await clientOf(job)
-      .then((client) => ask(client, job.id, picker, id))
-      .catch(() => undefined);
-    if (!reading || reading === "missing")
-      return "Stead could not change that. It stays as it was.";
-    if (!isControlRefusal(reading)) {
-      if (picker === "agent") waiting.delete(job.id);
-      return undefined;
+  function waitingFor(id: string) {
+    return changes.get(id)?.model;
+  }
+
+  function beforeSend(id: string) {
+    if (waitingFor(id) !== undefined)
+      return "Wait for the model to change, then send again. Draft kept.";
+    return undefined;
+  }
+
+  async function change(
+    job: LiveJob,
+    picker: Picker,
+    id: string,
+    whenBusy: "wait" | "refuse" = "wait",
+  ): Promise<string | undefined> {
+    const choice = picker === "agent" ? { model: id, applying: true } : undefined;
+    if (choice) {
+      if (changes.get(job.id)?.applying) return "A model change is already in progress.";
+      changes.set(job.id, choice);
     }
-    if (picker !== "agent" || reading.refused !== "busy") return reading.detail;
-    waiting.set(job.id, id);
-    return `It goes on with ${modelName(id)} once it is done with this.`;
+    try {
+      const request = () =>
+        clientOf(job)
+          .then((client) => ask(client, job.id, picker, id))
+          .catch(() => undefined);
+      let reading = await request();
+      if (
+        choice &&
+        whenBusy === "wait" &&
+        isControlRefusal(reading) &&
+        reading.refused === "busy" &&
+        job.working &&
+        jobOf(job.id)?.working === false
+      )
+        reading = await request();
+      if (!reading || reading === "missing")
+        return "Stead could not change that. It stays as it was.";
+      if (!isControlRefusal(reading)) return undefined;
+      if (!choice || reading.refused !== "busy") return reading.detail;
+      if (whenBusy === "refuse") return busyAtHome;
+      choice.applying = false;
+      return `It goes on with ${modelName(id)} once it is done with this.`;
+    } finally {
+      if (choice?.applying) changes.delete(job.id);
+    }
   }
 
   return {
     change,
+    beforeSend,
     /** The model a job goes on with after its turn. */
-    waitingFor: (job: string) => waiting.get(job),
+    waitingFor,
     /** Gives each model that waited to its job, once that is no longer at work. */
-    async giveWaiting(jobOf: (id: string) => LiveJob | undefined, given: (id: string) => void) {
-      for (const [id, model] of [...waiting]) {
+    async giveWaiting(given: (id: string, refused?: string) => void) {
+      for (const [id, choice] of [...changes]) {
+        if (choice.applying || changes.get(id) !== choice) continue;
         const job = jobOf(id);
         if (job?.working) continue;
-        waiting.delete(id);
-        if (job) await change(job, "agent", model);
-        given(id);
+        if (!job) {
+          changes.delete(id);
+          continue;
+        }
+        const refused = await change(job, "agent", choice.model);
+        given(id, changes.has(id) ? undefined : refused);
       }
     },
   };

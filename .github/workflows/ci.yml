@@ -20,7 +20,7 @@ jobs:
       - run: bun run check
       - name: Check native conversations
         working-directory: packages/desktop/native
-        run: bun test ./deeds.test.ts ./talk.test.ts ./pictures-kept.test.ts ./waits.test.ts
+        run: bun test ./deeds.test.ts ./live.test.ts ./talk.test.ts ./pictures-kept.test.ts ./waits.test.ts
       - name: Install Chromium for browser tests
         run: bun run --cwd packages/ui screenshots:install
       - run: bun run test

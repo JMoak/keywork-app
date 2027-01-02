@@ -248,6 +248,7 @@ export interface TalkSetting {
    * itself. Where the engine works the job, or nothing says, his words only ever wait.
    */
   readonly program?: (model: string | undefined) => boolean;
+  readonly beforeSend?: () => string | undefined;
   /** What the desk last heard waits here, from before this conversation was opened. */
   readonly waited?: Held | undefined;
   /** Told what waits here whenever the conversation hears of it. */
@@ -528,6 +529,7 @@ export function liveTalk(
     kept = noKept,
     began,
     program = () => false,
+    beforeSend,
     waited,
     waits: tellWaits = () => {},
   }: TalkSetting = {},
@@ -1142,6 +1144,8 @@ export function liveTalk(
         unavailable();
         return;
       }
+      const blocked = beforeSend?.();
+      if (blocked) return refuse(blocked);
       submitted = true;
       // Words go into the work only where an agent program takes them itself: the engine would
       // cut the step in flight of a job it works. And while it waits for his answer nothing goes
@@ -1197,6 +1201,8 @@ export function liveTalk(
       sent(serial, false, "Not sent. Check the conversation and draft.");
       return;
     }
+    const blocked = beforeSend?.();
+    if (blocked) return sent(serial, false, blocked);
     hearing?.sent(contact.key);
     void submit(serial, text, paths, way);
   }

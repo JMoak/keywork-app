@@ -35,6 +35,20 @@ picker also offers **model settings**. Escape returns to the conversation.
 | **Reload connections** | Requests a fresh inventory. A failed refresh disables selection until a current inventory is available. |
 | **Use for this conversation** | Sets the model for the named session from its next turn. This leaves the creature’s model policy and the starting model alone. |
 
+## A change during work in the native window
+
+Decision recorded 2026-12-31. The engine may take queued words before the reader gets
+a chance to change the model. While a change is waiting or the engine is confirming it,
+keep the draft and pictures in the window. Both send actions report that nothing went out.
+After confirmation the keeper can send again. If the change fails, refresh the open job
+and show the refusal there. Other jobs keep their own settings.
+
+A busy answer can arrive after the job list has already reported the end of that turn.
+In that case the reader asks for the model once more. Only the choice is retried. Home
+with **No project** reuses a conversation, so a busy job on another model also leaves
+the draft in place. This behavior uses the existing control and draft acknowledgements.
+Switches in progress are local to this window.
+
 ## What the client follows
 
 The session’s model and the creature’s primary conversation can differ. Stead uses
