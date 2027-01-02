@@ -24,22 +24,34 @@ export function contactBook(client: Pick<ConsoleClient, "creatures"> | undefined
   const sample = client ? undefined : sampleResidents();
   let last: Contact[] | undefined;
   let pending: Promise<Contact[]> | undefined;
+  let refreshDue = false;
+  async function load(from: Pick<ConsoleClient, "creatures">) {
+    try {
+      for (;;) {
+        refreshDue = false;
+        try {
+          last = await residents(from);
+          if (!refreshDue) return last;
+        } catch (error) {
+          last = undefined;
+          if (!refreshDue) throw error;
+        }
+      }
+    } finally {
+      pending = undefined;
+    }
+  }
   return {
     async read(refresh = false): Promise<Contact[]> {
       if (sample) return sample;
-      if (pending) return pending;
+      if (pending) {
+        refreshDue ||= refresh;
+        return pending;
+      }
       if (last && !refresh) return last;
       if (!client) return [];
-      try {
-        pending = residents(client);
-        last = await pending;
-        return last;
-      } catch (error) {
-        last = undefined;
-        throw error;
-      } finally {
-        pending = undefined;
-      }
+      pending = load(client);
+      return pending;
     },
   };
 }

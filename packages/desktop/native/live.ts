@@ -291,8 +291,8 @@ export function liveDesk(
 
   return {
     snapshot: () => ({ ...snapshot, items: standingNow(snapshot.items, jobs()) }),
-    async people(refresh) {
-      const [people] = await Promise.all([book.read(refresh), listed ? undefined : readJobs()]);
+    async people() {
+      const [people] = await Promise.all([book.read(), listed ? undefined : readJobs()]);
       cast = talk ? people : [];
       return cast;
     },
@@ -504,6 +504,13 @@ export function liveDesk(
           changed();
         });
       }
+      async function rosterChanged() {
+        if (!talk) return;
+        const people = await book.read(true).catch(() => undefined);
+        if (left || !people || isDeepStrictEqual(cast, people)) return;
+        cast = people;
+        changed(true);
+      }
       async function modelsChanged() {
         await readModels();
         if (left) return;
@@ -523,13 +530,17 @@ export function liveDesk(
           if (moved) changed();
         },
         lost,
-        changed,
+        (roster) => {
+          if (roster) void rosterChanged();
+          else changed();
+        },
         (event) => {
           hear(event);
           if (event.type === "jobs.changed") void jobsChanged();
           if (event.type === "models.changed") void modelsChanged();
         },
         () => {
+          void rosterChanged();
           void jobsChanged();
           void modelsChanged();
         },

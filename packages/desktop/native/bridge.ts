@@ -368,11 +368,11 @@ export function session(
     publishSigns();
   }
 
-  async function publishTown(current: number, refreshRoster = false) {
+  async function publishTown(current: number) {
     stage = undefined;
     const from = desk;
     if (!from) return;
-    const people = await from.people(refreshRoster).catch(() => []);
+    const people = await from.people().catch(() => []);
     if (disposed || desk !== from || current !== revision) return;
     cast = people;
     let roster = ["town", current, 0].join("\t");
@@ -424,7 +424,7 @@ export function session(
     shown = items;
     revision++;
     publishJobs();
-    void publishTown(revision, roster);
+    void publishTown(revision);
   }
 
   /** The cards of one desk: once another took its place, it neither shows nor takes away any. */
@@ -486,7 +486,7 @@ export function session(
         ? liveDesk(await attach(folder, gatesBefore), drafts, kept, outside.finder)
         : sampleDesk(practice, drafts, kept, outside.work);
       if (disposed || request !== revision) return;
-      if (attach) await next.people(true).catch(() => []);
+      if (attach) await next.people().catch(() => []);
       if (disposed || request !== revision) return;
       desk = next;
       // Those who come take the place of the empty street, as after any change of who is here.
