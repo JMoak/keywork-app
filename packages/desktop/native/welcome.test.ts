@@ -57,6 +57,46 @@ test("with nobody to work with, one press hatches the creature he picked, and th
   }
 });
 
+test("Home catches a creation before the events connect and a rename during a gap", async () => {
+  const home = fakeHome();
+  home.creatures.length = 0;
+  home.home.sessions.clear();
+  const { live } = await home.snapshot();
+  if (!live) throw new Error("This home needs an event stream");
+  const connect = Promise.withResolvers<void>();
+  let gap: (() => void) | undefined;
+  const window = await openedOn(home, {
+    live: {
+      ...live,
+      async *events(options) {
+        await connect.promise;
+        gap = () => options?.onNotice?.({ kind: "gap", from: 2, to: 4 });
+        yield* live.events(options);
+      },
+    },
+  });
+  try {
+    const { serial } = cardOf(window.last("gate"));
+    await window.say(`gate ${serial} 0 0 ${hex("Fern")}`);
+    expect(home.creatures.map(({ name }) => name)).toEqual(["Fern"]);
+    connect.resolve();
+    await window.settle();
+    expect(window.picks()).toContain("creature|Fern|");
+
+    const [first] = home.creatures;
+    if (!first || !gap) throw new Error("The first creature or the event stream is missing");
+    first.name = "Ivy";
+    gap();
+    await window.settle();
+    expect(window.picks()).toContain("creature|Ivy|");
+    await window.say(`job-new 1 ${hex("Hello")}`);
+    expect(window.last("job")).toContain("\tConversation with Ivy\t");
+  } finally {
+    connect.resolve();
+    window.dispose();
+  }
+});
+
 test("a name the engine refuses is asked for again with its own sentence", async () => {
   const home = fakeHome();
   home.creatures.length = 0;

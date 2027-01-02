@@ -201,7 +201,9 @@ export async function openedOn(
     async take(picker: string, row: number) {
       const turn = last("controls").split("\t")[1];
       await say(`choose ${turn} ${picker} open -`);
-      await say(`choose ${turn} ${picker} take ${row}`);
+      const choice = choicesOf(last("choices"))[row];
+      if (!choice) throw new Error(`No row ${row} in ${picker}`);
+      await say(`choose ${turn} ${picker} take ${choice.place}`);
     },
   };
 }

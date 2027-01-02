@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { feedItem } from "../../ui/src/feed/testing.ts";
 import { fakeHome } from "./fake-home.ts";
 import { jobKey } from "./jobs.ts";
 import { heldPicks, withPick } from "./kept.ts";
-import { hex, openedOn, until } from "./testing.ts";
+import { noDrafts, type Pictures } from "./pictures.ts";
+import { choicesOf, hex, openedOn, until } from "./testing.ts";
 
 function withWork() {
   const home = fakeHome();
@@ -343,6 +344,136 @@ test("an open job takes another effort and mode at once, and another model when 
   }
 });
 
+test("a model chosen during work gets the draft only when he sends it again after the change", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const draft = hex("For the new program");
+  const prompts = () => garden.acts.filter(([act]) => act.endsWith("/prompt"));
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    await window.take("agent", 0);
+    const list = await window.list("agent");
+    expect(list).toContain("Claude|Opus 5.6|Most capable|active|0");
+    expect(list).toContain(
+      "Codex|GPT-5.5|Recent conversation may follow · For complex work|next|1",
+    );
+    for (const [serial, send] of [
+      [1, "talk-now"],
+      [2, "talk-send"],
+    ] as const) {
+      await window.say(`${send} 1 ${serial} ${draft}`);
+      expect(window.last("sent")).toBe(
+        `sent\t1\t${serial}\t0\tWait for the model to change, then send again. Draft kept.`,
+      );
+    }
+    expect(prompts()).toEqual([]);
+    garden.replies("times", "Done");
+    await window.settle();
+    expect(garden.sessions.get("times")?.model).toBe("codex/gpt-5.5");
+    expect(prompts()).toEqual([]);
+    await window.say(`talk-send 1 3 ${draft}`);
+    expect(window.last("sent")).toBe("sent\t1\t3\t1\t");
+    expect(prompts()).toEqual([
+      ["POST /sessions/times/prompt", { text: "For the new program", behavior: "queue" }],
+    ]);
+  } finally {
+    window.dispose();
+  }
+});
+
+test("the draft stays put until the model change is confirmed, even after the turn ends", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const changing = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<Response>();
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    await window.take("agent", 0);
+    const answer = garden.answer;
+    garden.answer = (at, options) => {
+      if (at.pathname !== "/sessions/times/model") return answer(at, options);
+      changing.resolve();
+      return result.promise;
+    };
+    garden.replies("times", "Done");
+    await changing.promise;
+    await window.say(`talk-send 1 1 ${hex("For the new program")}`);
+    expect(window.last("sent")).toContain("sent\t1\t1\t0\t");
+    result.resolve(Response.json({ error: "That model went away." }, { status: 400 }));
+    await until(window.lines, () => window.last("notice").endsWith("That model went away."));
+    await window.settle();
+    expect(window.picks()[0]).toBe("agent|Claude|Opus 5.6");
+    expect(garden.acts.some(([act]) => act.endsWith("/prompt"))).toBe(false);
+  } finally {
+    result.resolve(Response.json({}, { status: 400 }));
+    window.dispose();
+  }
+});
+
+test("a busy answer that arrives after the turn ends cannot strand a model change", async () => {
+  const home = withWork();
+  const garden = home.garden;
+  garden.begins("times", "Check the board");
+  const window = await openedOn(home);
+  const busy = Promise.withResolvers<void>();
+  const deliver = Promise.withResolvers<void>();
+  try {
+    await window.say(`job-open 1 ${jobKey("times")}`);
+    const answer = garden.answer;
+    garden.answer = async (at, options) => {
+      const reading = await answer(at, options);
+      if (at.pathname === "/sessions/times/model" && reading.status === 409) {
+        busy.resolve();
+        await deliver.promise;
+      }
+      return reading;
+    };
+    await window.take("agent", 0);
+    await busy.promise;
+    garden.replies("times", "Done");
+    await window.settle();
+    deliver.resolve();
+    await window.settle();
+    expect(garden.sessions.get("times")?.model).toBe("codex/gpt-5.5");
+    expect(garden.acts.filter(([act]) => act.endsWith("/model"))).toHaveLength(2);
+  } finally {
+    deliver.resolve();
+    window.dispose();
+  }
+});
+
+test("starting from home never queues a new model's draft with the busy one", async () => {
+  const home = withWork();
+  home.home.begins("pip-home", "Check the board");
+  const kept = heldPicks();
+  kept.keep({ ...kept.now, project: null });
+  const window = await openedOn(home, { kept });
+  const draft = hex("For the next model");
+  const prompts = () => home.home.acts.filter(([act]) => act.endsWith("/prompt"));
+  try {
+    await window.take("agent", 0);
+    await window.say(`job-new 1 ${draft}`);
+    expect(window.last("notice")).toBe(
+      "notice\t1\tThis conversation is busy. Send again when it finishes. Draft kept.",
+    );
+    expect(prompts()).toEqual([]);
+    home.home.replies("pip-home", "Done");
+    await window.settle();
+    expect(prompts()).toEqual([]);
+    await window.say(`job-new 2 ${draft}`);
+    expect(home.home.sessions.get("pip-home")?.model).toBe("codex/gpt-5.5");
+    expect(prompts()).toEqual([
+      ["POST /sessions/pip-home/prompt", { text: "For the next model", behavior: "queue" }],
+    ]);
+  } finally {
+    window.dispose();
+  }
+});
+
 test("a creature nobody has spoken to yet has no job", async () => {
   const home = fakeHome();
   home.home.seat({
@@ -359,6 +490,104 @@ test("a creature nobody has spoken to yet has no job", async () => {
     window.dispose();
   }
 });
+
+test("a refreshed list never gives an earlier press to a different program", async () => {
+  const home = withWork();
+  const kept = heldPicks();
+  kept.keep({ project: "garden-id", projects: {} });
+  const window = await openedOn(home, { kept });
+  try {
+    await window.take("agent", 3);
+    expect(window.picks()[2]).toBe("agent|Claude|Haiku 4.5");
+    await window.list("agent");
+    const first = choicesOf(window.last("choices")).find(({ name }) => name === "GPT-5.5");
+    expect(first).toBeDefined();
+    home.models.agents.reverse();
+    home.modelsChanged();
+    await window.settle();
+    await window.list("agent");
+    expect(choicesOf(window.last("choices"))[0]?.group).toBe("Claude");
+    await window.say(`choose 0 agent take ${first?.place}`);
+    expect(window.picks()[2]).toBe("agent|Codex|GPT-5.5");
+
+    await window.list("agent");
+    const hidden = choicesOf(window.last("choices")).find(({ name }) => name === "Haiku 4.5");
+    expect(hidden).toBeDefined();
+    await window.say(`choose 0 agent open ${hex("gpt mini")}`);
+    await window.say(`choose 0 agent take ${hidden?.place}`);
+    expect(window.picks()[2]).toBe("agent|Codex|GPT-5.5");
+  } finally {
+    window.dispose();
+  }
+});
+
+test("losing the selected model holds the next project draft until another is chosen", async () => {
+  const home = withWork();
+  const kept = heldPicks();
+  kept.keep({ project: "garden-id", projects: {} });
+  const window = await openedOn(home, { kept });
+  const threads = () => home.home.acts.filter(([act]) => act.endsWith("/threads"));
+  try {
+    await window.take("agent", 2);
+    home.models.agents = home.models.agents.map((agent) =>
+      agent.id === "claude" ? { ...agent, standing: "signed-out", models: [] } : agent,
+    );
+    home.modelsChanged();
+    await window.settle();
+    const draft = hex("Review the spring beds");
+    await window.say(`job-new 1 ${draft}`);
+    expect(threads()).toEqual([]);
+    expect(window.last("notice")).toContain("Ctrl+K");
+    expect(window.picks()[2]).toContain("Claude|Unavailable");
+    await window.take("agent", 0);
+    expect(threads()).toEqual([]);
+    await window.say(`job-new 2 ${draft}`);
+    expect(threads().map(([, request]) => request)).toEqual([
+      expect.objectContaining({ model: "codex/gpt-5.5", text: "Review the spring beds" }),
+    ]);
+  } finally {
+    window.dispose();
+  }
+});
+
+for (const job of ["new", "open"]) {
+  test(`a model change while reading a picture keeps the draft for a ${job} job`, async () => {
+    const home = withWork();
+    const kept = heldPicks();
+    kept.keep({ project: "garden-id", projects: {} });
+    const reading = Promise.withResolvers<void>();
+    const picture = Promise.withResolvers<Pictures>();
+    const clear = mock(async () => {});
+    const window = await openedOn(
+      home,
+      { kept },
+      {
+        ...noDrafts,
+        read() {
+          reading.resolve();
+          return picture.promise;
+        },
+      },
+    );
+    try {
+      if (job === "new") await window.take("agent", 2);
+      else await window.say(`job-open 1 ${jobKey("times")}`);
+      const action = job === "new" ? "job-new 1" : "talk-now 1 1";
+      window.receive(`${action} ${hex("Review this")} ${hex("one.png")}`);
+      await reading.promise;
+      await window.take("agent", 0);
+      picture.resolve({ images: [{ mediaType: "image/png", data: "AAAA" }], files: [], clear });
+      await window.settle();
+      expect(home.home.acts.filter(([act]) => act.endsWith("/threads"))).toEqual([]);
+      expect(home.garden.acts.filter(([act]) => act.endsWith("/prompt"))).toEqual([]);
+      expect(window.last(job === "new" ? "notice" : "sent")).toContain("Draft kept");
+      expect(clear).not.toHaveBeenCalled();
+    } finally {
+      picture.resolve({ images: [], files: [], clear });
+      window.dispose();
+    }
+  });
+}
 
 test("a first job starts on a plan with room left, and on the first when none has", async () => {
   const starting = async (codex: number, claude: number) => {

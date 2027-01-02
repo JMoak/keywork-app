@@ -59,6 +59,14 @@ export function isOffered(report: ModelsReport | undefined, model: string) {
   return agent.standing === "ready" && agent.models.some(({ id }) => `${agent.id}/${id}` === model);
 }
 
+export function canStart(report: ModelsReport | undefined, model: string | undefined) {
+  if (!model) return false;
+  if (isOffered(report, model)) return true;
+  if (agentOf(report, model)) return false;
+  const own = report?.conversation;
+  return own !== undefined && !("refused" in own) && model === `${own.provider}/${own.model}`;
+}
+
 export function somethingAnswers(report: ModelsReport | undefined) {
   if (agentsIn(report).some(({ standing }) => standing === "ready")) return true;
   return whyNoModelAnswers(report) === undefined && ownModels(report).length > 0;
@@ -77,13 +85,26 @@ export function modelWords(report: ModelsReport | undefined, reference: string) 
 export function modelPick(report: ModelsReport | undefined, reference: string | undefined): Pick {
   if (!reference) return { id: "agent", words: "Choose a model", free: true };
   const { agent, model } = modelWords(report, reference);
-  return { id: "agent", words: agent, quiet: model, free: true };
+  if (canStart(report, reference)) return { id: "agent", words: agent, quiet: model, free: true };
+  const program = agentOf(report, reference);
+  const state = program && isBeingAsked(program) ? "Checking" : "Unavailable";
+  return { id: "agent", words: agent, quiet: `${state} · ${model}`, free: true };
 }
 
-export function modelChoices(report: ModelsReport | undefined, now: string | undefined): Choice[] {
+export function modelChoices(
+  report: ModelsReport | undefined,
+  now: string | undefined,
+  active?: string,
+): Choice[] {
   const agents = agentsIn(report);
   const ready = agents.filter(({ standing }) => standing === "ready");
   const others = agents.filter(({ standing }) => standing !== "ready");
+  const from = active && candidateOf(active)?.provider;
+  function tag(id: string, starting = false) {
+    if (id === active) return "active";
+    if (active && id === now) return "next";
+    return starting ? "default" : undefined;
+  }
   return [
     ...ready.flatMap((agent) =>
       agent.models.map((model) => {
@@ -92,15 +113,29 @@ export function modelChoices(report: ModelsReport | undefined, now: string | und
           id,
           group: agent.label,
           name: model.label,
-          note: model.note,
-          tag: model.starting ? "default" : undefined,
+          note:
+            from && agent.id !== from
+              ? ["Recent conversation may follow", model.note].filter(Boolean).join(" · ")
+              : model.note,
+          tag: tag(id, model.starting),
           chosen: id === now,
         };
       }),
     ),
     ...ownModels(report).map((id) => {
       const model = candidateOf(id);
-      return { id, group: model?.provider, name: model?.model ?? id, chosen: id === now };
+      const note =
+        from && model?.provider !== from
+          ? "Earlier messages and tool results may follow"
+          : undefined;
+      return {
+        id,
+        group: model?.provider,
+        name: model?.model ?? id,
+        note,
+        tag: tag(id),
+        chosen: id === now,
+      };
     }),
     ...others.map((agent) => ({
       id: agent.id,

@@ -28,6 +28,7 @@ import {
   controlsFrame,
   isPicker,
   type Picker,
+  pickerNumbers,
   placePicker,
   plansFrame,
 } from "./picks.ts";
@@ -86,7 +87,9 @@ export function session(
       }
     | undefined;
   // What was last offered in a picker, so a row he takes is the row he was shown.
-  let offered: { turn: number; picker: Picker; rows: readonly Choice[] } | undefined;
+  const numberedChoices = pickerNumbers();
+  let readingChoices = 0;
+  let offered: { turn: number; picker: Picker; visible: ReadonlyMap<string, Choice> } | undefined;
   // And what was last offered behind the project's name in the open job's head.
   let places: { turn: number; rows: readonly Choice[] } | undefined;
   /**
@@ -368,11 +371,11 @@ export function session(
     publishSigns();
   }
 
-  async function publishTown(current: number, refreshRoster = false) {
+  async function publishTown(current: number) {
     stage = undefined;
     const from = desk;
     if (!from) return;
-    const people = await from.people(refreshRoster).catch(() => []);
+    const people = await from.people().catch(() => []);
     if (disposed || desk !== from || current !== revision) return;
     cast = people;
     let roster = ["town", current, 0].join("\t");
@@ -424,7 +427,7 @@ export function session(
     shown = items;
     revision++;
     publishJobs();
-    void publishTown(revision, roster);
+    void publishTown(revision);
   }
 
   /** The cards of one desk: once another took its place, it neither shows nor takes away any. */
@@ -486,7 +489,7 @@ export function session(
         ? liveDesk(await attach(folder, gatesBefore), drafts, kept, outside.finder)
         : sampleDesk(practice, drafts, kept, outside.work);
       if (disposed || request !== revision) return;
-      if (attach) await next.people(true).catch(() => []);
+      if (attach) await next.people().catch(() => []);
       if (disposed || request !== revision) return;
       desk = next;
       // Those who come take the place of the empty street, as after any change of who is here.
@@ -609,16 +612,19 @@ export function session(
     if (act === "open") {
       const typed = value === "-" ? "" : draft(value);
       if (typed === undefined) return;
+      const reading = ++readingChoices;
       const rows = await from.choices(at?.job, picker, at?.facts).catch(() => []);
-      if (disposed || desk !== from || open !== at) return;
-      offered = { turn: talk.turn(), picker, rows };
-      const numbered = rows.map((row, index) => ({ ...row, id: String(index) }));
-      emit(choicesFrame(talk.turn(), picker, numbered, typed));
+      if (disposed || desk !== from || open !== at || reading !== readingChoices) return;
+      if (turn !== String(talk.turn())) return;
+      const { frame, visible } = numberedChoices(talk.turn(), picker, rows, typed);
+      offered = { turn: talk.turn(), picker, visible };
+      emit(frame);
       return;
     }
-    if (act !== "take" || !/^(0|[1-9]\d{0,3})$/.test(value)) return;
-    const row = offered?.picker === picker ? offered.rows[Number(value)] : undefined;
-    if (!row || offered?.turn !== talk.turn()) return;
+    if (act !== "take" || offered?.turn !== talk.turn() || offered.picker !== picker) return;
+    const row = offered.visible.get(value);
+    if (!row) return;
+    readingChoices++;
     offered = undefined;
     if (row.id === folderChoice) return askFolder();
     const refused = await from.take(at?.job, picker, row.id);

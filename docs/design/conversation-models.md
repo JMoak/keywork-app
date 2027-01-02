@@ -35,6 +35,20 @@ picker also offers **model settings**. Escape returns to the conversation.
 | **Reload connections** | Requests a fresh inventory. A failed refresh disables selection until a current inventory is available. |
 | **Use for this conversation** | Sets the model for the named session from its next turn. This leaves the creature’s model policy and the starting model alone. |
 
+## A change during work in the native window
+
+Decision recorded 2026-12-31. The engine may take queued words before the reader gets
+a chance to change the model. While a change is waiting or the engine is confirming it,
+keep the draft and pictures in the window. Both send actions report that nothing went out.
+After confirmation the keeper can send again. If the change fails, refresh the open job
+and show the refusal there. Other jobs keep their own settings.
+
+A busy answer can arrive after the job list has already reported the end of that turn.
+In that case the reader asks for the model once more. Only the choice is retried. Home
+with **No project** reuses a conversation, so a busy job on another model also leaves
+the draft in place. This behavior uses the existing control and draft acknowledgements.
+Switches in progress are local to this window.
+
 ## What the client follows
 
 The session’s model and the creature’s primary conversation can differ. Stead uses
@@ -64,3 +78,26 @@ reconnect tests under `packages/ui/src`. For a local smoke check, stop the test
 provider, send a draft, then choose another model. Verify the draft is still editable
 and only the original prompt attempt reached the server. Send deliberately and check
 the reply in the same conversation. Repeat with a long model name in a short window.
+
+## Keeping the native picker and draft together
+
+Decision recorded 2027-01-02. Give the window a stable number for each offered choice
+during a turn. A refresh may reorder the rows while an earlier press is on its way.
+Accept the number only if that choice is still visible, selectable and available.
+The native client already returns the number on the row. This needs no protocol change.
+
+Ctrl+K distinguishes the model in the conversation from a choice waiting to take over.
+For another program the list warns that recent conversation may follow. For another
+engine provider the warning includes tool results. The engine owns the history and the
+decision to resume. The hints apply to an existing conversation. A new project job
+starts without that job history.
+
+The first automatic choice can wait for the inventory. A saved choice that disappears
+stays unavailable until the keeper chooses again or it returns. Check the destination
+on send and after preparing pictures or opening the project. A change of choice in the
+window leaves the draft in place, including an open job’s draft. Starting a folder or
+applying a setting may already have succeeded when the check stops a message.
+
+These checks cover changes the reader observes before it dispatches the prompt. They
+cannot make a setting change in a second client atomic with this send. That would need
+an engine-side condition on the prompt. No draft is sent again automatically.

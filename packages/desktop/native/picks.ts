@@ -57,7 +57,34 @@ export function controlsFrame(turn: number, picks: readonly Pick[]) {
   ].join("\t");
 }
 
-/** The rows of one picker that match what he typed; a whole group matches by its name. */
+export function pickerNumbers() {
+  const numbers = new Map<Picker, Map<string, string>>();
+  let turn: number | undefined;
+  return (at: number, picker: Picker, rows: readonly Choice[], typed: string) => {
+    if (at !== turn) numbers.clear();
+    turn = at;
+    const known = numbers.get(picker) ?? new Map<string, string>();
+    numbers.set(picker, known);
+    const visible = new Map<string, Choice>();
+    const numbered = matching(rows, typed).map((row) => {
+      const id = known.get(row.id) ?? String(known.size);
+      known.set(row.id, id);
+      if (!row.tells) visible.set(id, row);
+      return { ...row, id };
+    });
+    return { frame: choicesFrame(at, picker, numbered), visible };
+  };
+}
+
+function matching(choices: readonly Choice[], typed: string) {
+  if (!typed) return choices;
+  const words = typed.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  return choices.filter(({ name, group, note }) => {
+    const text = `${name}\n${group ?? ""}\n${note ?? ""}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 export function choicesFrame(
   turn: number,
   picker: Picker | typeof placePicker,
@@ -65,11 +92,7 @@ export function choicesFrame(
   typed = "",
   none = "Nothing matches.",
 ) {
-  const words = typed.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-  const rows = choices.filter(({ name, group, note }) => {
-    const text = `${name}\n${group ?? ""}\n${note ?? ""}`.toLocaleLowerCase();
-    return words.every((word) => text.includes(word));
-  });
+  const rows = matching(choices, typed);
   return [
     "choices",
     turn,

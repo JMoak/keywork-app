@@ -2,7 +2,7 @@
 import type { ModelsReport } from "@keywork-app/protocol";
 import { candidateOf } from "../../ui/src/shell/models.ts";
 import { folderName } from "../src/main/product.ts";
-import { effortsOf, isOffered, startingModel } from "./agents.ts";
+import { effortsOf, startingModel } from "./agents.ts";
 import { type KeptPicks, noProject, pickFor, type Taken, withPick, withProject } from "./kept.ts";
 import type { LiveJob } from "./listed.ts";
 import type { Picker } from "./picks.ts";
@@ -55,7 +55,7 @@ export function nextJob(kept: KeptPicks, last: string | undefined, known: Known)
     if (own?.model && !kept.now.projects[here])
       return { model: own.model, effort: own.effort, mode: own.mode };
     const before = pickFor(kept.now, here);
-    if (before && isOffered(known.models(), before.model)) return before;
+    if (before) return before;
     const model = startingModel(known.models());
     return model ? { model } : {};
   }
